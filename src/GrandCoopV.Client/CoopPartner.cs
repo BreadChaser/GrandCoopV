@@ -136,13 +136,17 @@ namespace StoryCoopSync
         private bool _buddyWarpedForSeat = false;
         private int _buddyMyWingmanSyncId = 0;
 
-        // Buddy-side minimal Co-op Partner HUD state
+        // Buddy-side minimal Co-op Partner HUD state & smart prompts
         private bool _coopHudEnabled = true;
+        private bool _autoFollowHostSwitches = true;
         private bool _lastHostInMission = false;
         private int _lastHostHpPct = 100;
         private int _lastHostArmorVal = 0;
         private Vector3 _lastHostObjPos = Vector3.Zero;
         private bool _lastHostHasObj = false;
+        private string _lastHostObjHint = "";
+        private int _lastFullVehPromptHandle = 0;
+        private DateTime _lastFullVehPromptAt = DateTime.MinValue;
 
         private static readonly VehicleSeat[] AllPassengerSeats = new VehicleSeat[]
         {
@@ -667,12 +671,17 @@ namespace StoryCoopSync
                 if (_buddyWaitSeatIndex >= 0)
                 {
                     VehicleSeat targetSeat = (VehicleSeat)_buddyWaitSeatIndex;
-                    if (!found.IsSeatFree(targetSeat))
+                    bool seatAvailable = found.IsSeatFree(targetSeat);
+                    if (!seatAvailable)
                     {
                         VehicleSeat alt;
-                        if (TryFindFreePassengerSeat(found, out alt)) targetSeat = alt;
+                        if (TryFindFreePassengerSeat(found, out alt))
+                        {
+                            targetSeat = alt;
+                            seatAvailable = true;
+                        }
                     }
-                    if (TrySeatLocalPedInVehicle(me, found, targetSeat))
+                    if (seatAvailable && TrySeatLocalPedInVehicle(me, found, targetSeat))
                     {
                         _buddyWaitWingmanSyncId = 0;
                         Notification.PostTicker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
@@ -774,7 +783,53 @@ namespace StoryCoopSync
         }
 
         // ============================================================
-        // 3. MINIMAL CO-OP PARTNER HUD ON BUDDY DURING MISSIONS
+        // 3. FULL-VEHICLE F8 WINGMAN HELP TOAST (ONCE PER VEHICLE ENTRY)
+        // ============================================================
+        private void CheckPartnerFullVehiclePrompt()
+        {
+            if (_isHost || !_running || _buddyPlayingCutscene || _menuOpen) return;
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE)) return;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead) return;
+
+            Ped hp = GetHostRemotePed();
+            if (hp == null || !hp.Exists() || !hp.IsInVehicle())
+            {
+                _lastFullVehPromptHandle = 0;
+                return;
+            }
+
+            Vehicle hostVeh = hp.CurrentVehicle;
+            if (hostVeh == null || !hostVeh.Exists())
+            {
+                _lastFullVehPromptHandle = 0;
+                return;
+            }
+
+            // Only prompt when Partner is on foot and Host is actively driving within 35m
+            if (me.IsInVehicle()) return;
+            if (hostVeh.Driver != hp) return;
+            if (me.Position.DistanceTo(hostVeh.Position) > 35f) return;
+
+            if (hostVeh.Handle == _lastFullVehPromptHandle) return;
+
+            VehicleSeat freeSeat;
+            if (TryFindFreePassengerSeat(hostVeh, out freeSeat)) return;
+
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastFullVehPromptAt).TotalSeconds < 8.0) return;
+
+            _lastFullVehPromptHandle = hostVeh.Handle;
+            _lastFullVehPromptAt = now;
+
+            Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_HELP, "STRING");
+            Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, "Host's vehicle is full — press F8 for a synced Wingman ride");
+            Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_HELP, 0, false, true, 5500);
+        }
+
+        // ============================================================
+        // 4. MINIMAL CO-OP PARTNER HUD ON BUDDY DURING MISSIONS
         // ============================================================
         private void DrawBuddyMissionHud()
         {
@@ -788,17 +843,28 @@ namespace StoryCoopSync
             if (_lastHostHasObj && _lastHostObjPos.Length() > 1f)
             {
                 int dist = (int)me.Position.DistanceTo(_lastHostObjPos);
-                objStr = "  |  ~y~Obj:~w~ " + dist + "m";
+                if (!string.IsNullOrEmpty(_lastHostObjHint))
+                {
+                    objStr = "  |  ~y~" + _lastHostObjHint + "~w~ (" + dist + "m)";
+                }
+                else
+                {
+                    objStr = "  |  ~y~Obj:~w~ " + dist + "m";
+                }
+            }
+            else if (!string.IsNullOrEmpty(_lastHostObjHint))
+            {
+                objStr = "  |  ~y~" + _lastHostObjHint + "~w~";
             }
 
             string hostHpCol = _lastHostHpPct > 50 ? "~g~" : (_lastHostHpPct > 25 ? "~y~" : "~r~");
             string armStr = _lastHostArmorVal > 0 ? (" ~b~+" + _lastHostArmorVal + "~w~") : "";
             string text = "~g~CO-OP~w~  Host: " + hostHpCol + _lastHostHpPct + "%~w~" + armStr + objStr + "  |  ~y~F8~w~ Ride";
 
-            // Subtle compact pill at top-center-right so it never overlaps minimap or subtitles
+            // Subtle compact pill at top-center so it never overlaps minimap or subtitles
             float x = 0.50f;
             float y = 0.012f;
-            float w = 0.34f;
+            float w = !string.IsNullOrEmpty(_lastHostObjHint) ? 0.44f : 0.34f;
             float h = 0.026f;
 
             Function.Call(Hash.DRAW_RECT, x, y + h * 0.5f, w, h, 10, 14, 22, 165);

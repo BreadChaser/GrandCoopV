@@ -68,7 +68,7 @@ namespace StoryCoopSync
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSync);
 
             Logger?.Info(
-                $"[StoryCoopSync] v4.8 Server active (Live Host Swap + Multi-Player + Sync Stabilizer) | " +
+                $"[StoryCoopSync] v4.9 Server active (Live Host Swap + Multi-Player + Sync Stabilizer + Smooth Transitions) | " +
                 $"HostUsername='{_config.HostUsername}' PreferLocalhost={_config.PreferLocalhostHost} " +
                 $"AutoAssign={_config.AutoAssignFirstHost} AllowSwap={_config.AllowLiveHostSwap} DebugTelemetry={_config.DebugTelemetry}"
             );
@@ -604,7 +604,14 @@ namespace StoryCoopSync
             var buddies = GetBuddies();
             if (buddies.Count > 0)
             {
-                API.SendCustomEvent(buddies, EVT_CUTSCENE_STOP);
+                if (e.Args != null && e.Args.Length > 0)
+                {
+                    API.SendCustomEvent(buddies, EVT_CUTSCENE_STOP, e.Args);
+                }
+                else
+                {
+                    API.SendCustomEvent(buddies, EVT_CUTSCENE_STOP);
+                }
             }
         }
 

@@ -29,6 +29,7 @@ namespace StoryCoopSync
         private NativeCheckboxItem _chkMediaSync = null;
         private NativeCheckboxItem _chkOutfitSync = null;
         private NativeCheckboxItem _chkBuddyHud = null;
+        private NativeCheckboxItem _chkAutoFollowSwitch = null;
         private bool _syncingCheckboxes = false;
 
         private bool _menuOpen
@@ -260,6 +261,19 @@ namespace StoryCoopSync
             };
             _settingsMenu.Add(_chkBuddyHud);
 
+            _chkAutoFollowSwitch = new NativeCheckboxItem(
+                "Auto-Follow Host Switches",
+                "Smoothly fades and regroups you beside the Host when they switch story protagonists or warp during a mission.",
+                _autoFollowHostSwitches
+            );
+            _chkAutoFollowSwitch.CheckboxChanged += (s, e) =>
+            {
+                if (_syncingCheckboxes) return;
+                _autoFollowHostSwitches = _chkAutoFollowSwitch.Checked;
+                Notification.PostTicker("~y~Grand Coop V:~w~ Auto-Follow Host Switches = " + (_autoFollowHostSwitches ? "~g~ON" : "~r~OFF"), false);
+            };
+            _settingsMenu.Add(_chkAutoFollowSwitch);
+
             _menuPool.Add(_mainMenu);
             _menuPool.Add(_squadMenu);
             _menuPool.Add(_recoveryMenu);
@@ -276,7 +290,18 @@ namespace StoryCoopSync
                 int playerCount = 1;
                 try { if (API.Players != null) playerCount = Math.Max(1, API.Players.Count); } catch { }
                 string roleTag = _isHost ? "MISSION HOST" : "CO-OP PARTNER";
-                _mainMenu.Name = roleTag + " · " + playerCount + "P · v1.0";
+                string statusSuffix = "";
+                if (_isHost)
+                {
+                    if (Game.IsMissionActive) statusSuffix = " · MISSION";
+                }
+                else if (_lastHostInMission)
+                {
+                    statusSuffix = !string.IsNullOrEmpty(_lastHostObjHint)
+                        ? (" · " + _lastHostObjHint)
+                        : " · MISSION";
+                }
+                _mainMenu.Name = roleTag + " · " + playerCount + "P" + statusSuffix;
 
                 if (_hostSwapItem != null)
                 {
@@ -297,6 +322,7 @@ namespace StoryCoopSync
                 if (_chkMediaSync != null) _chkMediaSync.Checked = _mediaSyncEnabled;
                 if (_chkOutfitSync != null) _chkOutfitSync.Checked = _syncHostOutfitToBuddy;
                 if (_chkBuddyHud != null) _chkBuddyHud.Checked = _coopHudEnabled;
+                if (_chkAutoFollowSwitch != null) _chkAutoFollowSwitch.Checked = _autoFollowHostSwitches;
                 _syncingCheckboxes = false;
             }
             catch
@@ -462,6 +488,29 @@ namespace StoryCoopSync
                 {
                     HandleTakeDriverSeat();
                 }
+                else if (cmd == "HOST_SWITCH_REGROUP" && e.Args.Length >= 4)
+                {
+                    if (!_isHost && _autoFollowHostSwitches && !_buddyPlayingCutscene && !_buddyDowned)
+                    {
+                        float sx = Convert.ToSingle(e.Args[1]);
+                        float sy = Convert.ToSingle(e.Args[2]);
+                        float sz = Convert.ToSingle(e.Args[3]);
+                        bool inVeh = e.Args.Length >= 5 && Convert.ToBoolean(e.Args[4]);
+                        int vehSyncId = e.Args.Length >= 6 ? Convert.ToInt32(e.Args[5]) : 0;
+                        int freeSeatIdx = e.Args.Length >= 7 ? Convert.ToInt32(e.Args[6]) : -1;
+                        Vector3 destPos = new Vector3(sx, sy, sz);
+
+                        if (destPos.LengthSquared() > 1f)
+                        {
+                            float dist = me.Position.DistanceTo(destPos);
+                            if (dist > 25f || (inVeh && !me.IsInVehicle() && freeSeatIdx >= 0))
+                            {
+                                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_switch");
+                                Notification.PostTicker("~g~Grand Coop V:~w~ Host switched character — regrouping!", false);
+                            }
+                        }
+                    }
+                }
                 else if (cmd == "HOST_CHANGED" && e.Args.Length >= 2)
                 {
                     string newHostName = e.Args[1] as string ?? "Host";
@@ -521,9 +570,15 @@ namespace StoryCoopSync
         {
             _pendingCutscene = "";
             _buddyPlayingCutscene = false;
+            _hostCutsceneActive = false;
+            _hostCutsceneSentName = "";
             Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
             Function.Call(Hash.REMOVE_CUTSCENE);
             UnfreezePlayer();
+            if (_isHost)
+            {
+                SendHostCutsceneStop();
+            }
             API.SendCustomEvent(EVT_COOP_CMD, "SKIP_CUTSCENE");
             Notification.PostTicker("~g~Grand Coop V:~w~ Skipped cutscene & unfroze all players!", false);
         }

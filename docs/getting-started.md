@@ -5,8 +5,12 @@ first for every player (client setup), then for whoever runs the server, and
 finally how to connect and troubleshoot common issues.
 
 > [!WARNING]
-> **Never launch GTA Online with ScriptHookV or RAGECOOP-V installed.** Only
-> play Story Mode while these files are in your GTA V folder.
+> **Private co-op with trusted friends only — not for public servers.**
+> Grand Coop V has **no authentication, no anti-cheat, and no permission
+> system**. Any connected player can claim Host, trigger teleport, world, or
+> cutscene sync events, or overwrite saved character profiles by username.
+> Always keep `<AnnounceSelf>false</AnnounceSelf>` in `Settings.xml` and only
+> share your server IP or VPN with people you trust.
 
 ## 1. Client setup (everyone — Host and Partners)
 
@@ -14,7 +18,35 @@ Every player needs **GTA V Legacy (PC)** — GTA V Enhanced is not supported by
 ScriptHookVDotNet3 or RAGECOOP-V. Friends joining do **not** need to download
 Grand Coop V; the server streams it automatically on connect.
 
-### Step 1 — Disable BattlEye
+> [!WARNING]
+> **Never launch GTA Online with ScriptHookV or RAGECOOP-V installed.** Only
+> play Story Mode while these files are in your GTA V folder.
+
+### Quick setup (automatic)
+
+Run the client setup script from `tools/` to install the latest
+ScriptHookVDotNet v3.7.0 Nightly and RAGECOOP-V Client automatically:
+
+- **Windows:** Double-click `tools/setup-client.bat` (or run
+  `.\tools\setup-client.ps1` in PowerShell).
+- **Linux / SteamOS / Steam Deck:** Run:
+  ```bash
+  ./tools/setup-client.sh
+  ```
+
+The script auto-detects your GTA V Legacy folder (and warns if only GTA V
+Enhanced is installed), downloads the latest official GitHub releases, tells you
+which 2 files from [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/)
+(`dinput8.dll` and `ScriptHookV.dll`) to drop into your GTA V folder, prints the
+BattlEye / Proton launch options, and runs a final `[OK]` / `[MISSING]` file
+checklist.
+
+Once all checks are `[OK]` and BattlEye is disabled (see Step 1 below), jump to
+[Step 5 — Quick sanity check](#step-5--quick-sanity-check).
+
+### Manual client setup
+
+#### Step 1 — Disable BattlEye
 
 Rockstar added BattlEye anti-cheat to GTA V Legacy, which blocks ScriptHookV
 from loading.
@@ -32,7 +64,7 @@ from loading.
   WINEDLLOVERRIDES="dinput8=n,b" %command% -nobattleye
   ```
 
-### Step 2 — Install ScriptHookV
+#### Step 2 — Install ScriptHookV
 
 1. Download [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/).
 2. Open the zip, go into the `bin/` folder, and copy **only these two files**
@@ -41,7 +73,7 @@ from loading.
    - `ScriptHookV.dll`
    *(Skip `NativeTrainer.asi`.)*
 
-### Step 3 — Install ScriptHookVDotNet (v3.7.0 Nightly)
+#### Step 3 — Install ScriptHookVDotNet (v3.7.0 Nightly)
 
 > [!IMPORTANT]
 > Use the latest **v3.7.0 Nightly** release from
@@ -50,14 +82,15 @@ from loading.
 > GTA V Legacy builds.
 
 1. Download `ScriptHookVDotNet-v3.7.0-nightly.*.zip`.
-2. Extract these files into your main `Grand Theft Auto V/` folder (next to
-   `GTA5.exe`):
-   - `ScriptHookVDotNet.asi`
+2. Extract all root `.asi`, `.dll`, and `.ini` files into your main
+   `Grand Theft Auto V/` folder (next to `GTA5.exe`):
+   - `ScriptHookVDotNet-Loader.asi` *(or `ScriptHookVDotNet.asi` on older builds)*
+   - `ScriptHookVDotNet.dll` *(paired with `ScriptHookVDotNet-Loader.asi`)*
    - `ScriptHookVDotNet2.dll`
    - `ScriptHookVDotNet3.dll`
    - `ScriptHookVDotNet.ini`
 
-### Step 4 — Install RAGECOOP-V Client
+#### Step 4 — Install RAGECOOP-V Client
 
 1. Download the latest **Client** zip from
    [RAGECOOP/RAGECOOP-V Releases](https://github.com/RAGECOOP/RAGECOOP-V/releases).
@@ -71,21 +104,22 @@ Grand Theft Auto V/
 ├── GTA5.exe
 ├── dinput8.dll
 ├── ScriptHookV.dll
-├── ScriptHookVDotNet.asi
+├── ScriptHookVDotNet-Loader.asi
+├── ScriptHookVDotNet.dll
 ├── ScriptHookVDotNet2.dll
 ├── ScriptHookVDotNet3.dll
 ├── ScriptHookVDotNet.ini
 └── scripts/
     └── RageCoop/
-        ├── Lidgren.Network.dll
         ├── RageCoop.Client.dll
-        └── RageCoop.Core.dll
+        ├── RageCoop.Core.dll
+        └── (bundled dependency DLLs from the zip)
 ```
 
 *(You do **not** need to install LemonUI separately — it is already bundled
 inside `RageCoop.Client.dll`.)*
 
-### Step 5 — Quick sanity check
+#### Step 5 — Quick sanity check
 
 Launch GTA V into **Story Mode** and press **`F9`**. If the RAGECOOP-V menu
 opens in the top-left corner, your client install is ready.
@@ -96,55 +130,86 @@ opens in the top-left corner, your client install is ready.
 
 Only the person hosting the server needs to download **Grand Coop V**.
 
-### Step 1 — Set up RAGECOOP-V Server
+### Quick setup (automatic)
+
+Run the server setup script from `tools/` to build a ready-to-run friends-only
+server folder:
+
+- **Windows:** Double-click `tools/setup-server.bat` (or run
+  `.\tools\setup-server.ps1` in PowerShell).
+- **Linux:** Run:
+  ```bash
+  ./tools/setup-server.sh
+  ```
+
+The script asks where to place the server (default `./grandcoopv-server`),
+downloads the latest RAGECOOP-V Server for your OS, installs Grand Coop V's
+`Resources/` (using the local release folder if present, or downloading the
+latest GitHub release), and writes friends-only `Settings.xml` and
+`StoryCoopConfig.json` templates without overwriting existing configs.
+
+After the script finishes, skip to
+[Step 4 — Networking](#step-4--networking-so-friends-can-connect) and
+[Step 5 — Start the server](#step-5--start-the-server).
+
+### Manual server setup
+
+#### Step 1 — Set up RAGECOOP-V Server
 
 1. Download the **Server** release from
    [RAGECOOP/RAGECOOP-V Releases](https://github.com/RAGECOOP/RAGECOOP-V/releases)
-   for your OS (Windows or Linux, requires .NET 6 runtime).
-2. Extract it into its own folder (for example `C:\ragecoop-server` or
-   `~/ragecoop-server`).
-3. Run `RageCoop.Server` once and close it so it generates `Settings.xml` and
-   the `Resources/` folder.
+   for your OS (`RageCoop.Server-win-x64.zip` or `RageCoop.Server-linux-x64.zip`).
+2. Extract it into its own folder (for example `C:\grandcoopv-server` or
+   `~/grandcoopv-server`). On Linux, run `chmod +x RageCoop.Server`.
+3. Copy [`server-template/Settings.xml`](../server-template/Settings.xml) into
+   that folder (or run `RageCoop.Server` once and edit the generated
+   `Settings.xml`).
 
-### Step 2 — Install Grand Coop V
+#### Step 2 — Install Grand Coop V
 
-1. Download [**GrandCoopV-v1_0_1.zip**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
+1. Download the latest release zip from
+   [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
 2. Extract it directly into your RAGECOOP-V server folder so `Resources/`
    merges in place:
    ```text
-   ragecoop-server/
+   grandcoopv-server/
    ├── RageCoop.Server
    ├── Settings.xml
    └── Resources/
        ├── Server/
        │   └── GrandCoopV/
        │       ├── GrandCoopV.Server.dll
-       │       └── StoryCoopConfig.json   (created on first run)
+       │       └── StoryCoopConfig.json   (from server-template/ or created on first run)
        └── Client/
            └── GrandCoopV/
-               └── GrandCoopV_Client_v1_0_1.dll
+               └── GrandCoopV_Client_v1_0_2.dll
    ```
 
-### Step 3 — Recommended `Settings.xml` values
+#### Step 3 — Recommended `Settings.xml` values
 
-Open the server's `Settings.xml` and check these settings. **`KickGodMode` and
-`KickSpamming` should be `false`** — Grand Coop V protects Partners during
-synced cutscenes and sends bursts of IPL/door state updates, which will trigger
-false kicks if left enabled.
+Ready-to-use templates live in
+[`server-template/Settings.xml`](../server-template/Settings.xml) and
+[`server-template/StoryCoopConfig.json`](../server-template/StoryCoopConfig.json).
+If you edited your own `Settings.xml`, check these values — **`AnnounceSelf`
+must stay `false`** (private friends-only server), and **`KickGodMode` and
+`KickSpamming` should be `false`** so Partners aren't kicked during synced
+cutscenes or IPL/door state bursts:
 
 ```xml
 <Port>4499</Port>
 <MaxPlayers>8</MaxPlayers>
+<Name>Grand Coop V Server</Name>
 <AnnounceSelf>false</AnnounceSelf>
 <NpcStreamingDistance>500</NpcStreamingDistance>
 <PlayerStreamingDistance>-1</PlayerStreamingDistance>
 <WeatherTimeSync>true</WeatherTimeSync>
 <UseP2P>false</UseP2P>
+<AutoUpdate>false</AutoUpdate>
 <KickGodMode>false</KickGodMode>
 <KickSpamming>false</KickSpamming>
 ```
 
-### Step 4 — Networking (so friends can connect)
+#### Step 4 — Networking (so friends can connect)
 
 Pick whichever is easiest for your group:
 
@@ -155,7 +220,7 @@ Pick whichever is easiest for your group:
   [ZeroTier](https://www.zerotier.com/), or Radmin VPN on everyone's PC and
   connect using the server's VPN IP (`100.x.x.x:4499`).
 
-### Step 5 — Start the server
+#### Step 5 — Start the server
 
 Start `RageCoop.Server`. In the console output you should see:
 
@@ -196,7 +261,7 @@ If something doesn't load, check these four log files in order:
 | `Grand Theft Auto V/asiloader.log` | Whether `dinput8.dll` and `ScriptHookVDotNet.asi` loaded at all. If this file is missing, BattlEye is still on or (on Linux) `WINEDLLOVERRIDES="dinput8=n,b"` is missing. |
 | `Grand Theft Auto V/ScriptHookV.log` | Whether `ScriptHookV.dll` matches your GTA V Legacy game version. |
 | `Grand Theft Auto V/ScriptHookVDotNet.log` | Whether `RageCoop.Client.dll` started. Look for `Started script RageCoop.Client.Main`. If it mentions an API version mismatch, update to the `v3.7.0` nightly build. |
-| `Grand Theft Auto V/scripts/RageCoop/Data/RageCoop.Client.log` | Whether you connected to the server and loaded `GrandCoopV_Client_v1_0_1.dll`. |
+| `Grand Theft Auto V/scripts/RageCoop/Data/RageCoop.Client.log` | Whether you connected to the server and loaded `GrandCoopV_Client_v1_0_2.dll`. |
 
 ### Common issues
 

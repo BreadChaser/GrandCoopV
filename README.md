@@ -36,6 +36,14 @@ dialogue, interiors, locked doors, mission blips, and a built-in GTA Online
 Character Studio. Only the server installs the resource; friends receive the
 client script automatically when they connect.
 
+> [!WARNING]
+> **Private co-op with trusted friends only — not for public servers.**
+> Grand Coop V has **no authentication, no anti-cheat, and no permission
+> system**. Any connected player can claim Host, trigger teleport, world, or
+> cutscene sync events, or overwrite saved character profiles by username.
+> Always keep `<AnnounceSelf>false</AnnounceSelf>` in `Settings.xml` and only
+> share your server IP or VPN with people you trust.
+
 All screenshots were taken in-game.
 
 > [!NOTE]
@@ -106,32 +114,58 @@ All screenshots were taken in-game.
 [ScriptHookVDotNet v3.7.0 Nightly](https://github.com/scripthookvdotnet/scripthookvdotnet-nightly/releases),
 and [RAGECOOP-V](https://github.com/RAGECOOP/RAGECOOP-V/releases).
 
-For the full step-by-step walkthrough (Windows & Linux/Proton launch options,
-exact folder layout, `Settings.xml` flags, port forwarding, and log
-troubleshooting), see the **[Getting started guide](docs/getting-started.md)**.
+For the full walkthrough (Windows & Linux/Proton launch options, exact folder
+layout, `Settings.xml` flags, port forwarding, and log troubleshooting), see
+the **[Getting started guide](docs/getting-started.md)**.
 
-### Server host
+### Quick setup (automatic)
 
-1. Download [**GrandCoopV-v1_0_1.zip**](https://github.com/BreadChaser/GrandCoopV/releases/latest)
-   from the latest release.
+Interactive setup scripts live in [`tools/`](tools/) and fetch the latest
+official GitHub releases directly — no third-party binaries bundled.
+
+- **Everyone (client — Host and Partners):**
+  - **Windows:** Double-click `tools/setup-client.bat` (or run `.\tools\setup-client.ps1` in PowerShell).
+  - **Linux / SteamOS:** Run `./tools/setup-client.sh`.
+  - Auto-detects your GTA V Legacy folder, installs the latest
+    ScriptHookVDotNet v3.7.0 Nightly and RAGECOOP-V Client, walks you through
+    dropping `dinput8.dll` + `ScriptHookV.dll` from
+    [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/), and runs a file
+    verification checklist.
+- **Server host (only one person):**
+  - **Windows:** Double-click `tools/setup-server.bat` (or run `.\tools\setup-server.ps1` in PowerShell).
+  - **Linux:** Run `./tools/setup-server.sh`.
+  - Downloads the latest RAGECOOP-V Server, installs Grand Coop V's
+    `Resources/`, and writes ready-to-use friends-only `Settings.xml` and
+    `StoryCoopConfig.json` configs from [`server-template/`](server-template/)
+    without overwriting existing configs.
+
+### Manual install
+
+**Server host**
+
+1. Download the latest release zip from
+   [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
 2. Extract `Resources/` directly into your RAGECOOP-V server folder so you have:
    - `Resources/Server/GrandCoopV/GrandCoopV.Server.dll`
-   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_1.dll`
-3. In your server's `Settings.xml`, set `<KickGodMode>false</KickGodMode>` and
-   `<KickSpamming>false</KickSpamming>` so Partners aren't kicked during synced
-   cutscenes.
+   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_2.dll`
+3. Copy [`server-template/Settings.xml`](server-template/Settings.xml) into your
+   server folder (or verify `<AnnounceSelf>false</AnnounceSelf>`,
+   `<KickGodMode>false</KickGodMode>`, and `<KickSpamming>false</KickSpamming>`
+   in your existing `Settings.xml` so Partners aren't kicked during synced
+   cutscenes).
 4. Start (or restart) `RageCoop.Server`. The console should report
    `Loaded 2 script(s)` (`StoryCoopSyncServer` and `CharacterProfileServer`).
 5. On first run, `Resources/Server/GrandCoopV/StoryCoopConfig.json` is created
-   automatically.
+   automatically (or copy
+   [`server-template/StoryCoopConfig.json`](server-template/StoryCoopConfig.json)).
 
-### Friends joining
+**Friends joining**
 
 No extra Grand Coop V files are needed. Follow the
 [client setup steps](docs/getting-started.md#1-client-setup-everyone--host-and-partners)
 to install ScriptHookV, ScriptHookVDotNet Nightly, and RAGECOOP-V, launch Story
-Mode, press `F9` to connect, and RAGECOOP-V streams
-`GrandCoopV_Client_v1_0_1.dll` automatically.
+Mode, press `F9` to connect, and RAGECOOP-V streams the Grand Coop V client
+script automatically.
 
 ## Configuration
 
@@ -227,7 +261,7 @@ LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
 ./build.sh
 ```
 
-The packaged resource lands in `dist/GrandCoopV-v1_0_1.zip`. On Windows, you can
+The packaged resource lands in `dist/GrandCoopV-v1_0_2.zip`. On Windows, you can
 also open `src/GrandCoopV.Server/GrandCoopV.Server.csproj` and
 `src/GrandCoopV.Client/GrandCoopV.Client.csproj` directly with `dotnet build`
 or Visual Studio.

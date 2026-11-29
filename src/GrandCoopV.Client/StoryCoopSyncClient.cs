@@ -16,7 +16,7 @@ namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient : ClientScript
     {
-        private const int SCRIPT_VER = 50;
+        private const int SCRIPT_VER = 51;
         private const int EVT_ROLE = 0x53430001;
         private const int EVT_HOST_STATE = 0x53430002;
         private const int EVT_BUDDY_WANTED = 0x53430003;
@@ -114,6 +114,23 @@ namespace StoryCoopSync
         private bool _hostCutsceneActive = false;
         private string _hostCutsceneSentName = "";
         private DateTime _hostCutsceneStartTime = DateTime.MinValue;
+
+        // Host protagonist-switch & mission-warp detection state
+        private int _lastHostTrackModelHash = 0;
+        private Vector3 _lastHostTrackPos = Vector3.Zero;
+        private bool _pendingHostSwitchRegroup = false;
+        private DateTime _lastHostSwitchRegroupSentAt = DateTime.MinValue;
+
+        // Partner smooth fade & auto-regroup state machine (post-cutscene & host protagonist switch)
+        private enum SmoothRegroupPhase { Idle, FadingOut, WaitingAfterWarp, FadingIn }
+        private SmoothRegroupPhase _smoothRegroupPhase = SmoothRegroupPhase.Idle;
+        private DateTime _smoothRegroupStartedAt = DateTime.MinValue;
+        private DateTime _smoothRegroupPhaseAt = DateTime.MinValue;
+        private Vector3 _smoothRegroupTargetPos = Vector3.Zero;
+        private bool _smoothRegroupHostInVeh = false;
+        private int _smoothRegroupHostVehSyncId = 0;
+        private int _smoothRegroupFreeSeatIdx = -1;
+        private bool _smoothRegroupProtectApplied = false;
 
         // Buddy synced state
         private int _lastAppliedHostMoney = -1;
@@ -226,6 +243,7 @@ namespace StoryCoopSync
                 }
 
                 RestoreHiddenCutsceneEntities();
+                AbortSmoothRegroupAndEnsureFadedIn();
                 ClearSyncedBlips();
                 CleanupSyncStabilizer();
             });
@@ -504,18 +522,21 @@ namespace StoryCoopSync
                     _pendingCutscene = "";
                     _buddyWaitWingmanSyncId = 0;
                     _buddyRegroupAt = DateTime.MinValue;
+                    AbortSmoothRegroupAndEnsureFadedIn();
                     RestoreHiddenCutsceneEntities();
                     ClearSyncedBlips();
                     ClearSyncedDoors();
 
                     // Reset Host broadcast caches so new Host immediately pushes world state & outfit
-                    _lastSentIplStr = "";
-                    _lastSentPropMask = -1;
+                    ResetHostWorldStateScanCache();
                     _lastLocalOutfitSig = "";
                     _hostConvActive = false;
                     _lastHostConvKey = "";
                     _hostCutsceneActive = false;
                     _hostCutsceneSentName = "";
+                    _lastHostTrackModelHash = 0;
+                    _lastHostTrackPos = Vector3.Zero;
+                    _pendingHostSwitchRegroup = false;
 
                     string limRes = BoostRageCoopEntityLimits(100, 50, roleChanged);
                     DiscoverDialogueGlobals();
@@ -540,11 +561,14 @@ namespace StoryCoopSync
                     _wingmanNoColPairs.Clear();
 
                     // Reset Buddy sync caches so new Host's state applies immediately
+                    AbortSmoothRegroupAndEnsureFadedIn();
                     _lastAppliedHostMoney = -1;
                     _lastAppliedHostWanted = -1;
                     _lastAppliedHostArmor = -1;
                     _lastAppliedIplStr = "";
                     _lastAppliedPropMask = -1;
+                    _lastHostObjHint = "";
+                    _lastFullVehPromptHandle = 0;
                     _hasHostOutfit = false;
                     _cleanWorldEnabled = true;
 
@@ -696,11 +720,8 @@ namespace StoryCoopSync
             {
                 _hostCutsceneActive = false;
                 RestoreHiddenCutsceneEntities();
-                if (!string.IsNullOrEmpty(_hostCutsceneSentName))
-                {
-                    _hostCutsceneSentName = "";
-                    API.SendCustomEvent(EVT_CUTSCENE_STOP);
-                }
+                _hostCutsceneSentName = "";
+                SendHostCutsceneStop();
             }
 
             // 2. Mission Dialogue Audio + Subtitles capture
@@ -1108,23 +1129,360 @@ namespace StoryCoopSync
             });
         }
 
+        private void GetHostPositionAndVehicleSyncInfo(out Vector3 pos, out bool inVeh, out int vehSyncId, out int freeSeatIdx)
+        {
+            pos = Vector3.Zero;
+            inVeh = false;
+            vehSyncId = 0;
+            freeSeatIdx = -1;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            pos = me.Position;
+            if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
+            {
+                inVeh = true;
+                Vehicle v = me.CurrentVehicle;
+                VehicleSeat freeSeat;
+                if (TryFindFreePassengerSeat(v, out freeSeat))
+                {
+                    freeSeatIdx = (int)freeSeat;
+                    v.LockStatus = VehicleLockStatus.Unlocked;
+                    Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED, v.Handle, 1);
+                    Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS, v.Handle, false);
+                }
+                if (_getVehicleByHandle != null)
+                {
+                    try
+                    {
+                        SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
+                        if (sv != null && sv.ID != 0)
+                        {
+                            ForceSendVehicleFullSyncNow(sv);
+                            vehSyncId = sv.ID;
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private void SendHostCutsceneStop()
+        {
+            if (!_isHost || !_running) return;
+            Vector3 pos;
+            bool inVeh;
+            int vehSyncId;
+            int freeSeatIdx;
+            GetHostPositionAndVehicleSyncInfo(out pos, out inVeh, out vehSyncId, out freeSeatIdx);
+            API.SendCustomEvent(EVT_CUTSCENE_STOP, pos.X, pos.Y, pos.Z, inVeh, vehSyncId, freeSeatIdx);
+        }
+
+        private static bool IsStoryProtagonistModel(int modelHash)
+        {
+            return modelHash == unchecked((int)PedHash.Michael) ||
+                   modelHash == unchecked((int)PedHash.Franklin) ||
+                   modelHash == unchecked((int)PedHash.Trevor);
+        }
+
+        private void CheckHostProtagonistSwitch()
+        {
+            if (!_isHost || !_running) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            if (me.IsDead)
+            {
+                _lastHostTrackPos = Vector3.Zero;
+                _pendingHostSwitchRegroup = false;
+                return;
+            }
+
+            // Cutscenes handle their own smooth post-cutscene regroup via EVT_CUTSCENE_STOP
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+            {
+                _lastHostTrackModelHash = me.Model.Hash;
+                _lastHostTrackPos = me.Position;
+                _pendingHostSwitchRegroup = false;
+                return;
+            }
+
+            // Wait for sky-zoom character switch transition to finish landing on the new protagonist
+            if (Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS))
+            {
+                _pendingHostSwitchRegroup = true;
+                return;
+            }
+
+            int curModel = me.Model.Hash;
+            Vector3 curPos = me.Position;
+
+            bool switchedProtagonist = _lastHostTrackModelHash != 0 &&
+                                       curModel != _lastHostTrackModelHash &&
+                                       IsStoryProtagonistModel(_lastHostTrackModelHash) &&
+                                       IsStoryProtagonistModel(curModel);
+
+            bool missionTeleport = Game.IsMissionActive &&
+                                   _lastHostTrackPos.LengthSquared() > 1f &&
+                                   curPos.DistanceTo(_lastHostTrackPos) > 180f;
+
+            if (_pendingHostSwitchRegroup || switchedProtagonist || missionTeleport)
+            {
+                _pendingHostSwitchRegroup = false;
+                DateTime now = DateTime.UtcNow;
+                if ((now - _lastHostSwitchRegroupSentAt).TotalSeconds >= 2.5 && curPos.LengthSquared() > 1f)
+                {
+                    _lastHostSwitchRegroupSentAt = now;
+                    Vector3 sendPos;
+                    bool inVeh;
+                    int vehSyncId;
+                    int freeSeatIdx;
+                    GetHostPositionAndVehicleSyncInfo(out sendPos, out inVeh, out vehSyncId, out freeSeatIdx);
+                    API.SendCustomEvent(EVT_COOP_CMD, "HOST_SWITCH_REGROUP", sendPos.X, sendPos.Y, sendPos.Z, inVeh, vehSyncId, freeSeatIdx);
+                    SendTelemetry("HOST_SWITCH_REGROUP model=" + curModel + " warp=" + (missionTeleport ? 1 : 0) + " inVeh=" + (inVeh ? 1 : 0));
+                }
+            }
+
+            _lastHostTrackModelHash = curModel;
+            _lastHostTrackPos = curPos;
+        }
+
         private void OnCutsceneStopReceived(CustomEventReceivedArgs e)
         {
             if (!_running) return;
+
+            bool hasCoords = e.Args != null && e.Args.Length >= 3;
+            Vector3 hostPos = hasCoords
+                ? new Vector3(Convert.ToSingle(e.Args[0]), Convert.ToSingle(e.Args[1]), Convert.ToSingle(e.Args[2]))
+                : Vector3.Zero;
+            bool hostInVeh = e.Args != null && e.Args.Length >= 4 && Convert.ToBoolean(e.Args[3]);
+            int hostVehSyncId = e.Args != null && e.Args.Length >= 5 ? Convert.ToInt32(e.Args[4]) : 0;
+            int freeSeatIdx = e.Args != null && e.Args.Length >= 6 ? Convert.ToInt32(e.Args[5]) : -1;
+
             API.QueueAction(() =>
             {
                 if (_isHost || !_running) return;
                 _pendingCutscene = "";
-                if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
+                _buddyRegroupAt = DateTime.MinValue;
+
+                bool wasInCutscene = _buddyPlayingCutscene ||
+                                     Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
+                                     Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+
+                if (wasInCutscene)
                 {
                     _buddyPlayingCutscene = false;
                     Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
                     Function.Call(Hash.REMOVE_CUTSCENE);
                     RestoreHiddenCutsceneEntities();
-                    // Auto-regroup right beside Host (or into Host's car!) 0.7s after cutscene ends
-                    _buddyRegroupAt = DateTime.UtcNow.AddMilliseconds(700);
+                }
+
+                Vector3 targetPos = hostPos.LengthSquared() > 1f ? hostPos : _lastSeenHostPos;
+                Ped me = Game.Player.Character;
+                bool farFromHost = me != null && me.Exists() && targetPos.LengthSquared() > 1f && me.Position.DistanceTo(targetPos) > 28f;
+                bool shouldSeat = hostInVeh && freeSeatIdx >= 0 && (me == null || !me.Exists() || !me.IsInVehicle());
+
+                if (wasInCutscene || _protectedForHostCutscene || farFromHost || shouldSeat)
+                {
+                    _protectedForHostCutscene = false;
+                    BeginSmoothRegroup(targetPos, hostInVeh, hostVehSyncId, freeSeatIdx, "cutscene_stop");
                 }
             });
+        }
+
+        private void BeginSmoothRegroup(Vector3 targetPos, bool hostInVeh, int hostVehSyncId, int freeSeatIdx, string reason)
+        {
+            if (_isHost || !_running || _buddyDowned) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            _smoothRegroupTargetPos = targetPos.LengthSquared() > 1f ? targetPos : _lastSeenHostPos;
+            _smoothRegroupHostInVeh = hostInVeh;
+            _smoothRegroupHostVehSyncId = hostVehSyncId;
+            _smoothRegroupFreeSeatIdx = freeSeatIdx;
+
+            // Hold brief spawn/cutscene protection until fade-in finishes
+            me.IsInvincible = true;
+            _smoothRegroupProtectApplied = true;
+            _buddySpawnProtectUntil = DateTime.UtcNow.AddSeconds(4.0);
+
+            Function.Call(Hash.DO_SCREEN_FADE_OUT, 250);
+            _smoothRegroupPhase = SmoothRegroupPhase.FadingOut;
+            _smoothRegroupStartedAt = DateTime.UtcNow;
+            _smoothRegroupPhaseAt = DateTime.UtcNow;
+            SendTelemetry("SMOOTH_REGROUP_BEGIN reason=" + reason + " inVeh=" + (hostInVeh ? 1 : 0) + " vehId=" + hostVehSyncId);
+        }
+
+        private void AbortSmoothRegroupAndEnsureFadedIn()
+        {
+            bool hadActive = _smoothRegroupPhase != SmoothRegroupPhase.Idle;
+            _smoothRegroupPhase = SmoothRegroupPhase.Idle;
+
+            if (_smoothRegroupProtectApplied)
+            {
+                _smoothRegroupProtectApplied = false;
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists() && !_protectedForHostCutscene && !_buddyDowned && _buddySpawnProtectUntil == DateTime.MinValue)
+                {
+                    me.IsInvincible = false;
+                }
+            }
+
+            try
+            {
+                if (hadActive || Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) || Function.Call<bool>(Hash.IS_SCREEN_FADING_OUT))
+                {
+                    Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
+                }
+            }
+            catch { }
+        }
+
+        private void PerformSmoothRegroupWarp()
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead) return;
+
+            // Prefer latest live Host position if streamed nearby
+            Vector3 destPos = _smoothRegroupTargetPos;
+            Ped hostPed = GetHostRemotePed();
+            if (hostPed != null && hostPed.Exists() && hostPed.Position.LengthSquared() > 1f)
+            {
+                destPos = hostPed.Position;
+            }
+            else if (_lastSeenHostPos.LengthSquared() > 1f && destPos.LengthSquared() <= 1f)
+            {
+                destPos = _lastSeenHostPos;
+            }
+
+            // 1. If Host came out inside a vehicle with a free seat, try immediate F8-style auto-seat!
+            if (_smoothRegroupHostInVeh)
+            {
+                Vehicle hostVeh = null;
+                if (_smoothRegroupHostVehSyncId != 0 && _vehsByIdField != null)
+                {
+                    try
+                    {
+                        Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                        if (dv != null && dv.ContainsKey(_smoothRegroupHostVehSyncId))
+                        {
+                            SyncedVehicle sv = dv[_smoothRegroupHostVehSyncId];
+                            if (sv != null && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                            {
+                                hostVeh = sv.MainVehicle;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (hostVeh == null && hostPed != null && hostPed.Exists() && hostPed.IsInVehicle() &&
+                    hostPed.CurrentVehicle != null && hostPed.CurrentVehicle.Exists())
+                {
+                    hostVeh = hostPed.CurrentVehicle;
+                }
+
+                if (hostVeh != null && hostVeh.Exists())
+                {
+                    if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists() && me.CurrentVehicle.Handle == hostVeh.Handle)
+                    {
+                        return;
+                    }
+                    VehicleSeat freeSeat;
+                    if (TryFindFreePassengerSeat(hostVeh, out freeSeat) && TrySeatLocalPedInVehicle(me, hostVeh, freeSeat))
+                    {
+                        SendTelemetry("SMOOTH_REGROUP_SEATED veh=" + hostVeh.Handle + " seat=" + (int)freeSeat);
+                        return;
+                    }
+                }
+            }
+
+            // 2. Clean warp beside Host (safe ground height, exits stale vehicle if needed)
+            if (destPos.LengthSquared() > 1f)
+            {
+                Vector3 warpPos = destPos;
+                if (hostPed != null && hostPed.Exists())
+                {
+                    warpPos = destPos - hostPed.ForwardVector * 2.4f + new Vector3(0f, 0f, 0.35f);
+                }
+                else
+                {
+                    warpPos = destPos + new Vector3(1.8f, 1.8f, 0.35f);
+                }
+
+                float gz = World.GetGroundHeight(new Vector2(warpPos.X, warpPos.Y));
+                if (gz > -100f && Math.Abs(gz - destPos.Z) < 12f)
+                {
+                    warpPos.Z = gz + 0.35f;
+                }
+
+                if (me.IsInVehicle())
+                {
+                    me.Task.ClearAllImmediately();
+                }
+                me.PositionNoOffset = warpPos;
+                Function.Call(Hash.SET_PLAYER_CONTROL, Game.Player.Handle, true, 0);
+                me.IsVisible = true;
+            }
+
+            // 3. If Host confirmed a free seat in their vehicle (vehicle may still be streaming in after long warp),
+            //    arm the F8-style passenger-seat catcher for 2.5s!
+            if (_smoothRegroupHostInVeh && _smoothRegroupFreeSeatIdx >= 0)
+            {
+                HandleBuddySeatInHostVeh(_smoothRegroupHostVehSyncId, _smoothRegroupFreeSeatIdx, destPos);
+                _buddyWarpedForSeat = true;
+                _buddyWaitWingmanUntil = DateTime.UtcNow.AddSeconds(2.5);
+            }
+        }
+
+        private void TickSmoothRegroup()
+        {
+            if (_isHost || !_running) return;
+            if (_smoothRegroupPhase == SmoothRegroupPhase.Idle) return;
+
+            DateTime now = DateTime.UtcNow;
+
+            // HARD SAFETY TIMEOUT: screen can NEVER stay stuck faded out under any circumstance!
+            if ((now - _smoothRegroupStartedAt).TotalMilliseconds >= 2600.0)
+            {
+                Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
+                _smoothRegroupPhase = SmoothRegroupPhase.Idle;
+                _smoothRegroupProtectApplied = false;
+                _buddySpawnProtectUntil = now.AddMilliseconds(800);
+                SendTelemetry("SMOOTH_REGROUP_SAFETY_FADEIN");
+                return;
+            }
+
+            if (_smoothRegroupPhase == SmoothRegroupPhase.FadingOut)
+            {
+                bool fadedOut = Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT);
+                if (fadedOut || (now - _smoothRegroupPhaseAt).TotalMilliseconds >= 320.0)
+                {
+                    PerformSmoothRegroupWarp();
+                    _smoothRegroupPhase = SmoothRegroupPhase.WaitingAfterWarp;
+                    _smoothRegroupPhaseAt = now;
+                }
+            }
+            else if (_smoothRegroupPhase == SmoothRegroupPhase.WaitingAfterWarp)
+            {
+                if ((now - _smoothRegroupPhaseAt).TotalMilliseconds >= 180.0)
+                {
+                    Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
+                    _smoothRegroupPhase = SmoothRegroupPhase.FadingIn;
+                    _smoothRegroupPhaseAt = now;
+                }
+            }
+            else if (_smoothRegroupPhase == SmoothRegroupPhase.FadingIn)
+            {
+                bool fadedIn = Function.Call<bool>(Hash.IS_SCREEN_FADED_IN);
+                if (fadedIn || (now - _smoothRegroupPhaseAt).TotalMilliseconds >= 600.0)
+                {
+                    if (!fadedIn) Function.Call(Hash.DO_SCREEN_FADE_IN, 250);
+                    _smoothRegroupPhase = SmoothRegroupPhase.Idle;
+                    _smoothRegroupProtectApplied = false;
+                    _buddySpawnProtectUntil = now.AddSeconds(1.0);
+                }
+            }
         }
 
         private void TickPendingCutscene()
@@ -1142,7 +1500,7 @@ namespace StoryCoopSync
                 {
                     _buddyPlayingCutscene = false;
                     RestoreHiddenCutsceneEntities();
-                    _buddyRegroupAt = DateTime.UtcNow.AddMilliseconds(500);
+                    _buddyRegroupAt = DateTime.UtcNow.AddMilliseconds(900);
                 }
             }
 
@@ -1195,11 +1553,11 @@ namespace StoryCoopSync
             // Keep hospital respawn controller killed & paused so hospital cutscene can NEVER trap Buddy!
             Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, true);
 
-            // End brief post-respawn invincibility after 3s
+            // End brief post-respawn / post-regroup invincibility cleanly
             if (_buddySpawnProtectUntil != DateTime.MinValue && now >= _buddySpawnProtectUntil)
             {
                 _buddySpawnProtectUntil = DateTime.MinValue;
-                if (!_protectedForHostCutscene && !_buddyDowned)
+                if (!_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied)
                 {
                     me.IsInvincible = false;
                 }
@@ -1281,15 +1639,15 @@ namespace StoryCoopSync
                 return;
             }
 
-            // Post-cutscene regroup ONLY if Buddy is on foot AND actually far away (>150m from Host)
+            // Fallback post-cutscene regroup if Buddy's cutscene finished before EVT_CUTSCENE_STOP arrived
             if (_buddyRegroupAt != DateTime.MinValue && now >= _buddyRegroupAt)
             {
                 _buddyRegroupAt = DateTime.MinValue;
-                if (!me.IsInVehicle())
+                if (!me.IsInVehicle() && _smoothRegroupPhase == SmoothRegroupPhase.Idle)
                 {
                     try
                     {
-                        Vector3 hostPos = Vector3.Zero;
+                        Vector3 hostPos = _lastSeenHostPos;
                         Dictionary<int, RageCoop.Client.Player> players = API.Players;
                         if (players != null)
                         {
@@ -1299,7 +1657,7 @@ namespace StoryCoopSync
                             {
                                 hostPos = players[_currentHostPlayerId].Position;
                             }
-                            else
+                            else if (hostPos.Length() <= 1f)
                             {
                                 foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
                                 {
@@ -1309,9 +1667,9 @@ namespace StoryCoopSync
                                 }
                             }
                         }
-                        if (hostPos.Length() > 1f && me.Position.DistanceTo(hostPos) > 150f)
+                        if (hostPos.Length() > 1f && me.Position.DistanceTo(hostPos) > 45f)
                         {
-                            TeleportToBuddy(false);
+                            BeginSmoothRegroup(hostPos, false, 0, -1, "cutscene_fallback");
                         }
                     }
                     catch { }
@@ -1344,6 +1702,7 @@ namespace StoryCoopSync
             float hz = hasHostPos ? Convert.ToSingle(e.Args[15]) : 0f;
             int hostMaxWanted = e.Args.Length >= 17 ? Convert.ToInt32(e.Args[16]) : 5;
             int hostHpPct = e.Args.Length >= 18 ? Convert.ToInt32(e.Args[17]) : 100;
+            string hostObjHint = e.Args.Length >= 19 ? (e.Args[18] as string ?? "") : "";
 
             API.QueueAction(() =>
             {
@@ -1354,6 +1713,7 @@ namespace StoryCoopSync
                 _lastHostArmorVal = Math.Max(0, hostArmor);
                 _lastHostHasObj = hasObj;
                 _lastHostObjPos = new Vector3(ox, oy, oz);
+                _lastHostObjHint = hostObjHint;
                 ApplySyncedHostDoors(encodedDoors);
                 Ped me = Game.Player.Character;
                 if (me == null || !me.Exists()) return;
@@ -1443,7 +1803,10 @@ namespace StoryCoopSync
                 else if (_protectedForHostCutscene)
                 {
                     _protectedForHostCutscene = false;
-                    me.IsInvincible = false;
+                    if (!_smoothRegroupProtectApplied && !_buddyDowned && _buddySpawnProtectUntil == DateTime.MinValue)
+                    {
+                        me.IsInvincible = false;
+                    }
                 }
 
                 // 6. Auto-regroup disabled during live missions (use F11 or F7 -> Summon Buddy when wanted!)
@@ -1588,6 +1951,8 @@ namespace StoryCoopSync
             if (_roleKnown && _isHost)
             {
                 TickHostWingmanSpawn();
+                CheckHostProtagonistSwitch();
+                TickHostWorldStateScan(now);
             }
 
             // On Buddy: zero local spawn densities every frame (replaces buggy RAGECOOP WorldThread.Traffic!)
@@ -1604,6 +1969,7 @@ namespace StoryCoopSync
                     Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f, 0f);
                 }
 
+                TickSmoothRegroup();
                 TickPendingDialogue();
                 TickPendingCutscene();
                 TickBuddyAutoRespawnAndRegroup();
@@ -1625,6 +1991,10 @@ namespace StoryCoopSync
             {
                 _lastTick500 = now;
                 RunPeriodicSync();
+                if (_roleKnown && !_isHost)
+                {
+                    CheckPartnerFullVehiclePrompt();
+                }
             }
 
             // Every 3s on Buddy: keep local SP story mission triggers suppressed
@@ -1646,13 +2016,6 @@ namespace StoryCoopSync
             {
                 _lastFullSyncBoost = now;
                 BoostHostEntityFullSync();
-            }
-
-            // Every 350ms on Host: fast sync of all 231 story/mission location IPLs & interior sets (prevents static IPL + dynamic prop/trailer overlap!)
-            if (_roleKnown && _isHost && (now - _lastWorldStateCheck).TotalMilliseconds >= 350)
-            {
-                _lastWorldStateCheck = now;
-                BroadcastHostWorldStateIfChanged();
             }
 
             // Every 750ms on both Host & Buddy: sync driven vehicle damage (doors, windows, tires, body/engine health)
@@ -2084,6 +2447,30 @@ namespace StoryCoopSync
             catch { }
         }
 
+        private static string GetSafeLocationLabel(Vector3 pos)
+        {
+            if (pos.LengthSquared() <= 1f) return "";
+            try
+            {
+                string zone = World.GetZoneLocalizedName(pos);
+                if (!string.IsNullOrWhiteSpace(zone) && !zone.Equals("San Andreas", StringComparison.OrdinalIgnoreCase))
+                {
+                    return zone.Trim();
+                }
+            }
+            catch { }
+            try
+            {
+                string street = World.GetStreetName(pos);
+                if (!string.IsNullOrWhiteSpace(street))
+                {
+                    return street.Trim();
+                }
+            }
+            catch { }
+            return "";
+        }
+
         private void BroadcastHostState()
         {
             Ped me = Game.Player.Character;
@@ -2099,6 +2486,8 @@ namespace StoryCoopSync
 
             bool hasObj = false;
             Vector3 objPos = Vector3.Zero;
+            int primaryBlipColor = 0;
+            int primaryBlipSprite = 0;
             StringBuilder blipsSb = new StringBuilder();
             int blipCount = 0;
 
@@ -2129,6 +2518,8 @@ namespace StoryCoopSync
                             addedYellow = true;
                             hasObj = true;
                             objPos = coords;
+                            primaryBlipColor = col;
+                            primaryBlipSprite = 1;
                         }
                     }
                     bh = Function.Call<int>(Hash.GET_NEXT_BLIP_INFO_ID, 1);
@@ -2168,6 +2559,8 @@ namespace StoryCoopSync
                                     {
                                         hasObj = true;
                                         objPos = coords;
+                                        primaryBlipColor = color;
+                                        primaryBlipSprite = spriteId;
                                     }
                                 }
                             }
@@ -2184,8 +2577,41 @@ namespace StoryCoopSync
                 {
                     hasObj = true;
                     objPos = wp;
+                    primaryBlipColor = 27;
+                    primaryBlipSprite = 1;
                     blipsSb.AppendFormat(CultureInfo.InvariantCulture, "{0:F0},{1:F0},{2:F0},27,1", wp.X, wp.Y, wp.Z);
                 }
+            }
+
+            // Build clean version-safe objective status hint from native mission/blip/zone APIs
+            string objHint = "";
+            if (isMission)
+            {
+                string loc = hasObj ? GetSafeLocationLabel(objPos) : "";
+                if (primaryBlipColor == 5 || primaryBlipColor == 66)
+                {
+                    objHint = !string.IsNullOrEmpty(loc) ? ("Go to " + loc) : "Mission Objective";
+                }
+                else if (primaryBlipColor == 1)
+                {
+                    objHint = !string.IsNullOrEmpty(loc) ? ("Target: " + loc) : "Mission Target";
+                }
+                else if (primaryBlipColor == 3)
+                {
+                    bool isVehSprite = (primaryBlipSprite == 225 || primaryBlipSprite == 226 ||
+                                        primaryBlipSprite == 422 || primaryBlipSprite == 423 || primaryBlipSprite == 427);
+                    string kind = isVehSprite ? "Mission Vehicle" : "Mission Ally";
+                    objHint = !string.IsNullOrEmpty(loc) ? (kind + ": " + loc) : kind;
+                }
+                else
+                {
+                    objHint = "Mission Active";
+                }
+            }
+            else if (hasObj && primaryBlipColor == 27)
+            {
+                string loc = GetSafeLocationLabel(objPos);
+                objHint = !string.IsNullOrEmpty(loc) ? ("Waypoint: " + loc) : "Host Waypoint";
             }
 
             string encodedDoors = BuildHostDoorsPayload(me);
@@ -2212,7 +2638,8 @@ namespace StoryCoopSync
                 hostPos.Y,
                 hostPos.Z,
                 maxWanted,
-                hpPct
+                hpPct,
+                objHint
             );
         }
 
@@ -2509,6 +2936,7 @@ namespace StoryCoopSync
             Function.Call(Hash.ANIMPOSTFX_STOP_ALL);
             Function.Call(Hash.SET_TIME_SCALE, 1.0f);
             Function.Call(Hash.RENDER_SCRIPT_CAMS, false, false, 0, true, false);
+            AbortSmoothRegroupAndEnsureFadedIn();
             GTA.UI.Screen.FadeIn(300);
             RestoreHiddenCutsceneEntities();
             if (me != null && me.Exists()) me.IsVisible = true;

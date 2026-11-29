@@ -40,10 +40,61 @@ namespace StoryCoopSync
         private readonly Dictionary<int, int[]> _remotePropIdx = new Dictionary<int, int[]>();
         private readonly Dictionary<int, int[]> _remotePropTex = new Dictionary<int, int[]>();
 
+        private static bool IsFreemodePedModel(int modelHash)
+        {
+            return modelHash == unchecked((int)PedHash.FreemodeMale01) ||
+                   modelHash == unchecked((int)PedHash.FreemodeFemale01);
+        }
+
+        private static bool IsLocalFreemodeCharacterActive(Ped localPed)
+        {
+            if (StoryCoopCharacterStudio.IsLocalFreemodeActive)
+                return true;
+
+            try
+            {
+                object flag = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_IsFreemodeActive");
+                if (flag is bool && (bool)flag)
+                    return true;
+            }
+            catch { }
+
+            if (localPed != null && localPed.Exists() && IsFreemodePedModel(localPed.Model.Hash))
+                return true;
+
+            return false;
+        }
+
+        private static bool IsPlayerUsingFreemodeProfile(int playerId, Ped ped)
+        {
+            if (ped != null && ped.Exists() && IsFreemodePedModel(ped.Model.Hash))
+                return true;
+
+            if (StoryCoopCharacterStudio.HasFreemodeProfile(playerId))
+                return true;
+
+            try
+            {
+                Func<int, bool> fn = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_HasFreemodeProfileFn") as Func<int, bool>;
+                if (fn != null && fn(playerId))
+                    return true;
+            }
+            catch { }
+
+            return false;
+        }
+
         private void CheckAndSendLocalOutfit()
         {
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
+
+            // Yield immediately whenever local player uses a custom Online Freemode character (CharacterCreator owns it!)
+            if (IsLocalFreemodeCharacterActive(me))
+            {
+                _lastLocalOutfitSig = "";
+                return;
+            }
 
             int modelHash = me.Model.Hash;
             StringBuilder compSb = new StringBuilder();
@@ -118,18 +169,28 @@ namespace StoryCoopSync
                     }
                 }
 
-                _remotePropIdx[senderId] = pIdx;
-                _remotePropTex[senderId] = pTex;
-
-                // Apply sender's hats/glasses/helmets onto their remote SyncedPed immediately!
+                // If sender uses a custom Freemode character, CharacterCreator owns their full look — yield cleanly!
                 Ped remotePed = GetRemotePlayerPed(senderId);
-                if (remotePed != null && remotePed.Exists())
+                if (IsFreemodePedModel(modelHash) || IsPlayerUsingFreemodeProfile(senderId, remotePed))
                 {
-                    ApplyPropsToPed(remotePed, pIdx, pTex);
+                    _remotePropIdx.Remove(senderId);
+                    _remotePropTex.Remove(senderId);
+                }
+                else
+                {
+                    _remotePropIdx[senderId] = pIdx;
+                    _remotePropTex[senderId] = pTex;
+
+                    // Apply sender's hats/glasses/helmets onto their remote SyncedPed immediately!
+                    if (remotePed != null && remotePed.Exists())
+                    {
+                        ApplyPropsToPed(remotePed, pIdx, pTex);
+                    }
                 }
 
                 // Cache Host's full outfit for Buddy cutscenes & optional Buddy outfit mirroring
-                if (fromHost && !_isHost)
+                // (never cache or mirror Freemode outfits through OutfitSync!)
+                if (fromHost && !_isHost && !IsFreemodePedModel(modelHash) && !IsPlayerUsingFreemodeProfile(senderId, remotePed))
                 {
                     _hostModelHash = modelHash;
                     _hostDraw = draw;
@@ -143,10 +204,7 @@ namespace StoryCoopSync
                     if (_syncHostOutfitToBuddy)
                     {
                         Ped me = Game.Player.Character;
-                        bool isFreemode = me != null && me.Exists() &&
-                            (me.Model.Hash == unchecked((int)PedHash.FreemodeMale01) ||
-                             me.Model.Hash == unchecked((int)PedHash.FreemodeFemale01));
-                        if (me != null && me.Exists() && !isFreemode && me.Model.Hash == _hostModelHash)
+                        if (me != null && me.Exists() && !IsLocalFreemodeCharacterActive(me) && me.Model.Hash == _hostModelHash)
                         {
                             ApplyComponentsToPed(me, _hostDraw, _hostTex, _hostPal);
                             ApplyPropsToPed(me, _hostPropIdx, _hostPropTex);
@@ -161,7 +219,7 @@ namespace StoryCoopSync
             foreach (KeyValuePair<int, int[]> kv in _remotePropIdx)
             {
                 Ped rp = GetRemotePlayerPed(kv.Key);
-                if (rp != null && rp.Exists() && _remotePropTex.ContainsKey(kv.Key))
+                if (rp != null && rp.Exists() && !IsPlayerUsingFreemodeProfile(kv.Key, rp) && _remotePropTex.ContainsKey(kv.Key))
                 {
                     ApplyPropsToPed(rp, kv.Value, _remotePropTex[kv.Key]);
                 }

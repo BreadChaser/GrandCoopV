@@ -90,27 +90,42 @@ namespace StoryCoopSync
             new InteriorPropDef(3.74f, 528.71f, 174.63f, "locked")
         };
 
-        private DateTime _lastWorldStateCheck = DateTime.MinValue;
+        private const int IplScanChunkSize = 150;
+        private const double IplFullPassCooldownMs = 450.0;
+        private const double PriorityIplCheckIntervalMs = 2000.0;
+
         private string _lastSentIplStr = "";
         private long _lastSentPropMask = -1;
+        private int _lastSentWorldStateHash = 0;
+        private bool _hasSentWorldState = false;
         private string _lastAppliedIplStr = "";
         private long _lastAppliedPropMask = -1;
 
-        private void BroadcastHostWorldStateIfChanged()
+        // Time-sliced chunked IPL scan state (prevents single-frame stutter on Host)
+        private bool[] _iplScanBuffer = null;
+        private int _iplScanCursor = 0;
+        private bool _iplScanInProgress = false;
+        private bool _forceWorldStateScan = false;
+        private DateTime _lastIplPassCompleted = DateTime.MinValue;
+        private DateTime _lastPriorityIplCheck = DateTime.MinValue;
+        private long _lastPriorityIplMask = -1;
+
+        private void ResetHostWorldStateScanCache()
         {
-            if (!_isHost || !_running) return;
+            _lastSentIplStr = "";
+            _lastSentPropMask = -1;
+            _lastSentWorldStateHash = 0;
+            _hasSentWorldState = false;
+            _iplScanCursor = 0;
+            _iplScanInProgress = false;
+            _forceWorldStateScan = true;
+            _lastIplPassCompleted = DateTime.MinValue;
+            _lastPriorityIplCheck = DateTime.MinValue;
+            _lastPriorityIplMask = -1;
+        }
 
-            System.Text.StringBuilder iplSb = new System.Text.StringBuilder();
-            for (int i = 0; i < StoryIplList.All.Length; i++)
-            {
-                if (Function.Call<bool>(Hash.IS_IPL_ACTIVE, StoryIplList.All[i]))
-                {
-                    if (iplSb.Length > 0) iplSb.Append(',');
-                    iplSb.Append(i);
-                }
-            }
-            string iplStr = iplSb.ToString();
-
+        private static long ScanStoryInteriorPropsMask()
+        {
             long propMask = 0;
             for (int i = 0; i < StoryInteriorProps.Length && i < 62; i++)
             {
@@ -121,9 +136,116 @@ namespace StoryCoopSync
                     propMask |= (1L << i);
                 }
             }
+            return propMask;
+        }
 
-            if (iplStr != _lastSentIplStr || propMask != _lastSentPropMask)
+        private static int ComputeWorldStateSnapshotHash(bool[] activeFlags, long propMask)
+        {
+            unchecked
             {
+                const uint fnvPrime = 16777619u;
+                uint h = 2166136261u;
+                if (activeFlags != null)
+                {
+                    for (int i = 0; i < activeFlags.Length; i++)
+                    {
+                        if (activeFlags[i])
+                        {
+                            h ^= (uint)(i + 1);
+                            h *= fnvPrime;
+                        }
+                    }
+                }
+                h ^= (uint)(propMask & 0xFFFFFFFFL);
+                h *= fnvPrime;
+                h ^= (uint)((propMask >> 32) & 0xFFFFFFFFL);
+                h *= fnvPrime;
+                return (int)h;
+            }
+        }
+
+        private void TickHostWorldStateScan(DateTime now)
+        {
+            if (!_isHost || !_running) return;
+
+            int totalIpls = StoryIplList.All.Length;
+            if (_iplScanBuffer == null || _iplScanBuffer.Length != totalIpls)
+            {
+                _iplScanBuffer = new bool[totalIpls];
+                _iplScanCursor = 0;
+                _iplScanInProgress = false;
+                _forceWorldStateScan = true;
+            }
+
+            // Fast check of the ~55 high-priority StoryIpls + interior props every 2s
+            if ((now - _lastPriorityIplCheck).TotalMilliseconds >= PriorityIplCheckIntervalMs)
+            {
+                _lastPriorityIplCheck = now;
+                long prioMask = 0;
+                for (int i = 0; i < StoryIpls.Length && i < 62; i++)
+                {
+                    if (Function.Call<bool>(Hash.IS_IPL_ACTIVE, StoryIpls[i]))
+                    {
+                        prioMask |= (1L << i);
+                    }
+                }
+                long quickPropMask = ScanStoryInteriorPropsMask();
+                if (prioMask != _lastPriorityIplMask || quickPropMask != _lastSentPropMask)
+                {
+                    _lastPriorityIplMask = prioMask;
+                    _forceWorldStateScan = true;
+                }
+            }
+
+            // Start a new time-sliced full scan when cooldown elapses or priority state changed
+            if (!_iplScanInProgress)
+            {
+                if (!_forceWorldStateScan && _hasSentWorldState &&
+                    (now - _lastIplPassCompleted).TotalMilliseconds < IplFullPassCooldownMs)
+                {
+                    return;
+                }
+                _iplScanInProgress = true;
+                _iplScanCursor = 0;
+                _forceWorldStateScan = false;
+            }
+
+            // Scan a single lightweight chunk this tick (~150 IPLs/tick)
+            int end = Math.Min(_iplScanCursor + IplScanChunkSize, totalIpls);
+            for (int i = _iplScanCursor; i < end; i++)
+            {
+                _iplScanBuffer[i] = Function.Call<bool>(Hash.IS_IPL_ACTIVE, StoryIplList.All[i]);
+            }
+            _iplScanCursor = end;
+
+            if (_iplScanCursor < totalIpls)
+                return;
+
+            // Completed a full pass — hash snapshot and send EVT_WORLD_STATE ONLY if changed!
+            _iplScanInProgress = false;
+            _lastIplPassCompleted = now;
+
+            long propMask = ScanStoryInteriorPropsMask();
+            int snapshotHash = ComputeWorldStateSnapshotHash(_iplScanBuffer, propMask);
+
+            if (_hasSentWorldState && snapshotHash == _lastSentWorldStateHash && propMask == _lastSentPropMask)
+                return;
+
+            System.Text.StringBuilder iplSb = new System.Text.StringBuilder();
+            for (int i = 0; i < totalIpls; i++)
+            {
+                if (_iplScanBuffer[i])
+                {
+                    if (iplSb.Length > 0) iplSb.Append(',');
+                    iplSb.Append(i);
+                }
+            }
+            string iplStr = iplSb.ToString();
+
+            if (!_hasSentWorldState || iplStr != _lastSentIplStr || propMask != _lastSentPropMask)
+            {
+                _hasSentWorldState = true;
+                _lastSentWorldStateHash = snapshotHash;
                 _lastSentIplStr = iplStr;
                 _lastSentPropMask = propMask;
                 API.SendCustomEvent(EVT_WORLD_STATE, iplStr, propMask);
