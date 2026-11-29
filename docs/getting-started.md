@@ -12,20 +12,28 @@ finally how to connect and troubleshoot common issues.
 > Always keep `<AnnounceSelf>false</AnnounceSelf>` in `Settings.xml` and only
 > share your server IP or VPN with people you trust.
 
-## 1. Client setup (everyone — Host and Partners)
+> [!IMPORTANT]
+> **Grand Coop V is installed on the server ONLY — clients do NOT install it.**
+> If a player already has base RAGECOOP-V working in GTA V Legacy, they don't
+> need to download anything from this repo at all; the server streams Grand Coop
+> V automatically when they connect. Section 1 below is only for getting base
+> RAGECOOP-V installed on a fresh GTA V Legacy PC.
+
+## 1. Client setup (base RAGECOOP-V only — no Grand Coop V files)
 
 Every player needs **GTA V Legacy (PC)** — GTA V Enhanced is not supported by
-ScriptHookVDotNet3 or RAGECOOP-V. Friends joining do **not** need to download
-Grand Coop V; the server streams it automatically on connect.
+ScriptHookVDotNet3 or RAGECOOP-V. You do **not** install Grand Coop V on
+clients; the server sends it automatically on connect.
 
 > [!WARNING]
 > **Never launch GTA Online with ScriptHookV or RAGECOOP-V installed.** Only
 > play Story Mode while these files are in your GTA V folder.
 
-### Quick setup (automatic)
+### Quick setup (optional base RAGECOOP-V helper)
 
-Run the client setup script from `tools/` to install the latest
-ScriptHookVDotNet v3.7.0 Nightly and RAGECOOP-V Client automatically:
+If you don't already have RAGECOOP-V installed, you can run the helper script
+from `tools/` to install base ScriptHookVDotNet v3.7.0 Nightly and RAGECOOP-V
+Client automatically (it does **not** install Grand Coop V on your client):
 
 - **Windows:** Double-click `tools/setup-client.bat` (or run
   `.\tools\setup-client.ps1` in PowerShell).
@@ -246,9 +254,11 @@ Loaded 2 script(s)
    - Click **Connect**.
 3. Wait a second for RAGECOOP-V to download and start the client script. You'll
    see a notification showing your role (`HOST` or `PARTNER`).
-4. Press **`F6`** to customize your GTA Online character, **`F7`** for the
-   co-op menu (teleport, live host swap, sync controls), and **`F8`** to hop
-   into the Host's car or request a synced Wingman ride.
+4. Press **`F6`** (Co-op Partners only) to customize your GTA Online character
+   — the Mission Host stays as Michael, Franklin, or Trevor so Story Mode
+   missions trigger properly. Press **`F7`** for the co-op menu (teleport, live
+   host swap, sync controls), and **`F8`** to hop into the Host's car or request
+   a synced Wingman ride.
 
 ---
 

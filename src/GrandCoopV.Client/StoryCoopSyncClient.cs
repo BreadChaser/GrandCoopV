@@ -16,7 +16,7 @@ namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient : ClientScript
     {
-        private const int SCRIPT_VER = 51;
+        private const int SCRIPT_VER = 52;
         private const int EVT_ROLE = 0x53430001;
         private const int EVT_HOST_STATE = 0x53430002;
         private const int EVT_BUDDY_WANTED = 0x53430003;

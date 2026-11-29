@@ -79,19 +79,22 @@ All screenshots were taken in-game.
 - **Doors and gates**: syncs door lock states and open ratios around the Host so
   Partners never get stuck behind closed mission doors
 
-**Your own GTA Online character**
-- **Character Studio (`F6`)**: build a custom `mp_m_freemode_01` or
-  `mp_f_freemode_01` character instead of spawning as a clone of Michael,
-  Franklin, or Trevor
+**Your own GTA Online character (Co-op Partners)**
+- **Host stays Story Protagonist, Partners customize freely**: the Mission Host
+  must play as Michael, Franklin, or Trevor so GTA V's Story Mode mission
+  triggers and cutscenes work properly, while Co-op Partners can build their own
+  custom `mp_m_freemode_01` or `mp_f_freemode_01` character in the **`F6`
+  Character Studio**
 - **Full appearance options**: parent heritage blend, hair, highlights, eyes,
   beards, eyebrows, makeup, lipstick, clothing layers, accessories, and props
 - **Quick presets**: 5 male and 5 female outfits (*Street Boss*, *High Roller
   Suit*, *Tactical Heist*, *Biker Outlaw*, *Beach Casual*) plus a one-click
   randomizer
 - **Saved per username**: profiles save to the server as JSON, load
-  automatically when you join, and sync live to everyone in the session
-- **Story Protagonist mode**: switch back to Michael, Franklin, or Trevor at any
-  time if you prefer
+  automatically when you join as a Partner, and stay saved if you temporarily
+  claim Host via `F7`
+- **Story Protagonist mode**: Partners can switch back to Michael, Franklin, or
+  Trevor at any time if they prefer
 
 **Menus, sync stability, and getting around**
 - **Mouse and keyboard UI**: both menus (`F7` Co-op Menu and `F6` Character
@@ -109,10 +112,20 @@ All screenshots were taken in-game.
 
 ## Install
 
-**You need** GTA V (Legacy PC) with BattlEye disabled (`-nobattleye`),
+> [!IMPORTANT]
+> **Server-side install only — clients do NOT install Grand Coop V.**
+> Only the person running the RAGECOOP-V server downloads and installs Grand
+> Coop V. Friends joining only need standard GTA V Legacy + RAGECOOP-V — when
+> they connect, the server streams Grand Coop V to their game automatically.
+
+**Server requirements:** [RAGECOOP-V Server](https://github.com/RAGECOOP/RAGECOOP-V/releases)
+(.NET 6) + **Grand Coop V** (`Resources/`).
+
+**Client requirements (base RAGECOOP-V only — no Grand Coop V files):** GTA V
+Legacy (PC) with BattlEye disabled (`-nobattleye`),
 [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/),
 [ScriptHookVDotNet v3.7.0 Nightly](https://github.com/scripthookvdotnet/scripthookvdotnet-nightly/releases),
-and [RAGECOOP-V](https://github.com/RAGECOOP/RAGECOOP-V/releases).
+and [RAGECOOP-V Client](https://github.com/RAGECOOP/RAGECOOP-V/releases).
 
 For the full walkthrough (Windows & Linux/Proton launch options, exact folder
 layout, `Settings.xml` flags, port forwarding, and log troubleshooting), see
@@ -123,25 +136,25 @@ the **[Getting started guide](docs/getting-started.md)**.
 Interactive setup scripts live in [`tools/`](tools/) and fetch the latest
 official GitHub releases directly — no third-party binaries bundled.
 
-- **Everyone (client — Host and Partners):**
-  - **Windows:** Double-click `tools/setup-client.bat` (or run `.\tools\setup-client.ps1` in PowerShell).
-  - **Linux / SteamOS:** Run `./tools/setup-client.sh`.
-  - Auto-detects your GTA V Legacy folder, installs the latest
-    ScriptHookVDotNet v3.7.0 Nightly and RAGECOOP-V Client, walks you through
-    dropping `dinput8.dll` + `ScriptHookV.dll` from
-    [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/), and runs a file
-    verification checklist.
-- **Server host (only one person):**
+- **Server host (only one person installs Grand Coop V):**
   - **Windows:** Double-click `tools/setup-server.bat` (or run `.\tools\setup-server.ps1` in PowerShell).
   - **Linux:** Run `./tools/setup-server.sh`.
   - Downloads the latest RAGECOOP-V Server, installs Grand Coop V's
     `Resources/`, and writes ready-to-use friends-only `Settings.xml` and
     `StoryCoopConfig.json` configs from [`server-template/`](server-template/)
     without overwriting existing configs.
+- **Optional base RAGECOOP-V client helper (for friends who don't have RAGECOOP-V yet):**
+  - **Windows:** Double-click `tools/setup-client.bat` (or run `.\tools\setup-client.ps1` in PowerShell).
+  - **Linux / SteamOS:** Run `./tools/setup-client.sh`.
+  - This does **not** install Grand Coop V on the client — it just automates
+    installing base ScriptHookVDotNet v3.7.0 Nightly and RAGECOOP-V Client,
+    guides dropping `dinput8.dll` + `ScriptHookV.dll` from
+    [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/), and runs a file
+    checklist. If you already have RAGECOOP-V working, skip this completely.
 
 ### Manual install
 
-**Server host**
+**Server host (the only place Grand Coop V is installed)**
 
 1. Download the latest release zip from
    [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
@@ -159,13 +172,13 @@ official GitHub releases directly — no third-party binaries bundled.
    automatically (or copy
    [`server-template/StoryCoopConfig.json`](server-template/StoryCoopConfig.json)).
 
-**Friends joining**
+**Players joining (nothing from Grand Coop V to install)**
 
-No extra Grand Coop V files are needed. Follow the
-[client setup steps](docs/getting-started.md#1-client-setup-everyone--host-and-partners)
-to install ScriptHookV, ScriptHookVDotNet Nightly, and RAGECOOP-V, launch Story
-Mode, press `F9` to connect, and RAGECOOP-V streams the Grand Coop V client
-script automatically.
+Clients do **not** download or install Grand Coop V. As long as you have base
+RAGECOOP-V working in GTA V Legacy (see the
+[client setup steps](docs/getting-started.md#1-client-setup-base-ragecoop-v-only--no-grand-coop-v-files)
+if you need help installing RAGECOOP-V), just launch Story Mode, press `F9` to
+connect, and the server sends Grand Coop V automatically.
 
 ## Configuration
 
@@ -187,7 +200,7 @@ Saved player character profiles are stored in
 | Key | Action |
 |---|---|
 | `F7` | Open or close the Grand Coop V menu (mouse + keyboard) |
-| `F6` | Open or close the GTA Online Character Studio (mouse + keyboard) |
+| `F6` | Open or close the GTA Online Character Studio (Co-op Partners only; mouse + keyboard) |
 | `F8` | Hop into an open seat in the Host's vehicle, or request a synced Wingman ride |
 | `F9` | RAGECOOP-V's built-in connection menu |
 | `Arrow keys` / `Enter` / `Backspace` | Navigate menus, confirm, or go back |
@@ -226,9 +239,20 @@ RAGECOOP-V server `MaxPlayers` is set to, with one active Host and everyone
 else playing as Partners. That said, it has only been playtested live with 2
 players so far.
 
-**Do my friends need to install Grand Coop V manually?**
-No. Friends only need a working GTA V Legacy + RAGECOOP-V client install. The
-server sends the Grand Coop V client assembly automatically on join.
+**Do clients / friends need to download or install Grand Coop V?**
+No — **Grand Coop V is server-only**. Only the person running `RageCoop.Server`
+installs Grand Coop V. Players joining only need base GTA V Legacy + RAGECOOP-V,
+and the server streams the Grand Coop V client script automatically when they
+connect. (The `setup-client` script in `tools/` is just an optional helper for
+installing base RAGECOOP-V if your friends don't already have it.)
+
+**Can the Mission Host use a custom GTA Online character?**
+No. GTA V's Story Mode mission scripts require the Mission Host to play as
+Michael, Franklin, or Trevor so mission triggers, cutscenes, and protagonist
+switches work. Custom GTA Online characters (`F6`) are for Co-op Partners — if
+you claim Host live via `F7`, Grand Coop V switches you back to a Story
+Protagonist automatically and restores your saved Online character whenever you
+switch back to Partner.
 
 **Will this overwrite my Story Mode saves?**
 No. Grand Coop V never modifies your save files. The Host plays from their own

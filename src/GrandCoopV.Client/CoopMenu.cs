@@ -25,6 +25,7 @@ namespace StoryCoopSync
         private NativeMenu _settingsMenu = null;
 
         private NativeItem _hostSwapItem = null;
+        private NativeItem _charStudioItem = null;
         private NativeCheckboxItem _chkCleanWorld = null;
         private NativeCheckboxItem _chkMediaSync = null;
         private NativeCheckboxItem _chkOutfitSync = null;
@@ -85,13 +86,13 @@ namespace StoryCoopSync
             itemRide.Activated += (s, e) => RunMenuAction(RequestCoopRideOrJoinHost);
             _mainMenu.Add(itemRide);
 
-            NativeItem itemCharStudio = new NativeItem(
+            _charStudioItem = new NativeItem(
                 "Online Character & Swag Studio",
-                "Customize your own GTA Online Freemode character & swag (saved per username on the server).",
+                "Customize your own GTA Online Freemode character & swag (Co-op Partners only; saved per username on the server).",
                 "F6"
             );
-            itemCharStudio.Activated += (s, e) => RunMenuAction(OpenOnlineCharacterStudio);
-            _mainMenu.Add(itemCharStudio);
+            _charStudioItem.Activated += (s, e) => RunMenuAction(OpenOnlineCharacterStudio);
+            _mainMenu.Add(_charStudioItem);
 
             _hostSwapItem = new NativeItem(
                 "Claim Host Role (Use My Save)",
@@ -302,6 +303,20 @@ namespace StoryCoopSync
                         : " · MISSION";
                 }
                 _mainMenu.Name = roleTag + " · " + playerCount + "P" + statusSuffix;
+
+                if (_charStudioItem != null)
+                {
+                    if (_isHost)
+                    {
+                        _charStudioItem.AltTitle = "Partners Only";
+                        _charStudioItem.Description = "Mission Host must play as Michael, Franklin, or Trevor so story missions trigger. Custom Online characters are for Co-op Partners.";
+                    }
+                    else
+                    {
+                        _charStudioItem.AltTitle = "F6";
+                        _charStudioItem.Description = "Customize your own GTA Online Freemode character & swag (saved per username on the server).";
+                    }
+                }
 
                 if (_hostSwapItem != null)
                 {

@@ -15,8 +15,9 @@ namespace StoryCoopSync
 {
     public class StoryCoopCharacterStudio : ClientScript
     {
-        private const int CHAR_STUDIO_VER = 51;
+        private const int CHAR_STUDIO_VER = 52;
 
+        private const int EVT_ROLE = 0x53430001;
         private const int EVT_CHAR_SAVE = 0x53430010;
         private const int EVT_CHAR_REQ = 0x53430011;
         private const int EVT_CHAR_LOAD = 0x53430012;
@@ -267,6 +268,9 @@ namespace StoryCoopSync
 
         // Script lifecycle & networking state
         private bool _running = false;
+        private bool _roleKnown = false;
+        private bool _isHostRole = false;
+        private int _currentHostPlayerId = 0;
         private bool _profileRequested = false;
         private bool _profileLoadedFromServer = false;
         private int _reqAttempts = 0;
@@ -351,6 +355,7 @@ namespace StoryCoopSync
             UpdateSharedFreemodeFlags();
             OpenStudioAction = OpenStudio;
 
+            API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
             API.RegisterCustomEventHandler(EVT_CHAR_LOAD, OnCharLoadReceived);
             API.RegisterCustomEventHandler(EVT_CHAR_SYNC, OnCharSyncReceived);
 
@@ -420,6 +425,11 @@ namespace StoryCoopSync
             API.QueueAction(() =>
             {
                 if (!_running) return;
+                if (_isHostRole)
+                {
+                    Notification.PostTicker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
+                    return;
+                }
                 EnsureStudioMenusInitialized();
                 RememberCurrentStoryPed();
                 SyncStudioUiFromProfile();
@@ -468,6 +478,71 @@ namespace StoryCoopSync
             }
         }
 
+        private int GetStoryTargetModelHash()
+        {
+            if (_profile != null)
+            {
+                if (_profile.StoryPed == 1) return HashFranklin;
+                if (_profile.StoryPed == 2) return HashTrevor;
+            }
+            return HashMichael;
+        }
+
+        private void OnRoleReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || e == null || e.Args == null || e.Args.Length < 1) return;
+            bool isHost = false;
+            int hostId = 0;
+            try { isHost = Convert.ToBoolean(e.Args[0]); } catch { return; }
+            if (e.Args.Length >= 2)
+            {
+                try { hostId = Convert.ToInt32(e.Args[1]); } catch { }
+            }
+
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                bool wasHost = _isHostRole;
+                bool hadRole = _roleKnown;
+                _isHostRole = isHost;
+                _currentHostPlayerId = hostId;
+                _roleKnown = true;
+                if (hostId > 0) _appliedRemoteStates.Remove(hostId);
+                UpdateSharedFreemodeFlags();
+
+                if (_isHostRole)
+                {
+                    if (_studioPool != null) _studioPool.HideAll();
+                    Ped me = Game.Player.Character;
+                    if (me != null && me.Exists() && IsFreemodeModel(me.Model.Hash))
+                    {
+                        _pendingLocalApply = true;
+                        _pendingSyncAfterApply = false;
+                        Notification.PostTicker("~y~Grand Coop V:~w~ Mission Host uses Story Protagonist (Michael/Franklin/Trevor) so story missions trigger. Your Online character stays saved for Partner mode.", false);
+                    }
+                }
+                else
+                {
+                    // Partner role: apply saved custom GTA Online character automatically!
+                    if (_profileLoadedFromServer && _profile != null && _profile.Enabled)
+                    {
+                        Ped me = Game.Player.Character;
+                        bool needApply = (!hadRole || wasHost) || (me != null && me.Exists() && !IsFreemodeModel(me.Model.Hash));
+                        if (needApply)
+                        {
+                            RememberCurrentStoryPed();
+                            _pendingLocalApply = true;
+                            _pendingSyncAfterApply = true;
+                            if (hadRole && wasHost)
+                            {
+                                Notification.PostTicker("~g~Character Studio:~w~ Restored your saved GTA Online character! (~y~F6~w~ to edit)", false);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
         private void OnCharLoadReceived(CustomEventReceivedArgs e)
         {
             if (!_running || e == null || e.Args == null || e.Args.Length < 1) return;
@@ -487,7 +562,7 @@ namespace StoryCoopSync
                 _dirty = false;
                 UpdateSharedFreemodeFlags();
 
-                if (_profile.Enabled)
+                if (_profile.Enabled && _roleKnown && !_isHostRole)
                 {
                     RememberCurrentStoryPed();
                     _pendingLocalApply = true;
@@ -515,7 +590,7 @@ namespace StoryCoopSync
 
         private void UpdateSharedFreemodeFlags()
         {
-            bool localActive = _profile != null && _profile.Enabled;
+            bool localActive = !_isHostRole && _profile != null && _profile.Enabled;
             IsLocalFreemodeActive = localActive;
             try
             {
@@ -532,6 +607,7 @@ namespace StoryCoopSync
                 }
                 foreach (KeyValuePair<int, CharProfile> kv in _remoteProfiles)
                 {
+                    if (kv.Key == _currentHostPlayerId) continue;
                     if (kv.Value != null && kv.Value.Enabled)
                     {
                         _sharedFreemodePlayerIds.Add(kv.Key);
@@ -620,12 +696,12 @@ namespace StoryCoopSync
                 }
             }
 
-            // Detect death -> respawn transition to safely re-apply custom Freemode character
+            // Detect death -> respawn transition to safely re-apply custom Freemode character (Partners only)
             Ped me = Game.Player.Character;
             if (me != null && me.Exists())
             {
                 bool deadNow = me.IsDead || !Game.Player.IsAlive;
-                if (_wasDead && !deadNow && _profile.Enabled)
+                if (_wasDead && !deadNow && !_isHostRole && _profile.Enabled)
                 {
                     _pendingLocalApply = true;
                 }
@@ -642,8 +718,8 @@ namespace StoryCoopSync
                 EnforceRemoteProfiles();
             }
 
-            // Periodic local overlay/hair maintenance (every 2.5s when already on Freemode ped)
-            if (_profile.Enabled && !_pendingLocalApply && (now - _lastLocalMaintainTick).TotalMilliseconds >= 2500.0)
+            // Periodic local overlay/hair maintenance (every 2.5s when already on Freemode ped as Partner)
+            if (!_isHostRole && _profile.Enabled && !_pendingLocalApply && (now - _lastLocalMaintainTick).TotalMilliseconds >= 2500.0)
             {
                 _lastLocalMaintainTick = now;
                 MaintainLocalFreemodeAppearance();
@@ -680,7 +756,7 @@ namespace StoryCoopSync
             if (!IsSafeToSwapModel()) return;
 
             Ped me = Game.Player.Character;
-            int targetHash = _profile.TargetModelHash;
+            int targetHash = _isHostRole ? GetStoryTargetModelHash() : _profile.TargetModelHash;
 
             // If we're already on the target model, just apply appearance immediately (no swap needed!)
             if (me.Model.Hash == targetHash)
@@ -904,6 +980,11 @@ namespace StoryCoopSync
         private void ApplyRemoteProfileIfNeeded(int playerId, CharProfile prof, int profileHash)
         {
             if (prof == null || !prof.Enabled) return;
+            if (playerId > 0 && playerId == _currentHostPlayerId)
+            {
+                _appliedRemoteStates.Remove(playerId);
+                return;
+            }
 
             Ped rp = GetRemotePlayerPed(playerId);
             if (rp == null || !rp.Exists()) return;
@@ -1851,6 +1932,12 @@ namespace StoryCoopSync
 
             if (e.KeyCode == Keys.F6)
             {
+                if (_isHostRole)
+                {
+                    if (_studioPool != null) _studioPool.HideAll();
+                    Notification.PostTicker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
+                    return;
+                }
                 EnsureStudioMenusInitialized();
                 if (_studioPool.AreAnyVisible)
                 {
