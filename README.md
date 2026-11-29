@@ -107,6 +107,10 @@ All screenshots were taken in-game.
   in the Host's vehicle; if the vehicle is full, the Host spawns a stationary,
   synced Wingman ride with safe spawn clearance that seats you automatically
   (tracked per player for 3+ player sessions)
+- **Zero-restart live hot-reload**: drop an updated `GrandCoopV_Client_*.dll`
+  into `Resources/Client/GrandCoopV/` while the server is running and every
+  connected player (plus late joiners) updates and reloads in place in under 2
+  seconds — no server restart, no GTA V restart, and no disconnect
 - **Quick travel**: teleport to the Host, summon all Partners, or warp straight
   to the Host's active objective from `F7`
 
@@ -160,7 +164,7 @@ official GitHub releases directly — no third-party binaries bundled.
    [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
 2. Extract `Resources/` directly into your RAGECOOP-V server folder so you have:
    - `Resources/Server/GrandCoopV/GrandCoopV.Server.dll`
-   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_2.dll`
+   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_3.dll`
 3. Copy [`server-template/Settings.xml`](server-template/Settings.xml) into your
    server folder (or verify `<AnnounceSelf>false</AnnounceSelf>`,
    `<KickGodMode>false</KickGodMode>`, and `<KickSpamming>false</KickSpamming>`
@@ -190,6 +194,7 @@ connect, and the server sends Grand Coop V automatically.
 | `PreferLocalhostHost` | `true` | Prefer a client connecting from `127.0.0.1` when choosing the initial Host. |
 | `AutoAssignFirstHost` | `true` | Assign the first player who joins as Host, and promote the next player if the Host leaves. |
 | `AllowLiveHostSwap` | `true` | Allow players to claim or pass the Host role live from the `F7` menu. |
+| `AutoHotReloadClient` | `true` | Watch `Resources/Client/GrandCoopV/` for updated client DLLs and push live zero-restart hot-reloads to connected players (and late joiners) without restarting `RageCoop.Server`. |
 | `DebugTelemetry` | `false` | Print verbose `[TELEM:*]` sync logs to the server console for troubleshooting. |
 
 Saved player character profiles are stored in
@@ -285,7 +290,7 @@ LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
 ./build.sh
 ```
 
-The packaged resource lands in `dist/GrandCoopV-v1_0_2.zip`. On Windows, you can
+The packaged resource lands in `dist/GrandCoopV-v1_0_3.zip`. On Windows, you can
 also open `src/GrandCoopV.Server/GrandCoopV.Server.csproj` and
 `src/GrandCoopV.Client/GrandCoopV.Client.csproj` directly with `dotnet build`
 or Visual Studio.

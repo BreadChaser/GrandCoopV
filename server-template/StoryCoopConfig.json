@@ -3,5 +3,6 @@
   "PreferLocalhostHost": true,
   "AutoAssignFirstHost": true,
   "AllowLiveHostSwap": true,
+  "AutoHotReloadClient": true,
   "DebugTelemetry": false
 }

@@ -87,7 +87,7 @@ namespace StoryCoopSync
             _mainMenu.Add(itemRide);
 
             _charStudioItem = new NativeItem(
-                "Online Character & Swag Studio",
+                "Character Studio",
                 "Customize your own GTA Online Freemode character & swag (Co-op Partners only; saved per username on the server).",
                 "F6"
             );

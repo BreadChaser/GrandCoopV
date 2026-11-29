@@ -16,7 +16,7 @@ namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient : ClientScript
     {
-        private const int SCRIPT_VER = 52;
+        private const int SCRIPT_VER = 53;
         private const int EVT_ROLE = 0x53430001;
         private const int EVT_HOST_STATE = 0x53430002;
         private const int EVT_BUDDY_WANTED = 0x53430003;
@@ -168,6 +168,7 @@ namespace StoryCoopSync
         public override void OnStart()
         {
             _running = true;
+            _myGen = BumpActiveGen();
             try { AppDomain.CurrentDomain.SetData("StoryCoopSync_ActiveVer", SCRIPT_VER); } catch { }
 
             InitEntityPoolReflection();
@@ -186,9 +187,12 @@ namespace StoryCoopSync
             API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamageReceived);
             API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSyncReceived);
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSyncReceived);
+            API.RegisterCustomEventHandler(EVT_CLIENT_HOTRELOAD, OnClientHotReloadChunk);
 
             API.QueueAction(() =>
             {
+                if (!_running || IsSuperseded()) return;
+
                 _syncPedGroupHash = Function.Call<int>(Hash.GET_HASH_KEY, "SYNCPED");
                 _buddyGroup = World.AddRelationshipGroup("COOP_BUDDY");
                 Function.Call(Hash.REQUEST_ANIM_DICT, "melee@unarmed@streamed_core");
@@ -198,13 +202,21 @@ namespace StoryCoopSync
 
                 // Client-initiated handshake so EVT_ROLE can NEVER be missed on fast connect!
                 _lastHelloSend = DateTime.UtcNow;
-                API.SendCustomEvent(EVT_HELLO);
+                API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash());
             });
         }
 
         public override void OnStop()
         {
             _running = false;
+            try
+            {
+                API.Events.OnTick -= OnTick;
+                API.Events.OnKeyDown -= OnKeyDown;
+            }
+            catch { }
+            UnregisterScriptHandlersFromRageCoop(typeof(StoryCoopSyncClient));
+
             API.QueueAction(() =>
             {
                 API.Events.OnTick -= OnTick;
@@ -1910,16 +1922,14 @@ namespace StoryCoopSync
         // ============================================================
         private void OnTick()
         {
-            if (!_running || !API.IsOnServer)
-                return;
-
-            // Prevent older versions from ever overlapping with newer hot-loaded versions
-            try
+            if (!_running || IsSuperseded())
             {
-                object v = AppDomain.CurrentDomain.GetData("StoryCoopSync_ActiveVer");
-                if (v is int && (int)v > SCRIPT_VER) { OnStop(); return; }
+                OnStop();
+                return;
             }
-            catch { }
+
+            if (!API.IsOnServer)
+                return;
 
             DrawMenuIfOpen();
             TickSyncStabilizer();
@@ -1932,7 +1942,7 @@ namespace StoryCoopSync
             if (!_roleKnown && (now - _lastHelloSend).TotalSeconds >= 2.0)
             {
                 _lastHelloSend = now;
-                API.SendCustomEvent(EVT_HELLO);
+                API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash());
             }
 
             // Every frame on Host: enforce clean cutscene hiding & instant restore the exact frame cutscene ends!
@@ -2887,6 +2897,11 @@ namespace StoryCoopSync
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
+            if (!_running || IsSuperseded())
+            {
+                OnStop();
+                return;
+            }
             if (API.IsChatFocused) return;
             if (HandleMenuKeyDown(e.KeyCode)) return;
 

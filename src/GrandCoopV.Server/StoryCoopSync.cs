@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 using RageCoop.Server;
 using RageCoop.Server.Scripting;
 
@@ -13,6 +15,7 @@ namespace StoryCoopSync
         public bool PreferLocalhostHost { get; set; } = true;
         public bool AutoAssignFirstHost { get; set; } = true;
         public bool AllowLiveHostSwap { get; set; } = true;
+        public bool AutoHotReloadClient { get; set; } = true;
         public bool DebugTelemetry { get; set; } = false;
     }
 
@@ -34,6 +37,10 @@ namespace StoryCoopSync
         private const int EVT_OUTFIT_SYNC = 0x5343000E;
         private const int EVT_HOST_SWAP = 0x5343000F;
         private const int EVT_FLASHLIGHT_SYNC = 0x53430014;
+        private const int EVT_CLIENT_HOTRELOAD = 0x53430016;
+
+        private const int HOTRELOAD_CHUNK_SIZE = 24 * 1024;
+        private const int HOTRELOAD_POLL_MS = 2000;
 
         private readonly object _hostLock = new object();
         private StoryCoopConfig _config = new StoryCoopConfig();
@@ -44,6 +51,17 @@ namespace StoryCoopSync
         private object[] _lastHostState = null;
         private object[] _lastWorldState = null;
         private object[] _lastHostOutfit = null;
+
+        // Live client DLL hot-reload state
+        private readonly object _hotReloadLock = new object();
+        private string _clientResourceDir = "";
+        private byte[] _clientDllBytes = null;
+        private string _clientDllHash = "";
+        private string _clientDllName = "";
+        private string _initialBootHash = "";
+        private bool _hasHotReloadedSinceBoot = false;
+        private Timer _hotReloadTimer = null;
+        private int _hotReloadPolling = 0;
 
         public override void OnStart()
         {
@@ -67,10 +85,13 @@ namespace StoryCoopSync
             API.RegisterCustomEventHandler(EVT_HOST_SWAP, OnHostSwap);
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSync);
 
+            InitClientHotReloadWatcher();
+
             Logger?.Info(
-                $"[StoryCoopSync] v4.9 Server active (Live Host Swap + Multi-Player + Sync Stabilizer + Smooth Transitions) | " +
+                $"[StoryCoopSync] v5.0 Server active (Live Hot-Reload + Live Host Swap + Multi-Player + Sync Stabilizer + Smooth Transitions) | " +
                 $"HostUsername='{_config.HostUsername}' PreferLocalhost={_config.PreferLocalhostHost} " +
-                $"AutoAssign={_config.AutoAssignFirstHost} AllowSwap={_config.AllowLiveHostSwap} DebugTelemetry={_config.DebugTelemetry}"
+                $"AutoAssign={_config.AutoAssignFirstHost} AllowSwap={_config.AllowLiveHostSwap} " +
+                $"AutoHotReload={_config.AutoHotReloadClient} DebugTelemetry={_config.DebugTelemetry}"
             );
         }
 
@@ -78,6 +99,9 @@ namespace StoryCoopSync
         {
             API.Events.OnPlayerReady -= OnPlayerReady;
             API.Events.OnPlayerDisconnected -= OnPlayerDisconnected;
+
+            try { _hotReloadTimer?.Dispose(); } catch { }
+            _hotReloadTimer = null;
         }
 
         private void LoadOrCreateConfig()
@@ -151,6 +175,232 @@ namespace StoryCoopSync
             if (Directory.Exists(resourceDir)) return resourcePath;
             if (!string.IsNullOrEmpty(dataDir)) return Path.Combine(dataDir, fileName);
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, fileName);
+        }
+
+        private string ResolveClientResourceDir()
+        {
+            string resName = !string.IsNullOrEmpty(CurrentResource?.Name) ? CurrentResource.Name : "StoryCoopSync";
+            string primary = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources", "Client", resName);
+            if (Directory.Exists(primary)) return primary;
+
+            try
+            {
+                string loc = typeof(StoryCoopSyncServer).Assembly.Location;
+                if (!string.IsNullOrEmpty(loc))
+                {
+                    string asmDir = Path.GetDirectoryName(loc) ?? "";
+                    if (!string.IsNullOrEmpty(asmDir))
+                    {
+                        string fromAsm = Path.GetFullPath(Path.Combine(asmDir, "..", "..", "Client", resName));
+                        if (Directory.Exists(fromAsm)) return fromAsm;
+                    }
+                }
+            }
+            catch { }
+
+            string fromCwd = Path.Combine(Directory.GetCurrentDirectory(), "Resources", "Client", resName);
+            if (Directory.Exists(fromCwd)) return fromCwd;
+
+            return primary;
+        }
+
+        private static string FindNewestClientDll(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            string bestPath = null;
+            DateTime bestTime = DateTime.MinValue;
+            try
+            {
+                foreach (string file in Directory.GetFiles(dir, "*.dll"))
+                {
+                    try
+                    {
+                        var fi = new FileInfo(file);
+                        if (!fi.Exists || fi.Length < 4096) continue;
+                        DateTime wt = fi.LastWriteTimeUtc;
+                        if (bestPath == null || wt > bestTime)
+                        {
+                            bestPath = file;
+                            bestTime = wt;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return bestPath;
+        }
+
+        private static string ComputeShortSha256(byte[] data)
+        {
+            byte[] digest = SHA256.HashData(data);
+            return Convert.ToHexString(digest).Substring(0, 16);
+        }
+
+        private void InitClientHotReloadWatcher()
+        {
+            _clientResourceDir = ResolveClientResourceDir();
+            string dllPath = FindNewestClientDll(_clientResourceDir);
+            if (!string.IsNullOrEmpty(dllPath))
+            {
+                try
+                {
+                    byte[] bytes = File.ReadAllBytes(dllPath);
+                    if (bytes.Length >= 4096)
+                    {
+                        string hash = ComputeShortSha256(bytes);
+                        string name = Path.GetFileName(dllPath);
+                        lock (_hotReloadLock)
+                        {
+                            _clientDllBytes = bytes;
+                            _clientDllHash = hash;
+                            _clientDllName = name;
+                            _initialBootHash = hash;
+                            _hasHotReloadedSinceBoot = false;
+                        }
+                        Logger?.Info($"[StoryCoopSync] Watching client DLL '{name}' ({bytes.Length} bytes, hash={hash}) in '{_clientResourceDir}'");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger?.Warning($"[StoryCoopSync] Failed reading initial client DLL '{dllPath}': {ex.Message}");
+                }
+            }
+            else
+            {
+                Logger?.Info($"[StoryCoopSync] Watching client folder '{_clientResourceDir}' (no client DLL found yet)");
+            }
+
+            if (_config.AutoHotReloadClient)
+            {
+                _hotReloadTimer = new Timer(OnHotReloadTimerTick, null, HOTRELOAD_POLL_MS, HOTRELOAD_POLL_MS);
+            }
+        }
+
+        private void OnHotReloadTimerTick(object state)
+        {
+            if (!_config.AutoHotReloadClient) return;
+            if (Interlocked.CompareExchange(ref _hotReloadPolling, 1, 0) != 0) return;
+
+            try
+            {
+                string dllPath = FindNewestClientDll(_clientResourceDir);
+                if (string.IsNullOrEmpty(dllPath)) return;
+
+                byte[] bytes;
+                try
+                {
+                    var fi = new FileInfo(dllPath);
+                    if (!fi.Exists || fi.Length < 4096) return;
+                    bytes = File.ReadAllBytes(dllPath);
+                }
+                catch
+                {
+                    return;
+                }
+
+                if (bytes.Length < 4096) return;
+                string newHash = ComputeShortSha256(bytes);
+
+                string prevHash;
+                lock (_hotReloadLock) { prevHash = _clientDllHash; }
+                if (string.Equals(newHash, prevHash, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                // Wait briefly and re-verify file stability to avoid reading a half-written copy
+                long firstLen = bytes.Length;
+                Thread.Sleep(250);
+                try
+                {
+                    var fi2 = new FileInfo(dllPath);
+                    if (!fi2.Exists || fi2.Length < 4096) return;
+                    if (fi2.Length != firstLen)
+                    {
+                        bytes = File.ReadAllBytes(dllPath);
+                        if (bytes.Length < 4096) return;
+                        newHash = ComputeShortSha256(bytes);
+                    }
+                    else
+                    {
+                        byte[] verifyBytes = File.ReadAllBytes(dllPath);
+                        if (verifyBytes.Length != firstLen)
+                        {
+                            bytes = verifyBytes;
+                            newHash = ComputeShortSha256(bytes);
+                        }
+                    }
+                }
+                catch
+                {
+                    return;
+                }
+
+                string dllName = Path.GetFileName(dllPath);
+                lock (_hotReloadLock)
+                {
+                    if (string.Equals(newHash, _clientDllHash, StringComparison.OrdinalIgnoreCase))
+                        return;
+
+                    _clientDllBytes = bytes;
+                    _clientDllHash = newHash;
+                    _clientDllName = dllName;
+                    _hasHotReloadedSinceBoot = true;
+                }
+
+                var readyClients = new List<Client>();
+                foreach (var kv in API.GetAllClients())
+                {
+                    Client c = kv.Value;
+                    if (c != null && c.IsReady)
+                    {
+                        readyClients.Add(c);
+                    }
+                }
+
+                Logger?.Info(
+                    $"[StoryCoopSync] Hot-reloaded client DLL '{dllName}' ({bytes.Length} bytes, hash={newHash}) -> pushing to {readyClients.Count} connected player(s)"
+                );
+
+                foreach (Client c in readyClients)
+                {
+                    PushClientDllToClient(c, bytes, newHash, dllName);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.Warning($"[StoryCoopSync] Hot-reload poll error: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _hotReloadPolling, 0);
+            }
+        }
+
+        private void PushClientDllToClient(Client client, byte[] dllBytes, string hash, string dllName)
+        {
+            if (client == null || dllBytes == null || dllBytes.Length == 0) return;
+
+            int totalBytes = dllBytes.Length;
+            int totalChunks = (totalBytes + HOTRELOAD_CHUNK_SIZE - 1) / HOTRELOAD_CHUNK_SIZE;
+            for (int chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++)
+            {
+                try
+                {
+                    int offset = chunkIdx * HOTRELOAD_CHUNK_SIZE;
+                    int len = Math.Min(HOTRELOAD_CHUNK_SIZE, totalBytes - offset);
+                    string b64Chunk = Convert.ToBase64String(dllBytes, offset, len);
+                    client.SendCustomEvent(EVT_CLIENT_HOTRELOAD, hash, totalBytes, chunkIdx, totalChunks, b64Chunk, dllName);
+                    if (totalChunks > 1 && chunkIdx + 1 < totalChunks)
+                    {
+                        Thread.Sleep(10);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger?.Warning($"[StoryCoopSync] Failed pushing hot-reload chunk {chunkIdx + 1}/{totalChunks} to '{client.Username}': {ex.Message}");
+                    return;
+                }
+            }
         }
 
         private static bool IsLocalhost(Client c)
@@ -630,6 +880,17 @@ namespace StoryCoopSync
         {
             if (e.Client == null) return;
 
+            int clientScriptVer = 0;
+            string clientLoadedHash = "";
+            if (e.Args != null && e.Args.Length >= 1)
+            {
+                try { clientScriptVer = Convert.ToInt32(e.Args[0]); } catch { }
+            }
+            if (e.Args != null && e.Args.Length >= 2 && e.Args[1] is string h)
+            {
+                clientLoadedHash = h.Trim().ToUpperInvariant();
+            }
+
             bool isHost;
             int hostId;
             bool broadcasted;
@@ -641,7 +902,9 @@ namespace StoryCoopSync
                 hostId = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
             }
 
-            Logger?.Info($"[StoryCoopSync] Client HELLO from '{e.Client.Username}' -> role={(isHost ? "HOST" : "BUDDY")} (hostId={hostId})");
+            string verDesc = clientScriptVer > 0 ? $" ver={clientScriptVer}" : "";
+            string hashDesc = !string.IsNullOrEmpty(clientLoadedHash) ? $" hash={clientLoadedHash}" : "";
+            Logger?.Info($"[StoryCoopSync] Client HELLO from '{e.Client.Username}'{verDesc}{hashDesc} -> role={(isHost ? "HOST" : "BUDDY")} (hostId={hostId})");
             if (!broadcasted)
             {
                 e.Client.SendCustomEvent(EVT_ROLE, isHost, hostId);
@@ -649,6 +912,39 @@ namespace StoryCoopSync
             if (!isHost)
             {
                 SendCachedHostStateToBuddy(e.Client);
+            }
+
+            if (_config.AutoHotReloadClient)
+            {
+                byte[] pushBytes = null;
+                string pushHash = "";
+                string pushName = "";
+                bool shouldPush = false;
+
+                lock (_hotReloadLock)
+                {
+                    bool clientHasCurrentBoot = string.IsNullOrEmpty(clientLoadedHash) &&
+                        string.Equals(_clientDllHash, _initialBootHash, StringComparison.OrdinalIgnoreCase);
+
+                    if (_hasHotReloadedSinceBoot &&
+                        _clientDllBytes != null &&
+                        !string.IsNullOrEmpty(_clientDllHash) &&
+                        !clientHasCurrentBoot &&
+                        !string.Equals(clientLoadedHash, _clientDllHash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        shouldPush = true;
+                        pushBytes = _clientDllBytes;
+                        pushHash = _clientDllHash;
+                        pushName = _clientDllName;
+                    }
+                }
+
+                if (shouldPush)
+                {
+                    Client targetClient = e.Client;
+                    Logger?.Info($"[StoryCoopSync] Pushing hot-reloaded client DLL ({pushHash}) to newly joined '{targetClient.Username}' (had '{clientLoadedHash}')");
+                    ThreadPool.QueueUserWorkItem(_ => PushClientDllToClient(targetClient, pushBytes, pushHash, pushName));
+                }
             }
         }
 

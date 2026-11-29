@@ -7,7 +7,7 @@ SERVER_REFS_DIR="${SERVER_REFS_DIR:-$ROOT_DIR/refs/server}"
 LEMONUI_DLL="${LEMONUI_DLL:-$ROOT_DIR/refs/LemonUI.SHVDN3.dll}"
 PROTON_WINE="${PROTON_WINE:-$HOME/.steam/steam/steamapps/common/Proton - Experimental/files/bin/wine}"
 PROTON_PREFIX="${PROTON_PREFIX:-$HOME/.steam/steam/steamapps/compatdata/271590/pfx}"
-CLIENT_VER="${CLIENT_VER:-v1_0_2}"
+CLIENT_VER="${CLIENT_VER:-v1_0_3}"
 
 OUT_SRV="$ROOT_DIR/dist/Resources/Server/GrandCoopV"
 OUT_CLI="$ROOT_DIR/dist/Resources/Client/GrandCoopV"
@@ -43,7 +43,8 @@ WINEPREFIX="$PROTON_PREFIX" "$PROTON_WINE" \
   "Z:${ROOT_DIR//\//\\}\\src\\GrandCoopV.Client\\DoorSync.cs" \
   "Z:${ROOT_DIR//\//\\}\\src\\GrandCoopV.Client\\CoopPartner.cs" \
   "Z:${ROOT_DIR//\//\\}\\src\\GrandCoopV.Client\\CharacterCreator.cs" \
-  "Z:${ROOT_DIR//\//\\}\\src\\GrandCoopV.Client\\SyncStabilizer.cs"
+  "Z:${ROOT_DIR//\//\\}\\src\\GrandCoopV.Client\\SyncStabilizer.cs" \
+  "Z:${ROOT_DIR//\//\\}\\src\\GrandCoopV.Client\\HotReload.cs"
 
 echo "==> Bundling setup tools and server-template..."
 cp -r "$ROOT_DIR/tools" "$ROOT_DIR/dist/tools"

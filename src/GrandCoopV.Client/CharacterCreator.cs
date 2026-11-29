@@ -15,7 +15,7 @@ namespace StoryCoopSync
 {
     public class StoryCoopCharacterStudio : ClientScript
     {
-        private const int CHAR_STUDIO_VER = 52;
+        private const int CHAR_STUDIO_VER = 53;
 
         private const int EVT_ROLE = 0x53430001;
         private const int EVT_CHAR_SAVE = 0x53430010;
@@ -338,13 +338,20 @@ namespace StoryCoopSync
         private readonly Dictionary<int, NativeSliderItem> _uiPropDraw = new Dictionary<int, NativeSliderItem>();
         private readonly Dictionary<int, NativeSliderItem> _uiPropTex = new Dictionary<int, NativeSliderItem>();
         private readonly Random _rng = new Random();
+        private int _myStudioGen = 0;
 
         public override void OnStart()
         {
             _running = true;
             try
             {
+                int nextGen = 1;
+                object curGen = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveGen");
+                if (curGen is int) nextGen = (int)curGen + 1;
+                _myStudioGen = nextGen;
+                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_ActiveGen", _myStudioGen);
                 AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_ActiveVer", CHAR_STUDIO_VER);
+                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_StopAction", (Action)OnStop);
                 AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_OpenAction", (Action)OpenStudio);
                 AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_CloseAction", (Action)CloseStudioSilently);
                 AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_IsFreemodeActive", false);
@@ -361,7 +368,7 @@ namespace StoryCoopSync
 
             API.QueueAction(() =>
             {
-                if (!_running) return;
+                if (!_running || IsSupersededByNewerVersion()) return;
                 API.Events.OnTick += OnTick;
                 API.Events.OnKeyDown += OnKeyDown;
 
@@ -381,9 +388,19 @@ namespace StoryCoopSync
 
             try
             {
-                object curVer = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveVer");
-                if (curVer is int && (int)curVer == CHAR_STUDIO_VER)
+                API.Events.OnTick -= OnTick;
+                API.Events.OnKeyDown -= OnKeyDown;
+            }
+            catch { }
+
+            StoryCoopSyncClient.UnregisterScriptHandlersFromRageCoop(typeof(StoryCoopCharacterStudio));
+
+            try
+            {
+                object curGen = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveGen");
+                if (curGen is int && (int)curGen == _myStudioGen)
                 {
+                    AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_StopAction", null);
                     AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_OpenAction", null);
                     AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_CloseAction", null);
                     AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_IsFreemodeActive", false);
@@ -409,6 +426,11 @@ namespace StoryCoopSync
         {
             try
             {
+                object g = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveGen");
+                if (g is int && _myStudioGen > 0 && (int)g > _myStudioGen)
+                {
+                    return true;
+                }
                 object v = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveVer");
                 if (v is int && (int)v > CHAR_STUDIO_VER)
                 {
@@ -1927,8 +1949,12 @@ namespace StoryCoopSync
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
-            if (!_running || API.IsChatFocused) return;
-            if (IsSupersededByNewerVersion()) return;
+            if (!_running || IsSupersededByNewerVersion())
+            {
+                OnStop();
+                return;
+            }
+            if (API.IsChatFocused) return;
 
             if (e.KeyCode == Keys.F6)
             {
