@@ -16,7 +16,7 @@ namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient : ClientScript
     {
-        private const int SCRIPT_VER = 49;
+        private const int SCRIPT_VER = 50;
         private const int EVT_ROLE = 0x53430001;
         private const int EVT_HOST_STATE = 0x53430002;
         private const int EVT_BUDDY_WANTED = 0x53430003;
@@ -154,6 +154,7 @@ namespace StoryCoopSync
             try { AppDomain.CurrentDomain.SetData("StoryCoopSync_ActiveVer", SCRIPT_VER); } catch { }
 
             InitEntityPoolReflection();
+            InitSyncStabilizerReflection();
 
             API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
             API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostStateReceived);
@@ -167,6 +168,7 @@ namespace StoryCoopSync
             API.RegisterCustomEventHandler(EVT_MELEE_SWING, OnMeleeSwingReceived);
             API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamageReceived);
             API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSyncReceived);
+            API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSyncReceived);
 
             API.QueueAction(() =>
             {
@@ -225,6 +227,7 @@ namespace StoryCoopSync
 
                 RestoreHiddenCutsceneEntities();
                 ClearSyncedBlips();
+                CleanupSyncStabilizer();
             });
         }
 
@@ -326,8 +329,9 @@ namespace StoryCoopSync
 
                 string msg = string.Format(
                     CultureInfo.InvariantCulture,
-                    "wPeds={0} wVehs={1} | poolPeds(loc={2},rem={3}) poolVehs(loc={4},rem={5}) | del(p={6},v={7}) | miss={8} conv={9} cs={10} wnt={11} doors={12}",
+                    "wPeds={0} wVehs={1} | poolPeds(loc={2},rem={3}) poolVehs(loc={4},rem={5}) | del(p={6},v={7}) | stab(vClamp={8},vLgt={9},wep={10},oos={11}) | miss={12} conv={13} cs={14} wnt={15} doors={16}",
                     worldPeds, worldVehs, pLoc, pRem, vLoc, vRem, _delPedsCount, _delVehsCount,
+                    _stabVehVelocityClamps, _stabVehLightFixes, _stabPedWeaponFixes, _stabOutOfSyncSaves,
                     Game.IsMissionActive ? 1 : 0,
                     Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING) ? 1 : 0,
                     Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ? 1 : 0,
@@ -337,6 +341,10 @@ namespace StoryCoopSync
                 _delPedsCount = 0;
                 _delVehsCount = 0;
                 _doorsUnlockedCount = 0;
+                _stabVehVelocityClamps = 0;
+                _stabVehLightFixes = 0;
+                _stabPedWeaponFixes = 0;
+                _stabOutOfSyncSaves = 0;
                 SendTelemetry(msg);
             }
             catch (Exception ex)
@@ -365,7 +373,7 @@ namespace StoryCoopSync
                             {
                                 if (sv.MainVehicle.Position.DistanceTo(pos) < 120f)
                                 {
-                                    sv.SendFullNextFrame = true;
+                                    ForceSendVehicleFullSyncNow(sv);
                                 }
                             }
                         }
@@ -382,7 +390,7 @@ namespace StoryCoopSync
                             {
                                 if (sp.MainPed.Position.DistanceTo(pos) < 120f)
                                 {
-                                    sp.SendFullNextFrame = true;
+                                    ForceSendPedFullSyncNow(sp);
                                 }
                             }
                         }
@@ -1551,6 +1559,7 @@ namespace StoryCoopSync
             catch { }
 
             DrawMenuIfOpen();
+            TickSyncStabilizer();
             CheckLocalMeleeSwing();
             TickRemoteMeleeAnim();
 
@@ -1815,6 +1824,7 @@ namespace StoryCoopSync
 
                 // Record every vehicle that originated from Host (!sv.IsLocal) so if Buddy drives it
                 // and RAGECOOP temporarily flips sv.IsLocal=true, Clean World still knows it's Host's car!
+                // Prune only vanished entries instead of clearing the whole set (which previously caused despawns!).
                 if (_vehsByIdField != null)
                 {
                     try
@@ -1822,8 +1832,26 @@ namespace StoryCoopSync
                         Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
                         if (dv != null)
                         {
-                            if (_hostOriginatedVehIds.Count > 800) _hostOriginatedVehIds.Clear();
-                            if (_hostOriginatedVehHandles.Count > 800) _hostOriginatedVehHandles.Clear();
+                            if (_hostOriginatedVehIds.Count > 500)
+                            {
+                                List<int> dropIds = new List<int>();
+                                foreach (int id in _hostOriginatedVehIds)
+                                {
+                                    if (!dv.ContainsKey(id)) dropIds.Add(id);
+                                }
+                                for (int k = 0; k < dropIds.Count; k++) _hostOriginatedVehIds.Remove(dropIds[k]);
+                            }
+                            if (_hostOriginatedVehHandles.Count > 500)
+                            {
+                                HashSet<int> liveHandles = new HashSet<int>();
+                                foreach (SyncedVehicle svCheck in new List<SyncedVehicle>(dv.Values))
+                                {
+                                    if (svCheck != null && svCheck.MainVehicle != null && svCheck.MainVehicle.Exists())
+                                        liveHandles.Add(svCheck.MainVehicle.Handle);
+                                }
+                                _hostOriginatedVehHandles.IntersectWith(liveHandles);
+                                _buddyProtectedVehHandles.IntersectWith(liveHandles);
+                            }
                             foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
                             {
                                 if (sv != null && !sv.IsLocal)
@@ -1875,22 +1903,26 @@ namespace StoryCoopSync
 
                     // 1. Delete ALL local non-Host-originated vehicles within 220m (EVEN IF IS_ENTITY_A_MISSION_ENTITY!)
                     //    This kills duplicate vehicle_gen_controller personal/safehouse cars, leftover cutscene vehicles,
-                    //    and local prop trailers before RAGECOOP can sync them back into Host's mission!
+                    //    and local prop trailers before RAGECOOP can sync them back into Host's mission —
+                    //    while NEVER deleting any car a player is riding in, recently drove, or that originated from Host!
+                    int myLastVehHandle = (me.LastVehicle != null && me.LastVehicle.Exists()) ? me.LastVehicle.Handle : 0;
                     Vehicle[] vehs = World.GetNearbyVehicles(me, 220f);
                     for (int i = 0; i < vehs.Length; i++)
                     {
                         Vehicle v = vehs[i];
                         if (v == null || !v.Exists()) continue;
                         if (v == me.CurrentVehicle) continue;
+                        if (myLastVehHandle != 0 && v.Handle == myLastVehHandle) continue;
                         if (IsRemoteSyncedVehicle(v.Handle)) continue;
                         if (_hostOriginatedVehHandles.Contains(v.Handle)) continue;
+                        if (_buddyProtectedVehHandles.Contains(v.Handle)) continue;
 
                         if (_getVehicleByHandle != null)
                         {
                             try
                             {
                                 SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
-                                if (sv != null && _hostOriginatedVehIds.Contains(sv.ID)) continue;
+                                if (sv != null && (_hostOriginatedVehIds.Contains(sv.ID) || sv.ID == _buddyMyWingmanSyncId)) continue;
                             }
                             catch { }
                         }
@@ -1919,11 +1951,13 @@ namespace StoryCoopSync
                                 foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
                                 {
                                     if (sv == null || !sv.IsLocal) continue;
-                                    if (_hostOriginatedVehIds.Contains(sv.ID)) continue;
+                                    if (_hostOriginatedVehIds.Contains(sv.ID) || sv.ID == _buddyMyWingmanSyncId) continue;
                                     Vehicle v = sv.MainVehicle;
                                     if (v == null || !v.Exists()) continue;
                                     if (v == me.CurrentVehicle) continue;
+                                    if (myLastVehHandle != 0 && v.Handle == myLastVehHandle) continue;
                                     if (_hostOriginatedVehHandles.Contains(v.Handle)) continue;
+                                    if (_buddyProtectedVehHandles.Contains(v.Handle)) continue;
 
                                     Ped drv = v.Driver;
                                     if (drv != null && drv.Exists() && (remotePlayerHandles.Contains(drv.Handle) || IsRemoteSyncedPed(drv.Handle)))
@@ -2001,11 +2035,11 @@ namespace StoryCoopSync
                         }
                     }
 
-                    // Also protect if Buddy is right next to / climbing into this vehicle (< 4.5m)
+                    // Also protect if Buddy is within 15m of this vehicle (never despawn a parked car Buddy is using!)
                     bool buddyNextToVeh = false;
                     for (int rp = 0; rp < remotePlayerPositions.Count; rp++)
                     {
-                        if (rv.Position.DistanceTo(remotePlayerPositions[rp]) < 4.5f)
+                        if (rv.Position.DistanceTo(remotePlayerPositions[rp]) < 15.0f)
                         {
                             buddyNextToVeh = true;
                             break;
@@ -2027,24 +2061,22 @@ namespace StoryCoopSync
                         float dist = rv.Position.DistanceTo(lv.Position);
                         bool sameModel = (rv.Model.Hash == lv.Model.Hash);
 
-                        if (!hasRemotePlayer && !buddyNextToVeh)
+                        if (dist < 3.5f)
                         {
-                            // Empty stray duplicate from Buddy overlapping a Host MISSION vehicle/prop!
-                            if (dist < 3.0f || (sameModel && dist < 6.5f))
-                            {
-                                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
-                                Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
-                                Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
-                                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, rv.Handle, true, true);
-                                rv.Delete();
-                                _delVehsCount++;
-                                break;
-                            }
-                        }
-                        else if (sameModel && dist < 3.5f)
-                        {
-                            // Even if Buddy is inside/near it, prevent violent physics clipping with an identical Host mission vehicle!
+                            // Always prevent violent physics clipping between a remote vehicle and Host's mission vehicle
+                            // WITHOUT deleting Buddy's actively-synced vehicle (which previously caused despawn/respawn flicker!)
                             Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
+                        }
+
+                        if (!hasRemotePlayer && !buddyNextToVeh && sameModel && dist < 1.2f && rv.Speed < 0.5f)
+                        {
+                            // Only remove a truly abandoned exact-overlap same-model duplicate with no player anywhere nearby
+                            Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
+                            Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
+                            Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, rv.Handle, true, true);
+                            rv.Delete();
+                            _delVehsCount++;
+                            break;
                         }
                     }
                 }

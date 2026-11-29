@@ -38,10 +38,11 @@ client script automatically when they connect.
 All screenshots were taken in-game.
 
 > [!NOTE]
-> Grand Coop V v1.0.0-beta is a public beta. Prologue, Los Santos free-roam,
-> story missions, character customization, and live host swapping have been
-> tested in-game, but a few heavily scripted mission sequences still have rough
-> edges. See [Known issues](#known-issues).
+> Grand Coop V v1.0.1-beta is a public beta. Prologue, Los Santos free-roam,
+> story missions, character customization, live host swapping, and vehicle/light
+> sync stabilization have been tested in-game, though a few heavily scripted
+> mission sequences and upstream RAGECOOP-V quirks remain. See
+> [Known issues](#known-issues).
 
 ## Features
 
@@ -81,12 +82,17 @@ All screenshots were taken in-game.
 - **Story Protagonist mode**: switch back to Michael, Franklin, or Trevor at any
   time if you prefer
 
-**Menus and getting around**
+**Menus, sync stability, and getting around**
 - **Mouse and keyboard UI**: both menus (`F7` Co-op Menu and `F6` Character
   Studio) are built on LemonUI to match RAGECOOP-V's own interface
-- **One-button ride along (`F8`)**: hops straight into an open seat in the
-  Host's vehicle; if the vehicle is full, the Host spawns a synced Wingman ride
-  that seats you automatically (tracked per player for 3+ player sessions)
+- **Built-in sync stabilizer**: eliminates RAGECOOP-V parked-vehicle launch
+  spikes, high-beam headlight and brake-light strobing, remote weapon and
+  tactical flashlight flickering (plus synced flashlight toggles), and premature
+  high-FPS or Clean World vehicle despawning
+- **One-button ride along (`F8`)**: unlocks and hops reliably into an open seat
+  in the Host's vehicle; if the vehicle is full, the Host spawns a stationary,
+  synced Wingman ride with safe spawn clearance that seats you automatically
+  (tracked per player for 3+ player sessions)
 - **Quick travel**: teleport to the Host, summon all Partners, or warp straight
   to the Host's active objective from `F7`
 
@@ -98,11 +104,11 @@ and [RAGECOOP-V](https://github.com/RAGECOOP/RAGECOOP-V/releases).
 
 ### Server host
 
-1. Download [**GrandCoopV-v1_0.zip**](https://github.com/BreadChaser/GrandCoopV/releases/latest)
+1. Download [**GrandCoopV-v1_0_1.zip**](https://github.com/BreadChaser/GrandCoopV/releases/latest)
    from the latest release.
 2. Extract `Resources/` directly into your RAGECOOP-V server folder so you have:
    - `Resources/Server/GrandCoopV/GrandCoopV.Server.dll`
-   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0.dll`
+   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_1.dll`
 3. Start (or restart) `RageCoop.Server`. The console should report
    `Loaded 2 script(s)` (`StoryCoopSyncServer` and `CharacterProfileServer`).
 4. On first run, `Resources/Server/GrandCoopV/StoryCoopConfig.json` is created
@@ -111,7 +117,7 @@ and [RAGECOOP-V](https://github.com/RAGECOOP/RAGECOOP-V/releases).
 ### Friends joining
 
 No extra files are needed. Install base RAGECOOP-V, connect to the server, and
-RAGECOOP-V streams `GrandCoopV_Client_v1_0.dll` to your client automatically.
+RAGECOOP-V streams `GrandCoopV_Client_v1_0_1.dll` to your client automatically.
 
 ## Configuration
 
@@ -141,6 +147,14 @@ Saved player character profiles are stored in
 
 ## Known issues
 
+- Over high-latency connections (>250 ms), fast bumper-to-bumper collisions
+  between two player-driven vehicles can still show slight rubberbanding due to
+  RAGECOOP-V's 30 ms client-authoritative vehicle updates.
+- Rapid hipfire shooting on remote players can look choppier than aimed
+  shooting because upstream RAGECOOP-V interrupts non-aimed shooting animations
+  between sync ticks.
+- Ambient traffic cars that spawn within 2 meters of another vehicle can still
+  be skipped by upstream RAGECOOP-V's overlap check (Wingman rides avoid this).
 - Some heavily scripted mission vehicles (forced turret seats, tow chains, or
   single-seat chases) will not accept extra passengers; press `F8` to grab a
   synced Wingman ride instead.
@@ -198,7 +212,7 @@ LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
 ./build.sh
 ```
 
-The packaged resource lands in `dist/GrandCoopV-v1_0.zip`. On Windows, you can
+The packaged resource lands in `dist/GrandCoopV-v1_0_1.zip`. On Windows, you can
 also open `src/GrandCoopV.Server/GrandCoopV.Server.csproj` and
 `src/GrandCoopV.Client/GrandCoopV.Client.csproj` directly with `dotnet build`
 or Visual Studio.

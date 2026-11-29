@@ -33,6 +33,7 @@ namespace StoryCoopSync
         private const int EVT_VEH_DAMAGE = 0x5343000D;
         private const int EVT_OUTFIT_SYNC = 0x5343000E;
         private const int EVT_HOST_SWAP = 0x5343000F;
+        private const int EVT_FLASHLIGHT_SYNC = 0x53430014;
 
         private readonly object _hostLock = new object();
         private StoryCoopConfig _config = new StoryCoopConfig();
@@ -64,9 +65,10 @@ namespace StoryCoopSync
             API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamage);
             API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSync);
             API.RegisterCustomEventHandler(EVT_HOST_SWAP, OnHostSwap);
+            API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSync);
 
             Logger?.Info(
-                $"[StoryCoopSync] v4.7 Server active (Live Host Swap + Multi-Player) | " +
+                $"[StoryCoopSync] v4.8 Server active (Live Host Swap + Multi-Player + Sync Stabilizer) | " +
                 $"HostUsername='{_config.HostUsername}' PreferLocalhost={_config.PreferLocalhostHost} " +
                 $"AutoAssign={_config.AutoAssignFirstHost} AllowSwap={_config.AllowLiveHostSwap} DebugTelemetry={_config.DebugTelemetry}"
             );
@@ -722,6 +724,26 @@ namespace StoryCoopSync
             if (others.Count > 0)
             {
                 API.SendCustomEvent(others, EVT_OUTFIT_SYNC, e.Args);
+            }
+        }
+
+        private void OnFlashlightSync(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null || e.Args == null || e.Args.Length < 2)
+                return;
+
+            var others = new List<Client>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
+                {
+                    others.Add(c);
+                }
+            }
+            if (others.Count > 0)
+            {
+                API.SendCustomEvent(others, EVT_FLASHLIGHT_SYNC, e.Args);
             }
         }
 

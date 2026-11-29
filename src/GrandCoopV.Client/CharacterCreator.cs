@@ -15,7 +15,7 @@ namespace StoryCoopSync
 {
     public class StoryCoopCharacterStudio : ClientScript
     {
-        private const int CHAR_STUDIO_VER = 49;
+        private const int CHAR_STUDIO_VER = 50;
 
         private const int EVT_CHAR_SAVE = 0x53430010;
         private const int EVT_CHAR_REQ = 0x53430011;

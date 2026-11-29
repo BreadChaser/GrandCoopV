@@ -160,18 +160,72 @@ namespace StoryCoopSync
             freeSeat = VehicleSeat.None;
             if (v == null || !v.Exists()) return false;
             int maxPass = v.PassengerCapacity;
+            try
+            {
+                int modelSeats = Function.Call<int>(Hash.GET_VEHICLE_MODEL_NUMBER_OF_SEATS, v.Model.Hash) - 1;
+                if (modelSeats > maxPass) maxPass = modelSeats;
+            }
+            catch { }
             if (maxPass <= 0) return false;
 
             for (int i = 0; i < AllPassengerSeats.Length; i++)
             {
                 int seatIdx = (int)AllPassengerSeats[i];
                 if (seatIdx >= maxPass) continue;
-                if (v.IsSeatFree(AllPassengerSeats[i]))
+                VehicleSeat seat = AllPassengerSeats[i];
+                if (v.IsSeatFree(seat))
                 {
-                    freeSeat = AllPassengerSeats[i];
+                    Ped occ = v.GetPedOnSeat(seat);
+                    if (occ == null || !occ.Exists() || occ.IsDead)
+                    {
+                        freeSeat = seat;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private bool TrySeatLocalPedInVehicle(Ped me, Vehicle targetVeh, VehicleSeat targetSeat)
+        {
+            if (me == null || !me.Exists() || targetVeh == null || !targetVeh.Exists()) return false;
+
+            try
+            {
+                targetVeh.LockStatus = VehicleLockStatus.Unlocked;
+                Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED, targetVeh.Handle, 1);
+                Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS, targetVeh.Handle, false);
+                Function.Call(Hash.SET_VEHICLE_UNDRIVEABLE, targetVeh.Handle, false);
+
+                if (me.IsInVehicle() && me.CurrentVehicle != targetVeh)
+                {
+                    me.Task.ClearAllImmediately();
+                    me.PositionNoOffset = targetVeh.Position + new Vector3(0f, 0f, 1.8f);
+                }
+                else if (me.Position.DistanceTo(targetVeh.Position) > 35f)
+                {
+                    me.PositionNoOffset = targetVeh.Position + new Vector3(0f, 0f, 1.5f);
+                }
+
+                if (targetSeat == VehicleSeat.Driver)
+                {
+                    targetVeh.IsEngineRunning = true;
+                }
+
+                me.SetIntoVehicle(targetVeh, targetSeat);
+
+                if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists() && me.CurrentVehicle.Handle == targetVeh.Handle)
+                {
+                    _hostOriginatedVehHandles.Add(targetVeh.Handle);
+                    _buddyProtectedVehHandles.Add(targetVeh.Handle);
+                    if (!_isHost)
+                    {
+                        targetVeh.IsPersistent = true;
+                    }
                     return true;
                 }
             }
+            catch { }
             return false;
         }
 
@@ -190,8 +244,8 @@ namespace StoryCoopSync
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
 
-            // 1. Fast local check: if Host's vehicle is already streamed nearby and has a FREE seat
-            //    (and Buddy isn't already sitting inside Host's car!), hop straight in!
+            // 1. Fast local check: if Host's vehicle is already streamed nearby at Host's live position
+            //    and has a FREE seat (and Buddy isn't already sitting inside Host's car!), hop straight in!
             Vehicle hostVeh = null;
             bool alreadyInHostVeh = false;
 
@@ -200,10 +254,14 @@ namespace StoryCoopSync
                 Ped hp = GetHostRemotePed();
                 if (hp != null && hp.Exists() && hp.IsInVehicle() && hp.CurrentVehicle != null && hp.CurrentVehicle.Exists())
                 {
-                    hostVeh = hp.CurrentVehicle;
-                    if (me.IsInVehicle() && me.CurrentVehicle == hostVeh)
+                    Vector3 liveHostPos = _lastSeenHostPos.LengthSquared() > 1f ? _lastSeenHostPos : hp.Position;
+                    if (hp.CurrentVehicle.Position.DistanceTo(liveHostPos) < 18f)
                     {
-                        alreadyInHostVeh = true;
+                        hostVeh = hp.CurrentVehicle;
+                        if (me.IsInVehicle() && me.CurrentVehicle == hostVeh)
+                        {
+                            alreadyInHostVeh = true;
+                        }
                     }
                 }
             }
@@ -214,10 +272,12 @@ namespace StoryCoopSync
                 VehicleSeat freeSeat;
                 if (TryFindFreePassengerSeat(hostVeh, out freeSeat))
                 {
-                    hostVeh.LockStatus = VehicleLockStatus.Unlocked;
-                    me.SetIntoVehicle(hostVeh, freeSeat);
-                    Notification.PostTicker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
-                    return;
+                    if (TrySeatLocalPedInVehicle(me, hostVeh, freeSeat))
+                    {
+                        Notification.PostTicker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
+                        SendTelemetry("BUDDY_FAST_SEAT veh=" + hostVeh.Handle + " seat=" + (int)freeSeat);
+                        return;
+                    }
                 }
             }
 
@@ -287,6 +347,8 @@ namespace StoryCoopSync
                 if (TryFindFreePassengerSeat(hostVeh, out freeSeat))
                 {
                     hostVeh.LockStatus = VehicleLockStatus.Unlocked;
+                    Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED, hostVeh.Handle, 1);
+                    Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS, hostVeh.Handle, false);
                     int hostVehSyncId = 0;
                     if (_getVehicleByHandle != null)
                     {
@@ -295,7 +357,7 @@ namespace StoryCoopSync
                             SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { hostVeh.Handle }) as SyncedVehicle;
                             if (sv != null && sv.ID != 0)
                             {
-                                sv.SendFullNextFrame = true;
+                                ForceSendVehicleFullSyncNow(sv);
                                 hostVehSyncId = sv.ID;
                             }
                         }
@@ -418,11 +480,18 @@ namespace StoryCoopSync
                         }
                         else
                         {
-                            spawnPos = basePos - fwd * (8.5f + extraRear) + right * (2.5f * sideSign) + new Vector3(0, 0, 0.5f);
+                            spawnPos = basePos - fwd * (8.5f + extraRear) + right * (3.5f * sideSign) + new Vector3(0, 0, 0.5f);
+                            // Ensure >3.5m clearance from ANY existing vehicle so RageCoop's 2m CreateVehicle overlap check never drops it!
+                            for (int attempt = 0; attempt < 3; attempt++)
+                            {
+                                Vehicle[] blockers = World.GetNearbyVehicles(spawnPos, 3.5f);
+                                if (blockers == null || blockers.Length == 0) break;
+                                spawnPos = spawnPos - fwd * 4.5f + right * (2.0f * sideSign);
+                            }
                             float gz = World.GetGroundHeight(new Vector2(spawnPos.X, spawnPos.Y));
                             if (gz > -100f && Math.Abs(gz - basePos.Z) < 12f)
                             {
-                                spawnPos.Z = gz + 0.5f;
+                                spawnPos.Z = gz + 0.4f;
                             }
                         }
 
@@ -432,8 +501,14 @@ namespace StoryCoopSync
                         if (v != null && v.Exists())
                         {
                             v.LockStatus = VehicleLockStatus.Unlocked;
+                            Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED, v.Handle, 1);
+                            Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS, v.Handle, false);
                             v.IsEngineRunning = true;
                             v.IsPersistent = true;
+                            if (!isAir && !isBoat)
+                            {
+                                try { v.PlaceOnGround(); } catch { }
+                            }
 
                             // Give the Wingman car turbo & performance mods so Buddy can always keep up in chases!
                             try
@@ -456,14 +531,10 @@ namespace StoryCoopSync
                                 {
                                     WingmanVeh = v,
                                     OtherVeh = hostVeh,
-                                    Until = now.AddSeconds(3.0)
+                                    Until = now.AddSeconds(3.5)
                                 });
-
-                                float spd = Math.Min(hostVeh.Speed, 22f);
-                                if (spd > 2f)
-                                {
-                                    Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, v.Handle, spd);
-                                }
+                                // Keep driverless Wingman stationary/gentle until Buddy warps in — never launch unmanned car at 50 MPH!
+                                v.Velocity = Vector3.Zero;
                             }
 
                             _activeWingmanVehsByPlayer[requesterId] = v;
@@ -478,11 +549,11 @@ namespace StoryCoopSync
                 }
             }
 
-            // Stage 2: Once RAGECOOP registers each Wingman vehicle in EntityPool, notify the requesting Buddy with its exact SyncID!
+            // Stage 2: Once RAGECOOP registers each Wingman vehicle in EntityPool, push immediate full sync & notify Buddy!
             for (int i = _waitingWingmanSyncs.Count - 1; i >= 0; i--)
             {
                 WaitingWingmanSync entry = _waitingWingmanSyncs[i];
-                if (entry.Veh == null || !entry.Veh.Exists() || (now - entry.CreatedAt).TotalSeconds > 3.0)
+                if (entry.Veh == null || !entry.Veh.Exists() || (now - entry.CreatedAt).TotalSeconds > 3.5)
                 {
                     _waitingWingmanSyncs.RemoveAt(i);
                     continue;
@@ -495,7 +566,7 @@ namespace StoryCoopSync
                         SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { entry.Veh.Handle }) as SyncedVehicle;
                         if (sv != null && sv.ID != 0)
                         {
-                            sv.SendFullNextFrame = true;
+                            ForceSendVehicleFullSyncNow(sv);
                             _activeWingmanSyncIds.Add(sv.ID);
                             _activeWingmanSyncIdByPlayer[entry.RequesterPlayerId] = sv.ID;
                             Vector3 vp = entry.Veh.Position;
@@ -517,7 +588,7 @@ namespace StoryCoopSync
             _buddyMyWingmanSyncId = syncId;
             _buddyWaitWingmanPos = pos;
             _buddyWarpedForSeat = false;
-            _buddyWaitWingmanUntil = DateTime.UtcNow.AddSeconds(3.0);
+            _buddyWaitWingmanUntil = DateTime.UtcNow.AddSeconds(4.5);
             _hostOriginatedVehIds.Add(syncId);
         }
 
@@ -528,7 +599,7 @@ namespace StoryCoopSync
             _buddyWaitSeatIndex = seatIdx >= 0 ? seatIdx : 0;
             _buddyWaitWingmanPos = pos;
             _buddyWarpedForSeat = false;
-            _buddyWaitWingmanUntil = DateTime.UtcNow.AddSeconds(3.0);
+            _buddyWaitWingmanUntil = DateTime.UtcNow.AddSeconds(4.5);
             if (syncId != 0) _hostOriginatedVehIds.Add(syncId);
         }
 
@@ -543,12 +614,20 @@ namespace StoryCoopSync
                 return;
             }
 
-            // If we're far away from the target vehicle (>50m), warp close once so RAGECOOP streams it in right away!
-            if (!_buddyWarpedForSeat && _buddyWaitWingmanPos.Length() > 1f &&
-                me.Position.DistanceTo(_buddyWaitWingmanPos) > 50f)
+            // Track live Host position when trying to hop into Host's moving vehicle
+            Vector3 targetPos = _buddyWaitWingmanPos;
+            if (_buddyWaitSeatIndex >= 0 && _lastSeenHostPos.LengthSquared() > 1f)
+            {
+                targetPos = _lastSeenHostPos;
+            }
+
+            // If we're far away from the target vehicle (>45m), warp close once so RAGECOOP streams it in right away!
+            if (!_buddyWarpedForSeat && targetPos.Length() > 1f &&
+                me.Position.DistanceTo(targetPos) > 45f)
             {
                 _buddyWarpedForSeat = true;
-                me.Position = _buddyWaitWingmanPos + new Vector3(0, 0, 1.5f);
+                if (me.IsInVehicle()) me.Task.ClearAllImmediately();
+                me.PositionNoOffset = targetPos + new Vector3(0, 0, 1.8f);
             }
 
             Vehicle found = null;
@@ -575,7 +654,7 @@ namespace StoryCoopSync
                 try
                 {
                     Ped hp = GetHostRemotePed();
-                    if (hp != null && hp.Exists() && hp.IsInVehicle())
+                    if (hp != null && hp.Exists() && hp.IsInVehicle() && hp.CurrentVehicle != null && hp.CurrentVehicle.Exists())
                     {
                         found = hp.CurrentVehicle;
                     }
@@ -585,8 +664,6 @@ namespace StoryCoopSync
 
             if (found != null && found.Exists())
             {
-                _hostOriginatedVehHandles.Add(found.Handle);
-                found.LockStatus = VehicleLockStatus.Unlocked;
                 if (_buddyWaitSeatIndex >= 0)
                 {
                     VehicleSeat targetSeat = (VehicleSeat)_buddyWaitSeatIndex;
@@ -595,48 +672,51 @@ namespace StoryCoopSync
                         VehicleSeat alt;
                         if (TryFindFreePassengerSeat(found, out alt)) targetSeat = alt;
                     }
-                    me.SetIntoVehicle(found, targetSeat);
-                    _buddyWaitWingmanSyncId = 0;
-                    Notification.PostTicker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
+                    if (TrySeatLocalPedInVehicle(me, found, targetSeat))
+                    {
+                        _buddyWaitWingmanSyncId = 0;
+                        Notification.PostTicker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
+                        SendTelemetry("BUDDY_SEATED_HOST veh=" + found.Handle + " seat=" + (int)targetSeat);
+                        return;
+                    }
                 }
                 else
                 {
-                    found.IsEngineRunning = true;
-                    me.SetIntoVehicle(found, VehicleSeat.Driver);
-                    _buddyWaitWingmanSyncId = 0;
-                    Notification.PostTicker("~g~Co-op Ride:~w~ Wingman ride ready — roll out!", false);
+                    if (TrySeatLocalPedInVehicle(me, found, VehicleSeat.Driver))
+                    {
+                        _buddyWaitWingmanSyncId = 0;
+                        Notification.PostTicker("~g~Co-op Ride:~w~ Wingman ride ready — roll out!", false);
+                        SendTelemetry("BUDDY_SEATED_WINGMAN veh=" + found.Handle + " id=" + _buddyMyWingmanSyncId);
+                        return;
+                    }
                 }
-                return;
             }
 
-            // Fallback after 3s if SyncID wasn't matched: warp near spawn point and grab seat
+            // Fallback after 4.5s if SyncID wasn't matched: warp near target point and grab seat
             if (DateTime.UtcNow >= _buddyWaitWingmanUntil)
             {
-                Vector3 p = _buddyWaitWingmanPos;
+                Vector3 p = targetPos;
                 int seatWanted = _buddyWaitSeatIndex;
                 _buddyWaitWingmanSyncId = 0;
                 if (p.Length() > 1f)
                 {
-                    me.Position = p + new Vector3(0, 0, 1.0f);
-                    Vehicle[] near = World.GetNearbyVehicles(p, 15f);
+                    if (me.IsInVehicle()) me.Task.ClearAllImmediately();
+                    me.PositionNoOffset = p + new Vector3(0, 0, 1.2f);
+                    Vehicle[] near = World.GetNearbyVehicles(p, 18f);
                     for (int i = 0; i < near.Length; i++)
                     {
                         if (near[i] == null || !near[i].Exists()) continue;
                         if (seatWanted >= 0)
                         {
                             VehicleSeat alt;
-                            if (TryFindFreePassengerSeat(near[i], out alt))
+                            if (TryFindFreePassengerSeat(near[i], out alt) && TrySeatLocalPedInVehicle(me, near[i], alt))
                             {
-                                near[i].LockStatus = VehicleLockStatus.Unlocked;
-                                me.SetIntoVehicle(near[i], alt);
                                 Notification.PostTicker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
                                 break;
                             }
                         }
-                        else if (near[i].IsSeatFree(VehicleSeat.Driver))
+                        else if (near[i].IsSeatFree(VehicleSeat.Driver) && TrySeatLocalPedInVehicle(me, near[i], VehicleSeat.Driver))
                         {
-                            near[i].LockStatus = VehicleLockStatus.Unlocked;
-                            me.SetIntoVehicle(near[i], VehicleSeat.Driver);
                             Notification.PostTicker("~g~Co-op Ride:~w~ Warped into Wingman vehicle!", false);
                             break;
                         }
