@@ -1,0 +1,375 @@
+using System;
+using GTA;
+using GTA.Math;
+using GTA.Native;
+using RageCoop.Client.Scripting;
+
+namespace StoryCoopSync
+{
+    public partial class StoryCoopSyncClient
+    {
+        // Story-mode building & world-state IPLs (up to 62 entries fit in one 64-bit mask)
+        private static readonly string[] StoryIpls = new string[]
+        {
+            // Simeon's Premium Deluxe Motorsport (clean vs smashed)
+            "shr_int", "fakeint", "v_carshowroom",
+            // Vangelico Jewelry Store
+            "post_hiest_unload", "jewel2fake", "bh1_16_refurb", "bh1_16_doors_shut",
+            // FIB Building (clean vs bombed lobby/roof)
+            "FIBlobby", "FIBlobbyfake", "fbi_colplug", "fbi_repair",
+            // O'Neil Ranch (intact vs burnt)
+            "farm", "farm_props", "farmint", "farmint_cap", "farm_burnt", "farm_burnt_props", "farm_burnt_lod",
+            // Pillbox Hill Hospital (default vs destroyed vs interior)
+            "rc12b_default", "rc12b_fixed", "rc12b_destroyed", "rc12b_hospitalinterior", "rc12b_hospitalinterior_lod",
+            // Cluckin' Bell Factory
+            "CS1_02_cf_onmission1", "CS1_02_cf_onmission2", "CS1_02_cf_onmission3", "CS1_02_cf_onmission4", "CS1_02_cf_offmission",
+            // Trevor's Trailer (tidy vs trashed)
+            "trevorstrailertidy", "trevorstrailertrash",
+            // Lifeinvader & Union Depository & Lester's Garment Factory
+            "facelobby", "FINBANK", "v_garment",
+            // Cargo Ship (intact vs sunk) & Train Crash & Red Carpet
+            "cargoship", "sunkcargoship", "canyonriver01", "canyonriver01_traincrash", "railing_start", "railing_end",
+            "redCarpet", "ch3_rd2_bishopschickengraffiti", "cs5_04_mazebillboardgraffiti", "cs5_roads_ronoilgraffiti",
+            // Grapeseed / Paleto / Morgue / Torture Warehouse
+            "coronertrash", "Coroner_Int_on", "Coroner_Int_off", "id2_14_during_door", "id2_14_during1", "id2_14_during2", "id2_14_on_fire", "id2_14_post_no_int", "id2_14_pre_no_int"
+        };
+
+        private struct InteriorPropDef
+        {
+            public float X, Y, Z;
+            public string SetName;
+            public InteriorPropDef(float x, float y, float z, string setName)
+            {
+                X = x; Y = y; Z = z; SetName = setName;
+            }
+        }
+
+        // Story-mode interior entity sets (Simeon's smashed glass/shutters, safehouses, Floyd, Lester, Trevor)
+        private static readonly InteriorPropDef[] StoryInteriorProps = new InteriorPropDef[]
+        {
+            // Simeon's Dealership (-38.62, -1099.01, 27.31)
+            new InteriorPropDef(-38.62f, -1099.01f, 27.31f, "csr_beforeMission"),
+            new InteriorPropDef(-38.62f, -1099.01f, 27.31f, "csr_inMission"),
+            new InteriorPropDef(-38.62f, -1099.01f, 27.31f, "csr_afterMissionA"),
+            new InteriorPropDef(-38.62f, -1099.01f, 27.31f, "csr_afterMissionB"),
+            new InteriorPropDef(-38.62f, -1099.01f, 27.31f, "shutter_open"),
+            new InteriorPropDef(-38.62f, -1099.01f, 27.31f, "shutter_closed"),
+            // Floyd's Apartment (-1150.70, -1520.71, 10.63)
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "swap_clean_apt"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "swap_sofa_A"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "swap_sofa_B"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "layer_whiskey"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "layer_sextoys_a"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "layer_mess_A"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "layer_mess_B"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "layer_mess_C"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "layer_debra_pic"),
+            new InteriorPropDef(-1150.70f, -1520.71f, 10.63f, "swap_wade_sofa_A"),
+            // Lester's Garment Factory (716.84, -962.05, 31.59)
+            new InteriorPropDef(716.84f, -962.05f, 31.59f, "V_53_Agency_Blueprint"),
+            new InteriorPropDef(716.84f, -962.05f, 31.59f, "V_35_KitBag"),
+            new InteriorPropDef(716.84f, -962.05f, 31.59f, "V_35_Fireman"),
+            new InteriorPropDef(716.84f, -962.05f, 31.59f, "V_35_Janitor"),
+            new InteriorPropDef(716.84f, -962.05f, 31.59f, "V_53_Agency_Board"),
+            // Michael's House (-813.60, 179.47, 72.16)
+            new InteriorPropDef(-813.60f, 179.47f, 72.16f, "V_Michael_bed_tidy"),
+            new InteriorPropDef(-813.60f, 179.47f, 72.16f, "V_Michael_bed_Messy"),
+            new InteriorPropDef(-813.60f, 179.47f, 72.16f, "V_Michael_L_Items"),
+            new InteriorPropDef(-813.60f, 179.47f, 72.16f, "V_Michael_S_Items"),
+            new InteriorPropDef(-813.60f, 179.47f, 72.16f, "V_Michael_D_Items"),
+            new InteriorPropDef(-813.60f, 179.47f, 72.16f, "V_Michael_M_Items"),
+            // Franklin's Aunt's House (-14.38, -1438.51, 31.11)
+            new InteriorPropDef(-14.38f, -1438.51f, 31.11f, "V_57_FranklinStuff"),
+            new InteriorPropDef(-14.38f, -1438.51f, 31.11f, "V_57_GangBandana"),
+            // Franklin's Hills House (3.74, 528.71, 174.63)
+            new InteriorPropDef(3.74f, 528.71f, 174.63f, "franklin_settled"),
+            new InteriorPropDef(3.74f, 528.71f, 174.63f, "franklin_unpacking"),
+            new InteriorPropDef(3.74f, 528.71f, 174.63f, "progress_flyer"),
+            new InteriorPropDef(3.74f, 528.71f, 174.63f, "progress_tux"),
+            new InteriorPropDef(3.74f, 528.71f, 174.63f, "progress_tshirt"),
+            new InteriorPropDef(3.74f, 528.71f, 174.63f, "locked")
+        };
+
+        private DateTime _lastWorldStateCheck = DateTime.MinValue;
+        private string _lastSentIplStr = "";
+        private long _lastSentPropMask = -1;
+        private string _lastAppliedIplStr = "";
+        private long _lastAppliedPropMask = -1;
+
+        private void BroadcastHostWorldStateIfChanged()
+        {
+            if (!_isHost || !_running) return;
+
+            System.Text.StringBuilder iplSb = new System.Text.StringBuilder();
+            for (int i = 0; i < StoryIplList.All.Length; i++)
+            {
+                if (Function.Call<bool>(Hash.IS_IPL_ACTIVE, StoryIplList.All[i]))
+                {
+                    if (iplSb.Length > 0) iplSb.Append(',');
+                    iplSb.Append(i);
+                }
+            }
+            string iplStr = iplSb.ToString();
+
+            long propMask = 0;
+            for (int i = 0; i < StoryInteriorProps.Length && i < 62; i++)
+            {
+                InteriorPropDef d = StoryInteriorProps[i];
+                int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, d.X, d.Y, d.Z);
+                if (interiorId > 0 && Function.Call<bool>(Hash.IS_INTERIOR_ENTITY_SET_ACTIVE, interiorId, d.SetName))
+                {
+                    propMask |= (1L << i);
+                }
+            }
+
+            if (iplStr != _lastSentIplStr || propMask != _lastSentPropMask)
+            {
+                _lastSentIplStr = iplStr;
+                _lastSentPropMask = propMask;
+                API.SendCustomEvent(EVT_WORLD_STATE, iplStr, propMask);
+            }
+        }
+
+        private void OnWorldStateReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || e.Args == null || e.Args.Length < 2) return;
+            string iplStr = e.Args[0] as string ?? "";
+            long propMask = Convert.ToInt64(e.Args[1]);
+
+            API.QueueAction(() =>
+            {
+                if (_isHost || !_running) return;
+                if (iplStr == _lastAppliedIplStr && propMask == _lastAppliedPropMask) return;
+
+                _lastAppliedIplStr = iplStr;
+                _lastAppliedPropMask = propMask;
+
+                var activeSet = new System.Collections.Generic.HashSet<int>();
+                if (!string.IsNullOrEmpty(iplStr))
+                {
+                    string[] parts = iplStr.Split(',');
+                    for (int k = 0; k < parts.Length; k++)
+                    {
+                        int idx;
+                        if (int.TryParse(parts[k], out idx)) activeSet.Add(idx);
+                    }
+                }
+
+                int iplChanged = 0;
+                bool prologueNowActive = false;
+                System.Text.StringBuilder addedLog = new System.Text.StringBuilder();
+                for (int i = 0; i < StoryIplList.All.Length; i++)
+                {
+                    bool want = activeSet.Contains(i);
+                    if (want && StoryIplList.All[i] == "prologue01") prologueNowActive = true;
+                    bool have = Function.Call<bool>(Hash.IS_IPL_ACTIVE, StoryIplList.All[i]);
+                    if (want && !have)
+                    {
+                        Function.Call(Hash.REQUEST_IPL, StoryIplList.All[i]);
+                        iplChanged++;
+                        if (addedLog.Length < 120)
+                        {
+                            if (addedLog.Length > 0) addedLog.Append(',');
+                            addedLog.Append('+').Append(StoryIplList.All[i]);
+                        }
+                    }
+                    else if (!want && have)
+                    {
+                        Function.Call(Hash.REMOVE_IPL, StoryIplList.All[i]);
+                        iplChanged++;
+                    }
+                }
+
+                // Prologue (North Yankton) minimap & snow footsteps sync
+                Function.Call(Hash.SET_MINIMAP_IN_PROLOGUE, prologueNowActive);
+                Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, prologueNowActive);
+
+                int propChanged = 0;
+                int lastRefreshedInterior = -1;
+                for (int i = 0; i < StoryInteriorProps.Length && i < 62; i++)
+                {
+                    InteriorPropDef d = StoryInteriorProps[i];
+                    int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, d.X, d.Y, d.Z);
+                    if (interiorId <= 0) continue;
+
+                    bool want = (propMask & (1L << i)) != 0;
+                    bool have = Function.Call<bool>(Hash.IS_INTERIOR_ENTITY_SET_ACTIVE, interiorId, d.SetName);
+                    if (want && !have)
+                    {
+                        Function.Call(Hash.ACTIVATE_INTERIOR_ENTITY_SET, interiorId, d.SetName);
+                        propChanged++;
+                        lastRefreshedInterior = interiorId;
+                    }
+                    else if (!want && have)
+                    {
+                        Function.Call(Hash.DEACTIVATE_INTERIOR_ENTITY_SET, interiorId, d.SetName);
+                        propChanged++;
+                        lastRefreshedInterior = interiorId;
+                    }
+
+                    if (lastRefreshedInterior == interiorId &&
+                        (i == StoryInteriorProps.Length - 1 ||
+                         StoryInteriorProps[i + 1].X != d.X || StoryInteriorProps[i + 1].Y != d.Y))
+                    {
+                        Function.Call(Hash.REFRESH_INTERIOR, interiorId);
+                        lastRefreshedInterior = -1;
+                    }
+                }
+
+                if (iplChanged > 0 || propChanged > 0)
+                {
+                    SendTelemetry("WORLD_STATE_APPLIED iplChg=" + iplChanged + " propChg=" + propChanged + " " + addedLog.ToString());
+                }
+            });
+        }
+
+        // ============================================================
+        // VEHICLE DAMAGE SYNC (DOORS, WINDOWS, TIRES, BODY & ENGINE)
+        // ============================================================
+        private DateTime _lastVehDmgSend = DateTime.MinValue;
+        private int _lastDmgVehId = 0;
+        private string _lastDmgSig = "";
+        private float _lastDmgBodyHealth = 1000f;
+
+        private void CheckAndSendVehicleDamage()
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || !me.IsInVehicle()) return;
+            Vehicle v = me.CurrentVehicle;
+            if (v == null || !v.Exists() || v.Driver != me) return;
+
+            int syncId = 0;
+            if (_getVehicleByHandle != null)
+            {
+                try
+                {
+                    RageCoop.Client.SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as RageCoop.Client.SyncedVehicle;
+                    if (sv != null) syncId = sv.ID;
+                }
+                catch { }
+            }
+            if (syncId == 0) return;
+
+            int doorMask = 0;
+            for (int d = 0; d < 6; d++)
+            {
+                if (Function.Call<bool>(Hash.IS_VEHICLE_DOOR_DAMAGED, v.Handle, d))
+                    doorMask |= (1 << d);
+            }
+
+            int winMask = 0;
+            for (int w = 0; w < 8; w++)
+            {
+                if (!Function.Call<bool>(Hash.IS_VEHICLE_WINDOW_INTACT, v.Handle, w))
+                    winMask |= (1 << w);
+            }
+
+            int tyreMask = 0;
+            int[] tyreIds = new int[] { 0, 1, 2, 3, 4, 5 };
+            for (int t = 0; t < tyreIds.Length; t++)
+            {
+                if (Function.Call<bool>(Hash.IS_VEHICLE_TYRE_BURST, v.Handle, tyreIds[t], false))
+                    tyreMask |= (1 << t);
+            }
+
+            float bodyHp = v.BodyHealth;
+            float engHp = v.EngineHealth;
+            float dirt = v.DirtLevel;
+
+            int bodyBucket = (int)(bodyHp / 25f);
+            int engBucket = (int)(engHp / 25f);
+            string sig = syncId + "|" + doorMask + "|" + winMask + "|" + tyreMask + "|" + bodyBucket + "|" + engBucket;
+
+            if (sig != _lastDmgSig || syncId != _lastDmgVehId)
+            {
+                float delta = (syncId == _lastDmgVehId) ? (_lastDmgBodyHealth - bodyHp) : 0f;
+                _lastDmgVehId = syncId;
+                _lastDmgSig = sig;
+                _lastDmgBodyHealth = bodyHp;
+
+                API.SendCustomEvent(EVT_VEH_DAMAGE, syncId, doorMask, winMask, tyreMask, bodyHp, engHp, dirt, delta);
+            }
+        }
+
+        private void OnVehDamageReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || e.Args == null || e.Args.Length < 7) return;
+            int syncId = Convert.ToInt32(e.Args[0]);
+            int doorMask = Convert.ToInt32(e.Args[1]);
+            int winMask = Convert.ToInt32(e.Args[2]);
+            int tyreMask = Convert.ToInt32(e.Args[3]);
+            float bodyHp = Convert.ToSingle(e.Args[4]);
+            float engHp = Convert.ToSingle(e.Args[5]);
+            float dirt = Convert.ToSingle(e.Args[6]);
+            float delta = e.Args.Length >= 8 ? Convert.ToSingle(e.Args[7]) : 0f;
+
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                Vehicle v = null;
+                try
+                {
+                    if (_vehsByIdField != null)
+                    {
+                        var dict = _vehsByIdField.GetValue(null) as System.Collections.Generic.Dictionary<int, RageCoop.Client.SyncedVehicle>;
+                        if (dict != null && dict.ContainsKey(syncId))
+                        {
+                            RageCoop.Client.SyncedVehicle sv = dict[syncId];
+                            if (sv != null && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                                v = sv.MainVehicle;
+                        }
+                    }
+                }
+                catch { }
+
+                if (v == null || !v.Exists()) return;
+
+                // If sender repaired the vehicle completely, repair it here too!
+                if (bodyHp >= 995f && engHp >= 995f && doorMask == 0 && winMask == 0 && tyreMask == 0 && v.BodyHealth < 980f)
+                {
+                    v.Repair();
+                    v.DirtLevel = dirt;
+                    return;
+                }
+
+                v.BodyHealth = bodyHp;
+                v.EngineHealth = engHp;
+                v.DirtLevel = dirt;
+
+                // Missing/broken doors
+                for (int d = 0; d < 6; d++)
+                {
+                    if ((doorMask & (1 << d)) != 0 && !Function.Call<bool>(Hash.IS_VEHICLE_DOOR_DAMAGED, v.Handle, d))
+                    {
+                        Function.Call(Hash.SET_VEHICLE_DOOR_BROKEN, v.Handle, d, true);
+                    }
+                }
+
+                // Smashed windows
+                for (int w = 0; w < 8; w++)
+                {
+                    if ((winMask & (1 << w)) != 0 && Function.Call<bool>(Hash.IS_VEHICLE_WINDOW_INTACT, v.Handle, w))
+                    {
+                        Function.Call(Hash.SMASH_VEHICLE_WINDOW, v.Handle, w);
+                    }
+                }
+
+                // Burst tires
+                for (int t = 0; t < 6; t++)
+                {
+                    if ((tyreMask & (1 << t)) != 0 && !Function.Call<bool>(Hash.IS_VEHICLE_TYRE_BURST, v.Handle, t, false))
+                    {
+                        Function.Call(Hash.SET_VEHICLE_TYRE_BURST, v.Handle, t, true, 1000f);
+                    }
+                }
+
+                // Visual body dent deformation when a crash occurred
+                if (delta > 25f)
+                {
+                    float force = Math.Min(350f, delta * 1.8f);
+                    Function.Call(Hash.SET_VEHICLE_DAMAGE, v.Handle, 0.0f, 1.4f, 0.2f, force, 90f, true);
+                }
+            });
+        }
+    }
+}

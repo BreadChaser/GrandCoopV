@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>GrandCoopV.Server</AssemblyName>
+    <RootNamespace>StoryCoopSync</RootNamespace>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="RageCoop.Server">
+      <HintPath>$(RageCoopServerRefsDir)/RageCoop.Server.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RageCoop.Core">
+      <HintPath>$(RageCoopServerRefsDir)/RageCoop.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,777 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using RageCoop.Server;
+using RageCoop.Server.Scripting;
+
+namespace StoryCoopSync
+{
+    public class StoryCoopConfig
+    {
+        public string HostUsername { get; set; } = "";
+        public bool PreferLocalhostHost { get; set; } = true;
+        public bool AutoAssignFirstHost { get; set; } = true;
+        public bool AllowLiveHostSwap { get; set; } = true;
+        public bool DebugTelemetry { get; set; } = false;
+    }
+
+    public class StoryCoopSyncServer : ServerScript
+    {
+        private const int EVT_ROLE = 0x53430001;
+        private const int EVT_HOST_STATE = 0x53430002;
+        private const int EVT_BUDDY_WANTED = 0x53430003;
+        private const int EVT_DIALOGUE_START = 0x53430004;
+        private const int EVT_DIALOGUE_STOP = 0x53430005;
+        private const int EVT_CUTSCENE_START = 0x53430006;
+        private const int EVT_CUTSCENE_STOP = 0x53430007;
+        private const int EVT_DEBUG_LOG = 0x53430008;
+        private const int EVT_HELLO = 0x53430009;
+        private const int EVT_COOP_CMD = 0x5343000A;
+        private const int EVT_WORLD_STATE = 0x5343000B;
+        private const int EVT_MELEE_SWING = 0x5343000C;
+        private const int EVT_VEH_DAMAGE = 0x5343000D;
+        private const int EVT_OUTFIT_SYNC = 0x5343000E;
+        private const int EVT_HOST_SWAP = 0x5343000F;
+
+        private readonly object _hostLock = new object();
+        private StoryCoopConfig _config = new StoryCoopConfig();
+        private long? _currentHostId = null;
+        private Client _currentHostClient = null;
+        private bool _hostExplicitlySwapped = false;
+
+        private object[] _lastHostState = null;
+        private object[] _lastWorldState = null;
+        private object[] _lastHostOutfit = null;
+
+        public override void OnStart()
+        {
+            LoadOrCreateConfig();
+
+            API.Events.OnPlayerReady += OnPlayerReady;
+            API.Events.OnPlayerDisconnected += OnPlayerDisconnected;
+            API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostState);
+            API.RegisterCustomEventHandler(EVT_BUDDY_WANTED, OnBuddyWanted);
+            API.RegisterCustomEventHandler(EVT_DIALOGUE_START, OnDialogueStart);
+            API.RegisterCustomEventHandler(EVT_DIALOGUE_STOP, OnDialogueStop);
+            API.RegisterCustomEventHandler(EVT_CUTSCENE_START, OnCutsceneStart);
+            API.RegisterCustomEventHandler(EVT_CUTSCENE_STOP, OnCutsceneStop);
+            API.RegisterCustomEventHandler(EVT_DEBUG_LOG, OnDebugLog);
+            API.RegisterCustomEventHandler(EVT_HELLO, OnClientHello);
+            API.RegisterCustomEventHandler(EVT_COOP_CMD, OnCoopCmd);
+            API.RegisterCustomEventHandler(EVT_WORLD_STATE, OnWorldState);
+            API.RegisterCustomEventHandler(EVT_MELEE_SWING, OnMeleeSwing);
+            API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamage);
+            API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSync);
+            API.RegisterCustomEventHandler(EVT_HOST_SWAP, OnHostSwap);
+
+            Logger?.Info(
+                $"[StoryCoopSync] v4.7 Server active (Live Host Swap + Multi-Player) | " +
+                $"HostUsername='{_config.HostUsername}' PreferLocalhost={_config.PreferLocalhostHost} " +
+                $"AutoAssign={_config.AutoAssignFirstHost} AllowSwap={_config.AllowLiveHostSwap} DebugTelemetry={_config.DebugTelemetry}"
+            );
+        }
+
+        public override void OnStop()
+        {
+            API.Events.OnPlayerReady -= OnPlayerReady;
+            API.Events.OnPlayerDisconnected -= OnPlayerDisconnected;
+        }
+
+        private void LoadOrCreateConfig()
+        {
+            var jsonOpts = new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                PropertyNameCaseInsensitive = true,
+                ReadCommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            };
+
+            string configPath = ResolveConfigPath();
+            try
+            {
+                if (File.Exists(configPath))
+                {
+                    string raw = File.ReadAllText(configPath);
+                    var loaded = JsonSerializer.Deserialize<StoryCoopConfig>(raw, jsonOpts);
+                    if (loaded != null)
+                    {
+                        _config = loaded;
+                        _config.HostUsername ??= "";
+                        Logger?.Info($"[StoryCoopSync] Loaded config from '{configPath}'");
+                        return;
+                    }
+                }
+
+                _config = new StoryCoopConfig();
+                string dir = Path.GetDirectoryName(configPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                File.WriteAllText(configPath, JsonSerializer.Serialize(_config, jsonOpts));
+                Logger?.Info($"[StoryCoopSync] Created default config at '{configPath}'");
+            }
+            catch (Exception ex)
+            {
+                _config = new StoryCoopConfig();
+                Logger?.Warning($"[StoryCoopSync] Failed to load/save config at '{configPath}': {ex.Message} (using defaults)");
+            }
+        }
+
+        private string ResolveConfigPath()
+        {
+            const string fileName = "StoryCoopConfig.json";
+            string resName = !string.IsNullOrEmpty(CurrentResource?.Name) ? CurrentResource.Name : "StoryCoopSync";
+            string asmDir = "";
+            try
+            {
+                string loc = typeof(StoryCoopSyncServer).Assembly.Location;
+                if (!string.IsNullOrEmpty(loc)) asmDir = Path.GetDirectoryName(loc) ?? "";
+            }
+            catch { }
+
+            string resourceDir = !string.IsNullOrEmpty(asmDir) && Directory.Exists(asmDir)
+                ? asmDir
+                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources", "Server", resName);
+            string dataDir = CurrentResource?.DataFolder ?? "";
+
+            string resourcePath = Path.Combine(resourceDir, fileName);
+            if (File.Exists(resourcePath)) return resourcePath;
+
+            if (!string.IsNullOrEmpty(dataDir))
+            {
+                string dataPath = Path.Combine(dataDir, fileName);
+                if (File.Exists(dataPath)) return dataPath;
+            }
+
+            if (Directory.Exists(resourceDir)) return resourcePath;
+            if (!string.IsNullOrEmpty(dataDir)) return Path.Combine(dataDir, fileName);
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, fileName);
+        }
+
+        private static bool IsLocalhost(Client c)
+        {
+            if (c == null) return false;
+            string ip = c.EndPoint?.Address?.ToString() ?? "";
+            return ip == "127.0.0.1" || ip == "::1" || ip == "::ffff:127.0.0.1";
+        }
+
+        private bool MatchesConfiguredHostUsername(Client c)
+        {
+            if (c == null || string.IsNullOrWhiteSpace(_config.HostUsername) || string.IsNullOrEmpty(c.Username))
+                return false;
+            return c.Username.Equals(_config.HostUsername.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private long? GetClientId(Client c)
+        {
+            if (c == null) return null;
+            foreach (var kv in API.GetAllClients())
+            {
+                if (ReferenceEquals(kv.Value, c))
+                    return kv.Key;
+            }
+            return null;
+        }
+
+        private List<KeyValuePair<int, Client>> GetSortedReadyClients(Client exclude = null)
+        {
+            var list = new List<KeyValuePair<int, Client>>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && !ReferenceEquals(c, exclude))
+                {
+                    list.Add(kv);
+                }
+            }
+            list.Sort((a, b) => a.Key.CompareTo(b.Key));
+            return list;
+        }
+
+        private void EnsureValidCurrentHostLocked()
+        {
+            if (_currentHostClient == null && !_currentHostId.HasValue)
+                return;
+
+            foreach (var kv in API.GetAllClients())
+            {
+                if (kv.Value != null &&
+                    (ReferenceEquals(kv.Value, _currentHostClient) || (_currentHostId.HasValue && kv.Key == _currentHostId.Value)))
+                {
+                    _currentHostClient = kv.Value;
+                    _currentHostId = kv.Key;
+                    return;
+                }
+            }
+
+            _currentHostClient = null;
+            _currentHostId = null;
+        }
+
+        private bool IsHostClient(Client c)
+        {
+            if (c == null) return false;
+            lock (_hostLock)
+            {
+                if (_currentHostClient != null && ReferenceEquals(c, _currentHostClient))
+                    return true;
+                if (_currentHostId.HasValue)
+                {
+                    long? cid = GetClientId(c);
+                    if (cid.HasValue && cid.Value == _currentHostId.Value)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        private int GetCurrentHostIdOrZero()
+        {
+            lock (_hostLock)
+            {
+                EnsureValidCurrentHostLocked();
+                return _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
+            }
+        }
+
+        private Client PickBestEligibleHostLocked(Client exclude = null)
+        {
+            var ready = GetSortedReadyClients(exclude);
+            if (ready.Count == 0) return null;
+
+            if (!string.IsNullOrWhiteSpace(_config.HostUsername))
+            {
+                foreach (var kv in ready)
+                {
+                    if (MatchesConfiguredHostUsername(kv.Value))
+                        return kv.Value;
+                }
+            }
+
+            if (_config.PreferLocalhostHost)
+            {
+                foreach (var kv in ready)
+                {
+                    if (IsLocalhost(kv.Value))
+                        return kv.Value;
+                }
+            }
+
+            return ready[0].Value;
+        }
+
+        private void SetNewHostLocked(Client newHost, bool broadcastSwapNotification)
+        {
+            _currentHostClient = newHost;
+            _currentHostId = GetClientId(newHost);
+            _lastHostState = null;
+            _lastWorldState = null;
+            _lastHostOutfit = null;
+
+            int hostIdInt = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
+            var allReady = new List<Client>();
+
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c == null || !c.IsReady) continue;
+                allReady.Add(c);
+                bool isH = ReferenceEquals(c, newHost);
+                c.SendCustomEvent(EVT_ROLE, isH, hostIdInt);
+            }
+
+            if (newHost != null && !allReady.Contains(newHost))
+            {
+                newHost.SendCustomEvent(EVT_ROLE, true, hostIdInt);
+                allReady.Add(newHost);
+            }
+
+            if (broadcastSwapNotification && newHost != null)
+            {
+                string hostName = !string.IsNullOrEmpty(newHost.Username) ? newHost.Username : "Host";
+                Logger?.Info($"[StoryCoopSync] Host changed -> '{hostName}' (id={hostIdInt})");
+                if (allReady.Count > 0)
+                {
+                    API.SendCustomEvent(allReady, EVT_COOP_CMD, "HOST_CHANGED", hostName);
+                }
+            }
+        }
+
+        // Returns true if a host assignment/swap broadcast was performed for all clients.
+        private bool AssignHostIfNeededLocked(Client client)
+        {
+            if (client == null) return false;
+            EnsureValidCurrentHostLocked();
+
+            if (_currentHostClient == null)
+            {
+                bool shouldBecomeHost =
+                    MatchesConfiguredHostUsername(client) ||
+                    (_config.PreferLocalhostHost && IsLocalhost(client)) ||
+                    _config.AutoAssignFirstHost;
+
+                if (shouldBecomeHost)
+                {
+                    SetNewHostLocked(client, broadcastSwapNotification: false);
+                    return true;
+                }
+                return false;
+            }
+
+            // If configured HostUsername joins while a temporary auto-assigned host is active (and nobody manually swapped),
+            // promote the configured HostUsername automatically.
+            if (!_hostExplicitlySwapped &&
+                !ReferenceEquals(client, _currentHostClient) &&
+                MatchesConfiguredHostUsername(client) &&
+                !MatchesConfiguredHostUsername(_currentHostClient))
+            {
+                SetNewHostLocked(client, broadcastSwapNotification: true);
+                return true;
+            }
+
+            return false;
+        }
+
+        private List<Client> GetBuddies()
+        {
+            var buddies = new List<Client>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && !IsHostClient(c))
+                {
+                    buddies.Add(c);
+                }
+            }
+            return buddies;
+        }
+
+        private List<Client> GetHosts()
+        {
+            var hosts = new List<Client>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && IsHostClient(c))
+                {
+                    hosts.Add(c);
+                }
+            }
+            return hosts;
+        }
+
+        private void OnPlayerReady(object sender, Client client)
+        {
+            if (client == null) return;
+
+            bool isHost;
+            int hostId;
+            bool broadcasted;
+
+            lock (_hostLock)
+            {
+                broadcasted = AssignHostIfNeededLocked(client);
+                isHost = ReferenceEquals(client, _currentHostClient);
+                hostId = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
+            }
+
+            Logger?.Info($"[StoryCoopSync] Player '{client.Username}' ready -> role={(isHost ? "HOST" : "BUDDY")} (hostId={hostId})");
+
+            if (!broadcasted)
+            {
+                client.SendCustomEvent(EVT_ROLE, isHost, hostId);
+            }
+
+            if (!isHost)
+            {
+                SendCachedHostStateToBuddy(client);
+            }
+        }
+
+        private void OnPlayerDisconnected(object sender, Client client)
+        {
+            if (client == null) return;
+
+            lock (_hostLock)
+            {
+                bool wasHost = ReferenceEquals(client, _currentHostClient);
+                if (!wasHost && _currentHostId.HasValue)
+                {
+                    long? cid = GetClientId(client);
+                    if (cid.HasValue && cid.Value == _currentHostId.Value)
+                        wasHost = true;
+                }
+
+                if (!wasHost) return;
+
+                Logger?.Info($"[StoryCoopSync] Host '{client.Username}' disconnected.");
+                _currentHostId = null;
+                _currentHostClient = null;
+                _hostExplicitlySwapped = false;
+                _lastHostState = null;
+                _lastWorldState = null;
+                _lastHostOutfit = null;
+
+                if (_config.AutoAssignFirstHost)
+                {
+                    Client nextHost = PickBestEligibleHostLocked(exclude: client);
+                    if (nextHost != null)
+                    {
+                        SetNewHostLocked(nextHost, broadcastSwapNotification: true);
+                    }
+                    else
+                    {
+                        Logger?.Info("[StoryCoopSync] No remaining ready players; waiting for next Host.");
+                    }
+                }
+            }
+        }
+
+        private void OnHostSwap(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null) return;
+
+            if (!_config.AllowLiveHostSwap)
+            {
+                Logger?.Info($"[StoryCoopSync] Host swap request from '{e.Client.Username}' rejected (AllowLiveHostSwap=false)");
+                e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "Live Host Swap is disabled in server config.");
+                return;
+            }
+
+            string action = "CLAIM";
+            if (e.Args != null && e.Args.Length >= 1 && e.Args[0] is string raw && !string.IsNullOrWhiteSpace(raw))
+            {
+                action = raw.Trim().ToUpperInvariant();
+            }
+
+            lock (_hostLock)
+            {
+                EnsureValidCurrentHostLocked();
+
+                if (action == "CLAIM")
+                {
+                    if (ReferenceEquals(e.Client, _currentHostClient))
+                    {
+                        int hostId = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
+                        e.Client.SendCustomEvent(EVT_ROLE, true, hostId);
+                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "You are already the Mission Host.");
+                        return;
+                    }
+
+                    _hostExplicitlySwapped = true;
+                    SetNewHostLocked(e.Client, broadcastSwapNotification: true);
+                }
+                else if (action == "PASS")
+                {
+                    if (!ReferenceEquals(e.Client, _currentHostClient))
+                    {
+                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "Only the current Host can pass the Host role.");
+                        return;
+                    }
+
+                    var ready = GetSortedReadyClients();
+                    if (ready.Count <= 1)
+                    {
+                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "No other ready players connected to receive Host.");
+                        return;
+                    }
+
+                    int curIdx = -1;
+                    for (int i = 0; i < ready.Count; i++)
+                    {
+                        if (ReferenceEquals(ready[i].Value, e.Client))
+                        {
+                            curIdx = i;
+                            break;
+                        }
+                    }
+
+                    Client nextHost = null;
+                    for (int step = 1; step <= ready.Count; step++)
+                    {
+                        Client candidate = ready[(curIdx + step) % ready.Count].Value;
+                        if (!ReferenceEquals(candidate, e.Client))
+                        {
+                            nextHost = candidate;
+                            break;
+                        }
+                    }
+
+                    if (nextHost == null)
+                    {
+                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "No other ready players connected to receive Host.");
+                        return;
+                    }
+
+                    _hostExplicitlySwapped = true;
+                    SetNewHostLocked(nextHost, broadcastSwapNotification: true);
+                }
+            }
+        }
+
+        private void SendCachedHostStateToBuddy(Client client)
+        {
+            if (client == null) return;
+            if (_lastHostState != null)
+            {
+                client.SendCustomEvent(EVT_HOST_STATE, _lastHostState);
+            }
+            if (_lastWorldState != null)
+            {
+                client.SendCustomEvent(EVT_WORLD_STATE, _lastWorldState);
+            }
+            if (_lastHostOutfit != null)
+            {
+                client.SendCustomEvent(EVT_OUTFIT_SYNC, _lastHostOutfit);
+            }
+        }
+
+        private void OnHostState(CustomEventReceivedArgs e)
+        {
+            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 9)
+                return;
+
+            _lastHostState = e.Args;
+
+            var buddies = GetBuddies();
+            if (buddies.Count > 0)
+            {
+                API.SendCustomEvent(buddies, EVT_HOST_STATE, e.Args);
+            }
+        }
+
+        private void OnBuddyWanted(CustomEventReceivedArgs e)
+        {
+            if (IsHostClient(e.Client) || e.Args == null || e.Args.Length < 1)
+                return;
+
+            var hosts = GetHosts();
+            if (hosts.Count > 0)
+            {
+                API.SendCustomEvent(hosts, EVT_BUDDY_WANTED, e.Args);
+            }
+        }
+
+        private void OnDialogueStart(CustomEventReceivedArgs e)
+        {
+            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 3)
+                return;
+
+            Logger?.Info($"[StoryCoopSync] Dialogue sync -> block='{e.Args[0]}' root='{e.Args[1]}' speakers='{e.Args[2]}'");
+            var buddies = GetBuddies();
+            if (buddies.Count > 0)
+            {
+                API.SendCustomEvent(buddies, EVT_DIALOGUE_START, e.Args);
+            }
+        }
+
+        private void OnDialogueStop(CustomEventReceivedArgs e)
+        {
+            if (!IsHostClient(e.Client))
+                return;
+
+            var buddies = GetBuddies();
+            if (buddies.Count > 0)
+            {
+                API.SendCustomEvent(buddies, EVT_DIALOGUE_STOP);
+            }
+        }
+
+        private void OnCutsceneStart(CustomEventReceivedArgs e)
+        {
+            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 1)
+                return;
+
+            Logger?.Info($"[StoryCoopSync] Cutscene sync -> '{e.Args[0]}'");
+            var buddies = GetBuddies();
+            if (buddies.Count > 0)
+            {
+                API.SendCustomEvent(buddies, EVT_CUTSCENE_START, e.Args);
+            }
+        }
+
+        private void OnCutsceneStop(CustomEventReceivedArgs e)
+        {
+            if (!IsHostClient(e.Client))
+                return;
+
+            Logger?.Info("[StoryCoopSync] Cutscene stop -> buddies");
+            var buddies = GetBuddies();
+            if (buddies.Count > 0)
+            {
+                API.SendCustomEvent(buddies, EVT_CUTSCENE_STOP);
+            }
+        }
+
+        private void OnDebugLog(CustomEventReceivedArgs e)
+        {
+            if (!_config.DebugTelemetry)
+                return;
+            if (e.Client == null || e.Args == null || e.Args.Length < 1)
+                return;
+            string role = IsHostClient(e.Client) ? "HOST" : "BUDDY";
+            string msg = e.Args[0] as string ?? "";
+            Logger?.Info($"[TELEM:{role}:{e.Client.Username}] {msg}");
+        }
+
+        private void OnClientHello(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null) return;
+
+            bool isHost;
+            int hostId;
+            bool broadcasted;
+
+            lock (_hostLock)
+            {
+                broadcasted = AssignHostIfNeededLocked(e.Client);
+                isHost = ReferenceEquals(e.Client, _currentHostClient);
+                hostId = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
+            }
+
+            Logger?.Info($"[StoryCoopSync] Client HELLO from '{e.Client.Username}' -> role={(isHost ? "HOST" : "BUDDY")} (hostId={hostId})");
+            if (!broadcasted)
+            {
+                e.Client.SendCustomEvent(EVT_ROLE, isHost, hostId);
+            }
+            if (!isHost)
+            {
+                SendCachedHostStateToBuddy(e.Client);
+            }
+        }
+
+        private void OnWorldState(CustomEventReceivedArgs e)
+        {
+            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 2)
+                return;
+
+            _lastWorldState = e.Args;
+            if (_config.DebugTelemetry)
+            {
+                Logger?.Info($"[StoryCoopSync] Building/IPL world-state sync -> iplMask={e.Args[0]} propMask={e.Args[1]}");
+            }
+            var buddies = GetBuddies();
+            if (buddies.Count > 0)
+            {
+                API.SendCustomEvent(buddies, EVT_WORLD_STATE, e.Args);
+            }
+        }
+
+        private void OnMeleeSwing(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null || e.Args == null || e.Args.Length < 2)
+                return;
+
+            var others = new List<Client>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
+                {
+                    others.Add(c);
+                }
+            }
+            if (others.Count > 0)
+            {
+                API.SendCustomEvent(others, EVT_MELEE_SWING, e.Args);
+            }
+        }
+
+        private void OnVehDamage(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null || e.Args == null || e.Args.Length < 6)
+                return;
+
+            var others = new List<Client>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
+                {
+                    others.Add(c);
+                }
+            }
+            if (others.Count > 0)
+            {
+                API.SendCustomEvent(others, EVT_VEH_DAMAGE, e.Args);
+            }
+        }
+
+        private void OnOutfitSync(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null || e.Args == null || e.Args.Length < 4)
+                return;
+
+            if (IsHostClient(e.Client))
+            {
+                _lastHostOutfit = e.Args;
+            }
+
+            var others = new List<Client>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
+                {
+                    others.Add(c);
+                }
+            }
+            if (others.Count > 0)
+            {
+                API.SendCustomEvent(others, EVT_OUTFIT_SYNC, e.Args);
+            }
+        }
+
+        private void OnCoopCmd(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null || e.Args == null || e.Args.Length < 1) return;
+            string cmd = e.Args[0] as string ?? "";
+            Logger?.Info($"[StoryCoopSync] Co-op menu command '{cmd}' from '{e.Client.Username}'");
+
+            if (cmd == "SPAWN_WINGMAN_RIDE")
+            {
+                int forceW = 0;
+                if (e.Args.Length >= 2)
+                {
+                    try { forceW = Convert.ToInt32(e.Args[1]); } catch { }
+                }
+
+                int requesterId = 0;
+                if (e.Args.Length >= 3)
+                {
+                    try { requesterId = Convert.ToInt32(e.Args[2]); } catch { }
+                }
+                if (requesterId == 0)
+                {
+                    long? cid = GetClientId(e.Client);
+                    if (cid.HasValue) requesterId = (int)cid.Value;
+                }
+
+                var hosts = GetHosts();
+                hosts.RemoveAll(h => ReferenceEquals(h, e.Client));
+                if (hosts.Count > 0)
+                {
+                    API.SendCustomEvent(hosts, EVT_COOP_CMD, cmd, forceW, requesterId);
+                }
+                return;
+            }
+
+            var targets = new List<Client>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
+                {
+                    targets.Add(c);
+                }
+            }
+            if (targets.Count > 0)
+            {
+                API.SendCustomEvent(targets, EVT_COOP_CMD, e.Args);
+            }
+        }
+    }
+}

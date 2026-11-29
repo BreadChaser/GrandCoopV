@@ -1,0 +1,394 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using GTA;
+using GTA.Math;
+using GTA.Native;
+
+namespace StoryCoopSync
+{
+    public partial class StoryCoopSyncClient
+    {
+        private class SyncedDoorInfo
+        {
+            public int HostDoorHash;
+            public int ModelHash;
+            public Vector3 Pos;
+            public bool HostUnlocked;
+            public int HostState;
+            public float OpenRatio;
+            public float AutoDist;
+            public int BuddyDoorHash;
+            public bool BuddyHashResolved;
+        }
+
+        private struct SafehouseZone
+        {
+            public Vector3 Center;
+            public float Radius;
+            public SafehouseZone(float x, float y, float z, float r)
+            {
+                Center = new Vector3(x, y, z);
+                Radius = r;
+            }
+        }
+
+        // Protagonist safehouses & story hubs where GTA V's door_controller locks doors for other protagonists
+        private static readonly SafehouseZone[] StorySafehouses = new SafehouseZone[]
+        {
+            new SafehouseZone(-813.60f, 179.47f, 72.16f, 40f),   // Michael's Mansion + Driveway Gate + Garage
+            new SafehouseZone(-14.38f, -1438.51f, 31.11f, 25f),  // Franklin's Aunt Denise's House + Garage
+            new SafehouseZone(3.74f, 528.71f, 174.63f, 40f),     // Franklin's Vinewood Hills House + Garage + Gate
+            new SafehouseZone(1975.0f, 3819.0f, 33.4f, 25f),     // Trevor's Trailer
+            new SafehouseZone(-1150.70f, -1520.71f, 10.63f, 22f),// Floyd's Apartment
+            new SafehouseZone(115.0f, -1296.0f, 29.2f, 28f),     // Vanilla Unicorn / Trevor's Office
+            new SafehouseZone(1273.0f, -1712.0f, 54.8f, 22f),    // Lester's House
+            new SafehouseZone(716.84f, -962.05f, 31.59f, 32f),   // Lester's Garment Factory
+            new SafehouseZone(-38.62f, -1099.01f, 27.31f, 35f),  // Simeon's Dealership
+        };
+
+        private readonly List<SyncedDoorInfo> _syncedDoors = new List<SyncedDoorInfo>();
+        private readonly HashSet<int> _hostLockedDoorHashes = new HashSet<int>();
+        private readonly List<Vector3> _hostLockedDoorPositions = new List<Vector3>();
+        private readonly HashSet<int> _ratioForcedDoors = new HashSet<int>();
+        private DateTime _lastBuddyLocalDoorScan = DateTime.MinValue;
+        private int _doorsUnlockedCount = 0;
+        private int _lastHostDoorCount = 0;
+
+        private void ClearSyncedDoors()
+        {
+            _syncedDoors.Clear();
+            _hostLockedDoorHashes.Clear();
+            _hostLockedDoorPositions.Clear();
+            _ratioForcedDoors.Clear();
+        }
+
+        // ============================================================
+        // HOST: SCAN NEARBY REGISTERED DOORS & ENCODE FOR BUDDY
+        // ============================================================
+        private string BuildHostDoorsPayload(Ped hostPed)
+        {
+            if (hostPed == null || !hostPed.Exists()) { _lastHostDoorCount = 0; return ""; }
+            Vector3 hostPos = hostPed.Position;
+
+            Prop[] props = World.GetNearbyProps(hostPos, 80f);
+            if (props == null || props.Length == 0) { _lastHostDoorCount = 0; return ""; }
+
+            var seenHashes = new HashSet<int>();
+            var found = new List<SyncedDoorInfo>();
+
+            for (int i = 0; i < props.Length; i++)
+            {
+                Prop p = props[i];
+                if (p == null || !p.Exists()) continue;
+
+                Vector3 pos = p.Position;
+                int model = p.Model.Hash;
+                int doorHash = 0;
+
+                using (OutputArgument outHash = new OutputArgument())
+                {
+                    if (!Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, pos.X, pos.Y, pos.Z, model, outHash))
+                        continue;
+                    doorHash = outHash.GetResult<int>();
+                }
+
+                if (doorHash == 0 || !seenHashes.Add(doorHash)) continue;
+
+                int state = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, doorHash);
+                float ratio = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, doorHash);
+                float autoDist = Function.Call<float>(Hash.DOOR_SYSTEM_GET_AUTOMATIC_DISTANCE, doorHash);
+
+                bool legacyLocked = false;
+                using (OutputArgument outLocked = new OutputArgument())
+                using (OutputArgument outHeading = new OutputArgument())
+                {
+                    Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, model, pos.X, pos.Y, pos.Z, outLocked, outHeading);
+                    legacyLocked = outLocked.GetResult<bool>();
+                }
+
+                bool isUnlocked = (state == 0 || state == 3 || state == 5) && !legacyLocked;
+
+                found.Add(new SyncedDoorInfo
+                {
+                    HostDoorHash = doorHash,
+                    ModelHash = model,
+                    Pos = pos,
+                    HostUnlocked = isUnlocked,
+                    HostState = state,
+                    OpenRatio = ratio,
+                    AutoDist = autoDist
+                });
+            }
+
+            if (found.Count == 0) { _lastHostDoorCount = 0; return ""; }
+
+            // Sort closest first and cap at 28 doors to keep packet compact
+            found.Sort((a, b) => a.Pos.DistanceToSquared(hostPos).CompareTo(b.Pos.DistanceToSquared(hostPos)));
+            int count = Math.Min(found.Count, 28);
+            _lastHostDoorCount = count;
+
+            StringBuilder sb = new StringBuilder(count * 48);
+            for (int i = 0; i < count; i++)
+            {
+                SyncedDoorInfo d = found[i];
+                if (i > 0) sb.Append(';');
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "{0},{1},{2:F2},{3:F2},{4:F2},{5},{6},{7:F2},{8:F2}",
+                    d.HostDoorHash,
+                    d.ModelHash,
+                    d.Pos.X,
+                    d.Pos.Y,
+                    d.Pos.Z,
+                    d.HostUnlocked ? 1 : 0,
+                    d.HostState,
+                    d.OpenRatio,
+                    d.AutoDist
+                );
+            }
+            return sb.ToString();
+        }
+
+        // ============================================================
+        // BUDDY: RECEIVE HOST DOORS SNAPSHOT
+        // ============================================================
+        private void ApplySyncedHostDoors(string encodedDoors)
+        {
+            _syncedDoors.Clear();
+            _hostLockedDoorHashes.Clear();
+            _hostLockedDoorPositions.Clear();
+
+            if (string.IsNullOrEmpty(encodedDoors)) return;
+
+            string[] entries = encodedDoors.Split(';');
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string[] f = entries[i].Split(',');
+                if (f.Length < 9) continue;
+
+                int doorHash, modelHash, unlockedInt, hostState;
+                float x, y, z, ratio, autoDist;
+                if (!int.TryParse(f[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out doorHash)) continue;
+                if (!int.TryParse(f[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out modelHash)) continue;
+                if (!float.TryParse(f[2], NumberStyles.Float, CultureInfo.InvariantCulture, out x)) continue;
+                if (!float.TryParse(f[3], NumberStyles.Float, CultureInfo.InvariantCulture, out y)) continue;
+                if (!float.TryParse(f[4], NumberStyles.Float, CultureInfo.InvariantCulture, out z)) continue;
+                if (!int.TryParse(f[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out unlockedInt)) continue;
+                if (!int.TryParse(f[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out hostState)) continue;
+                if (!float.TryParse(f[7], NumberStyles.Float, CultureInfo.InvariantCulture, out ratio)) continue;
+                if (!float.TryParse(f[8], NumberStyles.Float, CultureInfo.InvariantCulture, out autoDist)) continue;
+
+                Vector3 pos = new Vector3(x, y, z);
+                bool unlocked = (unlockedInt != 0);
+
+                if (!unlocked)
+                {
+                    _hostLockedDoorHashes.Add(doorHash);
+                    _hostLockedDoorPositions.Add(pos);
+                }
+
+                _syncedDoors.Add(new SyncedDoorInfo
+                {
+                    HostDoorHash = doorHash,
+                    ModelHash = modelHash,
+                    Pos = pos,
+                    HostUnlocked = unlocked,
+                    HostState = hostState,
+                    OpenRatio = ratio,
+                    AutoDist = autoDist,
+                    BuddyDoorHash = 0,
+                    BuddyHashResolved = false
+                });
+            }
+        }
+
+        // ============================================================
+        // BUDDY: ENFORCE HOST DOOR STATES EVERY FRAME (BEATS door_controller!)
+        // ============================================================
+        private void TickBuddyDoorSync()
+        {
+            if (_isHost || !_running) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+            Vector3 myPos = me.Position;
+
+            // 1. Apply all doors Host explicitly reported as unlocked/open
+            for (int i = 0; i < _syncedDoors.Count; i++)
+            {
+                SyncedDoorInfo d = _syncedDoors[i];
+                if (!d.HostUnlocked) continue;
+
+                float distSq = myPos.DistanceToSquared(d.Pos);
+                if (distSq > 65f * 65f) continue;
+
+                if (!d.BuddyHashResolved)
+                {
+                    int bHash = 0;
+                    using (OutputArgument outHash = new OutputArgument())
+                    {
+                        if (Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, d.Pos.X, d.Pos.Y, d.Pos.Z, d.ModelHash, outHash))
+                        {
+                            bHash = outHash.GetResult<int>();
+                        }
+                    }
+                    if (bHash == 0 && d.HostDoorHash != 0 &&
+                        Function.Call<bool>(Hash.IS_DOOR_REGISTERED_WITH_SYSTEM, d.HostDoorHash))
+                    {
+                        bHash = d.HostDoorHash;
+                    }
+                    if (bHash != 0)
+                    {
+                        d.BuddyDoorHash = bHash;
+                        d.BuddyHashResolved = true;
+                    }
+                }
+
+                if (d.BuddyDoorHash != 0)
+                {
+                    int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, d.BuddyDoorHash);
+                    if (curState != 0 && curState != 3 && curState != 5)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, true);
+                        _doorsUnlockedCount++;
+                    }
+
+                    // Sync automatic opening distance (garage doors, mansion driveway gates, sliding doors)
+                    if (d.AutoDist > 0.1f)
+                    {
+                        float curAuto = Function.Call<float>(Hash.DOOR_SYSTEM_GET_AUTOMATIC_DISTANCE, d.BuddyDoorHash);
+                        if (curAuto < d.AutoDist - 0.5f)
+                        {
+                            Function.Call(Hash.DOOR_SYSTEM_SET_AUTOMATIC_DISTANCE, d.BuddyDoorHash, d.AutoDist, false, true);
+                        }
+                    }
+
+                    // Mirror automatic / scripted / garage door open ratio (garages, gates, mission shutters/vaults)
+                    bool isAutoOrForced = (d.AutoDist > 0.1f || d.HostState == 5);
+                    float curRatio = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, d.BuddyDoorHash);
+                    if ((isAutoOrForced && Math.Abs(d.OpenRatio) > 0.12f) ||
+                        (Math.Abs(d.OpenRatio) > 0.25f && Math.Abs(curRatio) < 0.15f))
+                    {
+                        if (Math.Abs(curRatio - d.OpenRatio) > 0.12f)
+                        {
+                            Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, d.OpenRatio, false, true);
+                            _ratioForcedDoors.Add(d.BuddyDoorHash);
+                        }
+                    }
+                    else if (_ratioForcedDoors.Contains(d.BuddyDoorHash) && Math.Abs(d.OpenRatio) <= 0.12f)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, 0.0f, false, true);
+                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, true);
+                        _ratioForcedDoors.Remove(d.BuddyDoorHash);
+                    }
+                }
+
+                // Also clear legacy lock if Buddy is close to the door (preserving current swing heading!)
+                if (distSq <= 22f * 22f)
+                {
+                    bool bLocked = false;
+                    float bHeading = 0f;
+                    using (OutputArgument outLocked = new OutputArgument())
+                    using (OutputArgument outHeading = new OutputArgument())
+                    {
+                        Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, d.ModelHash, d.Pos.X, d.Pos.Y, d.Pos.Z, outLocked, outHeading);
+                        bLocked = outLocked.GetResult<bool>();
+                        bHeading = outHeading.GetResult<float>();
+                    }
+                    if (bLocked)
+                    {
+                        Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, d.ModelHash, d.Pos.X, d.Pos.Y, d.Pos.Z, false, bHeading, false);
+                        _doorsUnlockedCount++;
+                    }
+                }
+            }
+
+            // 2. Every 350ms: local proximity fallback for doors locked ONLY on Buddy
+            //    (e.g., safehouses when playing a different protagonist, or doors unregistered/unlocked on Host)
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastBuddyLocalDoorScan).TotalMilliseconds >= 350)
+            {
+                _lastBuddyLocalDoorScan = now;
+                ScanBuddyNearbyLockedDoors(myPos);
+            }
+        }
+
+        private bool IsHostExplicitlyLockingDoor(int doorHash, Vector3 pos)
+        {
+            if (doorHash != 0 && _hostLockedDoorHashes.Contains(doorHash)) return true;
+            for (int i = 0; i < _hostLockedDoorPositions.Count; i++)
+            {
+                if (_hostLockedDoorPositions[i].DistanceToSquared(pos) < 4.0f) return true;
+            }
+            return false;
+        }
+
+        private static bool IsInsideAnySafehouse(Vector3 pos)
+        {
+            for (int i = 0; i < StorySafehouses.Length; i++)
+            {
+                if (pos.DistanceToSquared(StorySafehouses[i].Center) <= StorySafehouses[i].Radius * StorySafehouses[i].Radius)
+                    return true;
+            }
+            return false;
+        }
+
+        private void ScanBuddyNearbyLockedDoors(Vector3 myPos)
+        {
+            bool hostNearby = (_lastSeenHostPos.LengthSquared() > 1f && myPos.DistanceToSquared(_lastSeenHostPos) <= 70f * 70f);
+            bool inSafehouse = IsInsideAnySafehouse(myPos);
+            if (!hostNearby && !inSafehouse) return;
+
+            Prop[] nearby = World.GetNearbyProps(myPos, 14f);
+            if (nearby == null || nearby.Length == 0) return;
+
+            for (int i = 0; i < nearby.Length; i++)
+            {
+                Prop p = nearby[i];
+                if (p == null || !p.Exists()) continue;
+
+                Vector3 pos = p.Position;
+                int model = p.Model.Hash;
+                int bHash = 0;
+
+                using (OutputArgument outHash = new OutputArgument())
+                {
+                    if (!Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, pos.X, pos.Y, pos.Z, model, outHash))
+                        continue;
+                    bHash = outHash.GetResult<int>();
+                }
+                if (bHash == 0) continue;
+
+                // Never unlock a door that Host explicitly reported as locked!
+                if (IsHostExplicitlyLockingDoor(bHash, pos)) continue;
+
+                // Only unlock if Host is close enough to have scanned it (and didn't report it locked) OR it's a protagonist safehouse
+                bool hostCoversDoor = hostNearby && pos.DistanceToSquared(_lastSeenHostPos) <= 72f * 72f;
+                if (!hostCoversDoor && !IsInsideAnySafehouse(pos)) continue;
+
+                int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, bHash);
+                if (curState != 0 && curState != 3 && curState != 5)
+                {
+                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, bHash, 0, false, true);
+                    _doorsUnlockedCount++;
+                }
+
+                bool bLocked = false;
+                float bHeading = 0f;
+                using (OutputArgument outLocked = new OutputArgument())
+                using (OutputArgument outHeading = new OutputArgument())
+                {
+                    Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, model, pos.X, pos.Y, pos.Z, outLocked, outHeading);
+                    bLocked = outLocked.GetResult<bool>();
+                    bHeading = outHeading.GetResult<float>();
+                }
+                if (bLocked)
+                {
+                    Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, model, pos.X, pos.Y, pos.Z, false, bHeading, false);
+                    _doorsUnlockedCount++;
+                }
+            }
+        }
+    }
+}

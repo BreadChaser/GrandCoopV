@@ -1,0 +1,2572 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+using GTA;
+using GTA.Math;
+using GTA.Native;
+using GTA.UI;
+using RageCoop.Client;
+using RageCoop.Client.Scripting;
+
+namespace StoryCoopSync
+{
+    public partial class StoryCoopSyncClient : ClientScript
+    {
+        private const int SCRIPT_VER = 49;
+        private const int EVT_ROLE = 0x53430001;
+        private const int EVT_HOST_STATE = 0x53430002;
+        private const int EVT_BUDDY_WANTED = 0x53430003;
+        private const int EVT_DIALOGUE_START = 0x53430004;
+        private const int EVT_DIALOGUE_STOP = 0x53430005;
+        private const int EVT_CUTSCENE_START = 0x53430006;
+        private const int EVT_CUTSCENE_STOP = 0x53430007;
+        private const int EVT_DEBUG_LOG = 0x53430008;
+        private const int EVT_HELLO = 0x53430009;
+        private const int EVT_COOP_CMD = 0x5343000A;
+        private const int EVT_WORLD_STATE = 0x5343000B;
+        private const int EVT_MELEE_SWING = 0x5343000C;
+        private const int EVT_VEH_DAMAGE = 0x5343000D;
+        private const int EVT_OUTFIT_SYNC = 0x5343000E;
+        private const int EVT_HOST_SWAP = 0x5343000F;
+
+        private static readonly string[] SpTriggerScripts = new string[]
+        {
+            "mission_triggerer_a",
+            "mission_triggerer_b",
+            "mission_triggerer_c",
+            "mission_triggerer_d",
+            "randomchar_controller",
+            "re_controller",
+            "respawn_controller",
+            "vehicle_gen_controller",
+            "family_scene_m",
+            "family_scene_f",
+            "family_scene_t",
+            "controller_taxi",
+            "controller_towing",
+            "controller_trafficking"
+        };
+
+        private static readonly int[] MissionBlipSprites = new int[]
+        {
+            1,   // Standard dot (objective / enemy / ally)
+            225, // Mission car
+            226, // Mission bike
+            422, // Mission helicopter
+            423, // Mission plane
+            427  // Mission boat
+        };
+
+        private bool _running = false;
+        private bool _roleKnown = false;
+        private bool _isHost = false;
+        private int _currentHostPlayerId = 0;
+        private int _syncPedGroupHash = 0;
+        private RelationshipGroup _buddyGroup;
+
+        // EntityPool reflection for 100% accurate synced-vs-local check & telemetry
+        private MethodInfo _getPedByHandle = null;
+        private MethodInfo _getVehicleByHandle = null;
+        private FieldInfo _pedsByIdField = null;
+        private FieldInfo _vehsByIdField = null;
+
+        // Timers & telemetry counters
+        private DateTime _lastTick200 = DateTime.MinValue;
+        private DateTime _lastTick500 = DateTime.MinValue;
+        private DateTime _lastHostSend = DateTime.MinValue;
+        private DateTime _lastTriggerKill = DateTime.MinValue;
+        private DateTime _lastMissionVehWarn = DateTime.MinValue;
+        private DateTime _lastBuddyWantedSent = DateTime.MinValue;
+        private DateTime _lastTelemSend = DateTime.MinValue;
+        private DateTime _lastFullSyncBoost = DateTime.MinValue;
+        private DateTime _lastHelloSend = DateTime.MinValue;
+        private DateTime _lastMeleeSend = DateTime.MinValue;
+        private int _meleeAnimToggle = 0;
+        private int _lastVehHandle = 0;
+
+        // Active remote player melee animation playback (per-player dictionary for unlimited players!)
+        private sealed class RemoteMeleeState
+        {
+            public string Anim;
+            public DateTime Start;
+            public int DurationMs;
+        }
+        private readonly Dictionary<int, RemoteMeleeState> _activeRemoteMelees = new Dictionary<int, RemoteMeleeState>();
+
+        private static readonly string[] WatchedMeleeAnims = new string[]
+        {
+            "kick_close_a", "kick_close_b", "kick_far_a", "vehicle_kick",
+            "heavy_punch_a", "heavy_punch_b", "heavy_punch_c",
+            "short_0_punch", "long_0_punch", "walking_punch", "running_punch"
+        };
+        private int _delPedsCount = 0;
+        private int _delVehsCount = 0;
+
+        // Host dialogue & cutscene capture state
+        private int _dialogueBase = -1;
+        private bool _dialogueDiscoveryDone = false;
+        private bool _hostConvActive = false;
+        private string _lastHostConvKey = "";
+        private bool _hostCutsceneActive = false;
+        private string _hostCutsceneSentName = "";
+        private DateTime _hostCutsceneStartTime = DateTime.MinValue;
+
+        // Buddy synced state
+        private int _lastAppliedHostMoney = -1;
+        private int _lastAppliedHostWanted = -1;
+        private int _lastAppliedHostArmor = -1;
+        private bool _protectedForHostCutscene = false;
+        private readonly List<Blip> _syncedBlips = new List<Blip>();
+        private string _lastBlipSignature = "";
+
+        // Buddy pending native dialogue replay
+        private bool _pendingDlg = false;
+        private string _pendingDlgBlock = "";
+        private string _pendingDlgRoot = "";
+        private string _pendingDlgSpeakers = "";
+        private string _pendingDlgLines = "";
+        private int _pendingDlgSlot = 7;
+        private DateTime _pendingDlgRequestedAt = DateTime.MinValue;
+
+        // Buddy pending native cutscene replay & auto-regroup / auto-respawn
+        private string _pendingCutscene = "";
+        private string _activeCutsceneName = "";
+        private DateTime _pendingCutsceneRequestedAt = DateTime.MinValue;
+        private DateTime _lastCutsceneStartAt = DateTime.MinValue;
+        private bool _buddyPlayingCutscene = false;
+        private readonly List<Entity> _hiddenForCutscene = new List<Entity>();
+        private readonly List<Vehicle> _collisionDisabledCutsceneVehs = new List<Vehicle>();
+        private readonly HashSet<int> _hostOriginatedVehIds = new HashSet<int>();
+        private readonly HashSet<int> _hostOriginatedVehHandles = new HashSet<int>();
+        private DateTime _buddyRegroupAt = DateTime.MinValue;
+        private bool _buddyDowned = false;
+        private DateTime _buddyDownedAt = DateTime.MinValue;
+        private DateTime _buddySpawnProtectUntil = DateTime.MinValue;
+        private Vector3 _lastSeenHostPos = Vector3.Zero;
+
+        public override void OnStart()
+        {
+            _running = true;
+            try { AppDomain.CurrentDomain.SetData("StoryCoopSync_ActiveVer", SCRIPT_VER); } catch { }
+
+            InitEntityPoolReflection();
+
+            API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
+            API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostStateReceived);
+            API.RegisterCustomEventHandler(EVT_BUDDY_WANTED, OnBuddyWantedReceived);
+            API.RegisterCustomEventHandler(EVT_DIALOGUE_START, OnDialogueStartReceived);
+            API.RegisterCustomEventHandler(EVT_DIALOGUE_STOP, OnDialogueStopReceived);
+            API.RegisterCustomEventHandler(EVT_CUTSCENE_START, OnCutsceneStartReceived);
+            API.RegisterCustomEventHandler(EVT_CUTSCENE_STOP, OnCutsceneStopReceived);
+            API.RegisterCustomEventHandler(EVT_COOP_CMD, OnCoopCmdReceived);
+            API.RegisterCustomEventHandler(EVT_WORLD_STATE, OnWorldStateReceived);
+            API.RegisterCustomEventHandler(EVT_MELEE_SWING, OnMeleeSwingReceived);
+            API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamageReceived);
+            API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSyncReceived);
+
+            API.QueueAction(() =>
+            {
+                _syncPedGroupHash = Function.Call<int>(Hash.GET_HASH_KEY, "SYNCPED");
+                _buddyGroup = World.AddRelationshipGroup("COOP_BUDDY");
+                Function.Call(Hash.REQUEST_ANIM_DICT, "melee@unarmed@streamed_core");
+
+                API.Events.OnTick += OnTick;
+                API.Events.OnKeyDown += OnKeyDown;
+
+                // Client-initiated handshake so EVT_ROLE can NEVER be missed on fast connect!
+                _lastHelloSend = DateTime.UtcNow;
+                API.SendCustomEvent(EVT_HELLO);
+            });
+        }
+
+        public override void OnStop()
+        {
+            _running = false;
+            API.QueueAction(() =>
+            {
+                API.Events.OnTick -= OnTick;
+                API.Events.OnKeyDown -= OnKeyDown;
+
+                // Restore normal GTA V traffic/ped budgets, police dispatch, Prologue minimap & respawn controller on disconnect
+                if (_menuPool != null) _menuPool.HideAll();
+                Function.Call(Hash.SET_MINIMAP_IN_PROLOGUE, false);
+                Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
+                if (!_isHost)
+                {
+                    Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
+                    Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
+                    Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
+                    Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, false);
+                    Function.Call(Hash.SET_MAX_WANTED_LEVEL, 5);
+                    Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, true);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS, true);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, true);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
+                }
+
+                if (_protectedForHostCutscene)
+                {
+                    _protectedForHostCutscene = false;
+                    Ped me = Game.Player.Character;
+                    if (me != null && me.Exists()) me.IsInvincible = false;
+                }
+
+                if (_buddyPlayingCutscene)
+                {
+                    _buddyPlayingCutscene = false;
+                    RestoreHiddenCutsceneEntities();
+                    Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
+                    Function.Call(Hash.REMOVE_CUTSCENE);
+                }
+
+                RestoreHiddenCutsceneEntities();
+                ClearSyncedBlips();
+            });
+        }
+
+        private string BoostRageCoopEntityLimits(int pedLimit, int vehLimit, bool forceSet = false)
+        {
+            try
+            {
+                Assembly asm = typeof(SyncedPed).Assembly;
+                Type mainType = asm.GetType("RageCoop.Client.Main");
+                if (mainType == null) return "noMain";
+                FieldInfo sf = mainType.GetField("Settings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (sf == null) sf = mainType.GetField("Settings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (sf == null) return "noSettingsField";
+                object settings = sf.GetValue(null);
+                if (settings == null) return "nullSettings";
+
+                Type st = settings.GetType();
+                PropertyInfo pPed = st.GetProperty("WorldPedSoftLimit", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                PropertyInfo pVeh = st.GetProperty("WorldVehicleSoftLimit", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+                int oldP = pPed != null ? (int)pPed.GetValue(settings, null) : -1;
+                int oldV = pVeh != null ? (int)pVeh.GetValue(settings, null) : -1;
+
+                if (pPed != null && (forceSet || oldP < pedLimit)) pPed.SetValue(settings, pedLimit, null);
+                if (pVeh != null && (forceSet || oldV < vehLimit)) pVeh.SetValue(settings, vehLimit, null);
+
+                int newP = pPed != null ? (int)pPed.GetValue(settings, null) : -1;
+                int newV = pVeh != null ? (int)pVeh.GetValue(settings, null) : -1;
+                return string.Format(CultureInfo.InvariantCulture, "ped({0}->{1}) veh({2}->{3})", oldP, newP, oldV, newV);
+            }
+            catch (Exception ex)
+            {
+                return "ERR:" + ex.Message;
+            }
+        }
+
+        private void InitEntityPoolReflection()
+        {
+            try
+            {
+                Type poolType = typeof(SyncedPed).Assembly.GetType("RageCoop.Client.EntityPool");
+                if (poolType != null)
+                {
+                    BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                    _getPedByHandle = poolType.GetMethod("GetPedByHandle", flags, null, new Type[] { typeof(int) }, null);
+                    _getVehicleByHandle = poolType.GetMethod("GetVehicleByHandle", flags, null, new Type[] { typeof(int) }, null);
+                    _pedsByIdField = poolType.GetField("PedsByID", flags);
+                    _vehsByIdField = poolType.GetField("VehiclesByID", flags);
+                }
+            }
+            catch { }
+        }
+
+        private void SendTelemetry(string msg)
+        {
+            try
+            {
+                if (_running && API.IsOnServer)
+                {
+                    API.SendCustomEvent(EVT_DEBUG_LOG, msg);
+                }
+            }
+            catch { }
+        }
+
+        private void SendPeriodicTelemetry()
+        {
+            try
+            {
+                Ped me = Game.Player.Character;
+                int worldPeds = me != null && me.Exists() ? World.GetNearbyPeds(me, 220f).Length : 0;
+                int worldVehs = me != null && me.Exists() ? World.GetNearbyVehicles(me, 220f).Length : 0;
+
+                int pLoc = 0, pRem = 0, vLoc = 0, vRem = 0;
+                if (_pedsByIdField != null)
+                {
+                    Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
+                    if (d != null)
+                    {
+                        foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                        {
+                            if (sp == null) continue;
+                            if (sp.IsLocal) pLoc++; else pRem++;
+                        }
+                    }
+                }
+                if (_vehsByIdField != null)
+                {
+                    Dictionary<int, SyncedVehicle> d = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                    if (d != null)
+                    {
+                        foreach (SyncedVehicle sv in new List<SyncedVehicle>(d.Values))
+                        {
+                            if (sv == null) continue;
+                            if (sv.IsLocal) vLoc++; else vRem++;
+                        }
+                    }
+                }
+
+                string msg = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "wPeds={0} wVehs={1} | poolPeds(loc={2},rem={3}) poolVehs(loc={4},rem={5}) | del(p={6},v={7}) | miss={8} conv={9} cs={10} wnt={11} doors={12}",
+                    worldPeds, worldVehs, pLoc, pRem, vLoc, vRem, _delPedsCount, _delVehsCount,
+                    Game.IsMissionActive ? 1 : 0,
+                    Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING) ? 1 : 0,
+                    Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ? 1 : 0,
+                    Game.Player.WantedLevel,
+                    _isHost ? _lastHostDoorCount : _doorsUnlockedCount
+                );
+                _delPedsCount = 0;
+                _delVehsCount = 0;
+                _doorsUnlockedCount = 0;
+                SendTelemetry(msg);
+            }
+            catch (Exception ex)
+            {
+                SendTelemetry("TELEM_ERR: " + ex.Message);
+            }
+        }
+
+        private void BoostHostEntityFullSync()
+        {
+            if (!_isHost) return;
+            try
+            {
+                Ped me = Game.Player.Character;
+                if (me == null || !me.Exists()) return;
+                Vector3 pos = me.Position;
+
+                if (_vehsByIdField != null)
+                {
+                    Dictionary<int, SyncedVehicle> d = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                    if (d != null)
+                    {
+                        foreach (SyncedVehicle sv in new List<SyncedVehicle>(d.Values))
+                        {
+                            if (sv != null && sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                            {
+                                if (sv.MainVehicle.Position.DistanceTo(pos) < 120f)
+                                {
+                                    sv.SendFullNextFrame = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (_pedsByIdField != null)
+                {
+                    Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
+                    if (d != null)
+                    {
+                        foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                        {
+                            if (sp != null && sp.IsLocal && sp.MainPed != null && sp.MainPed.Exists())
+                            {
+                                if (sp.MainPed.Position.DistanceTo(pos) < 120f)
+                                {
+                                    sp.SendFullNextFrame = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private bool IsRemoteSyncedPed(int handle)
+        {
+            if (_getPedByHandle != null)
+            {
+                try
+                {
+                    SyncedPed sp = _getPedByHandle.Invoke(null, new object[] { handle }) as SyncedPed;
+                    if (sp != null) return !sp.IsLocal;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private bool IsRemoteSyncedVehicle(int handle)
+        {
+            if (_getVehicleByHandle != null)
+            {
+                try
+                {
+                    SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { handle }) as SyncedVehicle;
+                    if (sv != null) return !sv.IsLocal;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private void ClearSyncedBlips()
+        {
+            for (int i = 0; i < _syncedBlips.Count; i++)
+            {
+                if (_syncedBlips[i] != null && _syncedBlips[i].Exists())
+                {
+                    _syncedBlips[i].Delete();
+                }
+            }
+            _syncedBlips.Clear();
+            _lastBlipSignature = "";
+        }
+
+        private void OnRoleReceived(CustomEventReceivedArgs e)
+        {
+            if (e.Args == null || e.Args.Length < 1) return;
+            bool isHost = Convert.ToBoolean(e.Args[0]);
+            int hostPlayerId = e.Args.Length >= 2 ? Convert.ToInt32(e.Args[1]) : 0;
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                _currentHostPlayerId = hostPlayerId;
+
+                bool wasRoleKnown = _roleKnown;
+                bool roleChanged = wasRoleKnown && (_isHost != isHost);
+                if (wasRoleKnown && !roleChanged) return;
+
+                _roleKnown = true;
+                _isHost = isHost;
+
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists())
+                {
+                    // Keep SYNCPED (all synced NPCs & enemies) NEUTRAL so Buddy can shoot EVERY enemy!
+                    SetMutualRel(3, me.RelationshipGroup.Hash, _syncPedGroupHash);
+                    Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, me.Handle, true, false);
+                }
+
+                if (_isHost)
+                {
+                    // Restore normal GTA V spawn budgets, police dispatch & death/arrest handling (Buddy -> Host swap or initial Host)
+                    Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
+                    Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
+                    Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
+                    Function.Call(Hash.SET_RANDOM_TRAINS, true);
+                    Function.Call(Hash.SET_RANDOM_BOATS, true);
+                    Function.Call(Hash.SET_GARBAGE_TRUCKS, true);
+                    Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, true);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS, true);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, true);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
+                    Function.Call(Hash.SET_MAX_WANTED_LEVEL, 5);
+                    Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, false);
+                    try { API.Config.EnableAutoRespawn = true; } catch { }
+
+                    // Clean up any Buddy-side state
+                    if (_protectedForHostCutscene)
+                    {
+                        _protectedForHostCutscene = false;
+                        if (me != null && me.Exists()) me.IsInvincible = false;
+                    }
+                    if (_buddyDowned)
+                    {
+                        _buddyDowned = false;
+                        if (me != null && me.Exists()) me.IsInvincible = false;
+                    }
+                    if (_buddyPlayingCutscene)
+                    {
+                        _buddyPlayingCutscene = false;
+                        Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
+                        Function.Call(Hash.REMOVE_CUTSCENE);
+                    }
+                    _pendingDlg = false;
+                    _pendingCutscene = "";
+                    _buddyWaitWingmanSyncId = 0;
+                    _buddyRegroupAt = DateTime.MinValue;
+                    RestoreHiddenCutsceneEntities();
+                    ClearSyncedBlips();
+                    ClearSyncedDoors();
+
+                    // Reset Host broadcast caches so new Host immediately pushes world state & outfit
+                    _lastSentIplStr = "";
+                    _lastSentPropMask = -1;
+                    _lastLocalOutfitSig = "";
+                    _hostConvActive = false;
+                    _lastHostConvKey = "";
+                    _hostCutsceneActive = false;
+                    _hostCutsceneSentName = "";
+
+                    string limRes = BoostRageCoopEntityLimits(100, 50, roleChanged);
+                    DiscoverDialogueGlobals();
+                    RefreshMenuState();
+                    SendTelemetry((roleChanged ? "SWAP_TO_HOST" : "INIT_HOST") + " dlgBase=" + _dialogueBase + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
+                    Notification.PostTicker(
+                        "~g~Grand Coop V v1.0 (HOST):~w~ You are the Mission Host!\n" +
+                        "~y~F6~w~=Character | ~y~F7~w~=Menu | ~y~F8~w~=Wingman | ~y~F12~w~=Unfreeze",
+                        false
+                    );
+                }
+                else
+                {
+                    // Clean up any Host-side state (Host -> Buddy swap or initial Buddy)
+                    RestoreHiddenCutsceneEntities();
+                    _hostConvActive = false;
+                    _lastHostConvKey = "";
+                    _hostCutsceneActive = false;
+                    _hostCutsceneSentName = "";
+                    _pendingWingmanQueue.Clear();
+                    _waitingWingmanSyncs.Clear();
+                    _wingmanNoColPairs.Clear();
+
+                    // Reset Buddy sync caches so new Host's state applies immediately
+                    _lastAppliedHostMoney = -1;
+                    _lastAppliedHostWanted = -1;
+                    _lastAppliedHostArmor = -1;
+                    _lastAppliedIplStr = "";
+                    _lastAppliedPropMask = -1;
+                    _hasHostOutfit = false;
+                    _cleanWorldEnabled = true;
+
+                    // CRITICAL FIX: Override RAGECOOP's 30/2=15 ped and 20/2=10 vehicle caps on Buddy!
+                    string limRes = BoostRageCoopEntityLimits(240, 120, roleChanged);
+                    SuppressLocalMissionTriggers();
+                    try { API.Config.EnableAutoRespawn = false; } catch { }
+                    Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, true);
+                    Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, false);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS, false);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, false);
+                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, false);
+                    Function.Call(Hash.SET_RANDOM_TRAINS, false);
+                    Function.Call(Hash.SET_RANDOM_BOATS, false);
+                    Function.Call(Hash.SET_GARBAGE_TRUCKS, false);
+                    Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, 0);
+                    Function.Call(Hash.SET_PED_POPULATION_BUDGET, 0);
+                    Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 0);
+
+                    RefreshMenuState();
+                    SendTelemetry((roleChanged ? "SWAP_TO_BUDDY" : "INIT_BUDDY") + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
+                    Notification.PostTicker(
+                        "~g~Grand Coop V v1.0 (PARTNER):~w~ ~y~F6~w~=Online Character | ~y~F7~w~=Menu | ~y~F8~w~=Ride/Join Host",
+                        false
+                    );
+                }
+            });
+        }
+
+        private void SuppressLocalMissionTriggers()
+        {
+            if (_isHost || Game.IsMissionActive) return;
+            for (int i = 0; i < SpTriggerScripts.Length; i++)
+            {
+                Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, SpTriggerScripts[i]);
+            }
+        }
+
+        // ============================================================
+        // HOST: VERSION-INDEPENDENT DIALOGUE GLOBAL AUTO-DISCOVERY
+        // ============================================================
+        private void DiscoverDialogueGlobals()
+        {
+            if (_dialogueDiscoveryDone) return;
+            _dialogueDiscoveryDone = true;
+
+            try
+            {
+                // Exact Rockstar dialogue_handler.ysc array-length fingerprint:
+                // base - 421 == 70 (line labels), base == 16 (active speakers),
+                // base + 165 == 16 (queued speakers), base + 336 == 30, base + 517 == 30
+                for (int b = 18000; b <= 26500; b++)
+                {
+                    if (ReadGlobalInt(b) != 16) continue;
+                    if (ReadGlobalInt(b + 165) != 16) continue;
+                    if (ReadGlobalInt(b - 421) == 70 &&
+                        ReadGlobalInt(b + 336) == 30 &&
+                        ReadGlobalInt(b + 517) == 30)
+                    {
+                        _dialogueBase = b;
+                        if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Auto-discovered dialogue_handler base global = " + b);
+                        return;
+                    }
+                }
+                // Secondary fallback if only 16 / 16 / -99 matches
+                for (int b = 18000; b <= 26500; b++)
+                {
+                    if (ReadGlobalInt(b) == 16 &&
+                        ReadGlobalInt(b + 165) == 16 &&
+                        ReadGlobalInt(b + 161) == -99)
+                    {
+                        _dialogueBase = b;
+                        if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Fallback dialogue_handler base global = " + b);
+                        return;
+                    }
+                }
+                if (API.Logger != null) API.Logger.Warning("[StoryCoopSync] Could not auto-discover dialogue_handler global base");
+            }
+            catch { }
+        }
+
+        private static int ReadGlobalInt(int index)
+        {
+            try
+            {
+                GlobalVariable gv = GlobalVariable.Get(index);
+                if (gv.MemoryAddress == IntPtr.Zero) return 0;
+                return gv.Read<int>();
+            }
+            catch { return 0; }
+        }
+
+        private static string ReadGlobalString(int index, int maxLen)
+        {
+            try
+            {
+                GlobalVariable gv = GlobalVariable.Get(index);
+                IntPtr addr = gv.MemoryAddress;
+                if (addr == IntPtr.Zero) return "";
+                StringBuilder sb = new StringBuilder(maxLen);
+                for (int i = 0; i < maxLen; i++)
+                {
+                    byte b = Marshal.ReadByte(addr, i);
+                    if (b == 0) break;
+                    if (b < 32 || b > 126) return "";
+                    sb.Append((char)b);
+                }
+                return sb.ToString().Trim();
+            }
+            catch { return ""; }
+        }
+
+        // ============================================================
+        // HOST: CAPTURE LIVE SCRIPTED DIALOGUE & CUTSCENES
+        // ============================================================
+        private void CheckHostDialogueAndCutscene()
+        {
+            // 1. Cutscene capture — use IS_CUTSCENE_PLAYING so pre-loaded cutscenes NEVER trigger early/twice!
+            // Also hide remote synced player/clones on HOST during cutscenes so Host doesn't see doubled characters either!
+            bool csPlaying = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+            if (csPlaying)
+            {
+                HideSyncedEntitiesDuringCutscene();
+
+                if (!_hostCutsceneActive)
+                {
+                    _hostCutsceneActive = true;
+                    _hostCutsceneSentName = "";
+                    _hostCutsceneStartTime = DateTime.UtcNow;
+                }
+
+                if (string.IsNullOrEmpty(_hostCutsceneSentName) &&
+                    (DateTime.UtcNow - _hostCutsceneStartTime).TotalSeconds <= 4.0)
+                {
+                    for (int i = 0; i < CutsceneNames.All.Length; i++)
+                    {
+                        string cname = CutsceneNames.All[i];
+                        if (Function.Call<bool>(Hash.HAS_THIS_CUTSCENE_LOADED, cname))
+                        {
+                            _hostCutsceneSentName = cname;
+                            API.SendCustomEvent(EVT_CUTSCENE_START, cname);
+                            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured cutscene: " + cname);
+                            break;
+                        }
+                    }
+                }
+            }
+            else if (_hostCutsceneActive)
+            {
+                _hostCutsceneActive = false;
+                RestoreHiddenCutsceneEntities();
+                if (!string.IsNullOrEmpty(_hostCutsceneSentName))
+                {
+                    _hostCutsceneSentName = "";
+                    API.SendCustomEvent(EVT_CUTSCENE_STOP);
+                }
+            }
+
+            // 2. Mission Dialogue Audio + Subtitles capture
+            bool convOngoing = Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING);
+            if (convOngoing)
+            {
+                if (!_dialogueDiscoveryDone) DiscoverDialogueGlobals();
+                if (_dialogueBase > 0)
+                {
+                    string textBlock = ReadGlobalString(_dialogueBase + 787, 24);
+                    string rootLabel = ReadGlobalString(_dialogueBase + 330, 24);
+
+                    if (!string.IsNullOrEmpty(textBlock) && !string.IsNullOrEmpty(rootLabel))
+                    {
+                        string key = textBlock + "|" + rootLabel;
+                        if (!_hostConvActive || key != _lastHostConvKey)
+                        {
+                            _hostConvActive = true;
+                            _lastHostConvKey = key;
+
+                            // Gather active speakers (slots 0..15)
+                            StringBuilder spkSb = new StringBuilder();
+                            for (int i = 0; i <= 15; i++)
+                            {
+                                int entry = _dialogueBase + 1 + i * 10;
+                                if (ReadGlobalInt(entry + 7) == 1)
+                                {
+                                    string voice = ReadGlobalString(entry + 1, 24);
+                                    if (!string.IsNullOrEmpty(voice))
+                                    {
+                                        if (spkSb.Length > 0) spkSb.Append('|');
+                                        spkSb.Append(i).Append(':').Append(voice);
+                                    }
+                                }
+                            }
+
+                            // Gather resolved line labels from Global_21293 (base - 421)
+                            StringBuilder lineSb = new StringBuilder();
+                            for (int j = 0; j < 40; j++)
+                            {
+                                string lbl = ReadGlobalString(_dialogueBase - 421 + 1 + j * 6, 24);
+                                if (string.IsNullOrEmpty(lbl) || lbl == "END") break;
+                                if (lineSb.Length > 0) lineSb.Append('|');
+                                lineSb.Append(lbl);
+                            }
+
+                            API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString());
+                            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured dialogue: " + textBlock + " / " + rootLabel + " (" + spkSb + ")");
+                        }
+                    }
+                }
+            }
+            else if (_hostConvActive)
+            {
+                _hostConvActive = false;
+                _lastHostConvKey = "";
+                API.SendCustomEvent(EVT_DIALOGUE_STOP);
+            }
+        }
+
+        // ============================================================
+        // BUDDY: NATIVE DIALOGUE & CUTSCENE REPLAY HANDLERS
+        // ============================================================
+        private void OnDialogueStartReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || !_mediaSyncEnabled || e.Args == null || e.Args.Length < 3) return;
+            string block = e.Args[0] as string ?? "";
+            string root = e.Args[1] as string ?? "";
+            string speakers = e.Args[2] as string ?? "";
+            string lines = e.Args.Length >= 4 ? (e.Args[3] as string ?? "") : "";
+            if (string.IsNullOrEmpty(block) || string.IsNullOrEmpty(root)) return;
+
+            API.QueueAction(() =>
+            {
+                if (_isHost || !_running) return;
+                _pendingDlg = true;
+                _pendingDlgBlock = block;
+                _pendingDlgRoot = root;
+                _pendingDlgSpeakers = speakers;
+                _pendingDlgLines = lines;
+                _pendingDlgSlot = 7;
+                _pendingDlgRequestedAt = DateTime.UtcNow;
+
+                Function.Call(Hash.REQUEST_ADDITIONAL_TEXT, block, 7);
+            });
+        }
+
+        private void OnDialogueStopReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running) return;
+            API.QueueAction(() =>
+            {
+                if (_isHost || !_running) return;
+                _pendingDlg = false;
+                if (Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING))
+                {
+                    Function.Call(Hash.STOP_SCRIPTED_CONVERSATION, false);
+                }
+            });
+        }
+
+        private void TickPendingDialogue()
+        {
+            if (!_pendingDlg || _isHost) return;
+
+            double elapsed = (DateTime.UtcNow - _pendingDlgRequestedAt).TotalMilliseconds;
+            bool loaded = Function.Call<bool>(Hash.HAS_ADDITIONAL_TEXT_LOADED, _pendingDlgSlot);
+
+            if (!loaded)
+            {
+                // Fallback to slot 6 if slot 7 didn't load within 700ms
+                if (elapsed > 700 && _pendingDlgSlot == 7)
+                {
+                    _pendingDlgSlot = 6;
+                    Function.Call(Hash.REQUEST_ADDITIONAL_TEXT, _pendingDlgBlock, 6);
+                }
+                else if (elapsed > 3500)
+                {
+                    _pendingDlg = false;
+                    SendTelemetry("DLG_TIMEOUT block=" + _pendingDlgBlock + " root=" + _pendingDlgRoot);
+                }
+                return;
+            }
+
+            _pendingDlg = false;
+
+            try
+            {
+                if (Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING))
+                {
+                    Function.Call(Hash.STOP_SCRIPTED_CONVERSATION, false);
+                }
+
+                Function.Call(Hash.CREATE_NEW_SCRIPTED_CONVERSATION);
+
+                int defaultSpeaker = 0;
+                bool hasDefaultSpeaker = false;
+                if (!string.IsNullOrEmpty(_pendingDlgSpeakers))
+                {
+                    string[] spkParts = _pendingDlgSpeakers.Split('|');
+                    for (int i = 0; i < spkParts.Length; i++)
+                    {
+                        int colon = spkParts[i].IndexOf(':');
+                        if (colon <= 0) continue;
+                        int slot;
+                        if (!int.TryParse(spkParts[i].Substring(0, colon), out slot)) continue;
+                        string voice = spkParts[i].Substring(colon + 1);
+                        if (string.IsNullOrEmpty(voice)) continue;
+
+                        Function.Call(Hash.ADD_PED_TO_CONVERSATION, slot, 0, voice);
+                        if (!hasDefaultSpeaker)
+                        {
+                            defaultSpeaker = slot;
+                            hasDefaultSpeaker = true;
+                        }
+                    }
+                }
+
+                string slData = "";
+                string slLabel = _pendingDlgRoot + "SL";
+                if (Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, slLabel))
+                {
+                    slData = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, slLabel) ?? "";
+                }
+
+                int added = 0;
+                List<string> lineLabels = new List<string>();
+                if (!string.IsNullOrEmpty(_pendingDlgLines))
+                {
+                    string[] rawLines = _pendingDlgLines.Split('|');
+                    for (int i = 0; i < rawLines.Length; i++)
+                    {
+                        if (!string.IsNullOrEmpty(rawLines[i])) lineLabels.Add(rawLines[i]);
+                    }
+                }
+
+                if (lineLabels.Count > 0)
+                {
+                    for (int i = 0; i < lineLabels.Count; i++)
+                    {
+                        string lbl = lineLabels[i];
+                        string audioLbl = lbl + "A";
+                        if (!Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, audioLbl)) continue;
+
+                        string audioFile = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, audioLbl);
+                        if (string.IsNullOrEmpty(audioFile)) continue;
+
+                        int spk = GetSlIndex(slData, i * 3, defaultSpeaker);
+                        int lst = GetSlIndex(slData, i * 3 + 1, 0);
+                        int aud = GetSlIndex(slData, i * 3 + 2, 1);
+                        string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, lbl) ? lbl : audioFile;
+
+                        Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, false, false, false, false, 0, false, false, false);
+                        added++;
+                    }
+                }
+
+                if (added == 0)
+                {
+                    // Standard numbered lines: ROOT_1A, ROOT_2A, ...
+                    for (int i = 0; i < 40; i++)
+                    {
+                        string lbl = _pendingDlgRoot + "_" + (i + 1);
+                        string audioLbl = lbl + "A";
+                        if (!Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, audioLbl)) break;
+
+                        string audioFile = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, audioLbl);
+                        if (string.IsNullOrEmpty(audioFile)) break;
+
+                        int spk = GetSlIndex(slData, i * 3, defaultSpeaker);
+                        int lst = GetSlIndex(slData, i * 3 + 1, 0);
+                        int aud = GetSlIndex(slData, i * 3 + 2, 1);
+                        string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, lbl) ? lbl : audioFile;
+
+                        Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, false, false, false, false, 0, false, false, false);
+                        added++;
+                    }
+                }
+
+                if (added == 0)
+                {
+                    // Single-line conversation: ROOTA
+                    string singleAudioLbl = _pendingDlgRoot + "A";
+                    if (Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, singleAudioLbl))
+                    {
+                        string audioFile = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, singleAudioLbl);
+                        if (!string.IsNullOrEmpty(audioFile))
+                        {
+                            int spk = GetSlIndex(slData, 0, defaultSpeaker);
+                            int lst = GetSlIndex(slData, 1, 0);
+                            int aud = GetSlIndex(slData, 2, 1);
+                            string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, _pendingDlgRoot) ? _pendingDlgRoot : audioFile;
+
+                            Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, true, false, false, false, 0, false, false, false);
+                            added++;
+                        }
+                    }
+                }
+
+                if (added > 0)
+                {
+                    Function.Call(Hash.START_SCRIPT_CONVERSATION, true, true, false, false);
+                }
+                SendTelemetry("DLG_REPLAY block=" + _pendingDlgBlock + " root=" + _pendingDlgRoot + " slot=" + _pendingDlgSlot + " added=" + added + " slLen=" + slData.Length);
+            }
+            catch (Exception ex) { SendTelemetry("DLG_ERR: " + ex.Message); }
+        }
+
+        private static int GetSlIndex(string sl, int pos, int fallback)
+        {
+            if (string.IsNullOrEmpty(sl) || pos < 0 || pos >= sl.Length) return fallback;
+            char c = sl[pos];
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'A' && c <= 'Z') return 10 + (c - 'A');
+            if (c >= 'a' && c <= 'z') return 10 + (c - 'a');
+            return fallback;
+        }
+
+        private void HideSyncedEntitiesDuringCutscene()
+        {
+            try
+            {
+                // Hide floating RAGECOOP player nametags during cutscenes on BOTH Host & Buddy
+                SetPlayerNameTagsVisible(false);
+
+                if (_isHost)
+                {
+                    // On HOST: hide ALL remote synced peds coming back from Buddies (remote players + cutscene actors!)
+                    // using cutscene visibility + alpha=0 so Host NEVER sees doubled cutscene actors,
+                    // and alpha resets cleanly on the exact frame the cutscene ends!
+                    if (_pedsByIdField != null)
+                    {
+                        Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
+                        if (d != null)
+                        {
+                            foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                            {
+                                if (sp != null && !sp.IsLocal && sp.MainPed != null && sp.MainPed.Exists())
+                                {
+                                    Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sp.MainPed.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_ALPHA, sp.MainPed.Handle, 0, false);
+                                    if (!_hiddenForCutscene.Contains(sp.MainPed))
+                                        _hiddenForCutscene.Add(sp.MainPed);
+                                }
+                            }
+                        }
+                    }
+                    // Also hide & disable collision on remote synced vehicles from Buddy during Host cutscenes
+                    // so Buddy's cutscene vehicles can NEVER clip into Host's cutscene vehicles/actors!
+                    if (_vehsByIdField != null)
+                    {
+                        Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                        if (dv != null)
+                        {
+                            foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                            {
+                                if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                                {
+                                    Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sv.MainVehicle.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_ALPHA, sv.MainVehicle.Handle, 0, false);
+                                    Function.Call(Hash.SET_ENTITY_COLLISION, sv.MainVehicle.Handle, false, false);
+                                    if (!_hiddenForCutscene.Contains(sv.MainVehicle))
+                                        _hiddenForCutscene.Add(sv.MainVehicle);
+                                    if (!_collisionDisabledCutsceneVehs.Contains(sv.MainVehicle))
+                                        _collisionDisabledCutsceneVehs.Add(sv.MainVehicle);
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                // On BUDDY: hide synced PED clones from Host so cutscene actors don't double,
+                // while KEEPING synced vehicles visible inside the cutscene!
+                if (_pedsByIdField != null)
+                {
+                    Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
+                    if (d != null)
+                    {
+                        foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                        {
+                            if (sp != null && !sp.IsLocal && sp.MainPed != null && sp.MainPed.Exists())
+                            {
+                                if (sp.MainPed.IsVisible)
+                                {
+                                    sp.MainPed.IsVisible = false;
+                                    _hiddenForCutscene.Add(sp.MainPed);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (_vehsByIdField != null)
+                {
+                    Dictionary<int, SyncedVehicle> d = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                    if (d != null)
+                    {
+                        foreach (SyncedVehicle sv in new List<SyncedVehicle>(d.Values))
+                        {
+                            if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                            {
+                                sv.MainVehicle.IsVisible = true;
+                                Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sv.MainVehicle.Handle, true, true);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void RestoreHiddenCutsceneEntities()
+        {
+            SetPlayerNameTagsVisible(true);
+            for (int i = 0; i < _hiddenForCutscene.Count; i++)
+            {
+                try
+                {
+                    if (_hiddenForCutscene[i] != null && _hiddenForCutscene[i].Exists())
+                    {
+                        Function.Call(Hash.RESET_ENTITY_ALPHA, _hiddenForCutscene[i].Handle);
+                        _hiddenForCutscene[i].IsVisible = true;
+                    }
+                }
+                catch { }
+            }
+            for (int i = 0; i < _collisionDisabledCutsceneVehs.Count; i++)
+            {
+                try
+                {
+                    if (_collisionDisabledCutsceneVehs[i] != null && _collisionDisabledCutsceneVehs[i].Exists())
+                    {
+                        Function.Call(Hash.SET_ENTITY_COLLISION, _collisionDisabledCutsceneVehs[i].Handle, true, true);
+                    }
+                }
+                catch { }
+            }
+            _collisionDisabledCutsceneVehs.Clear();
+            _hiddenForCutscene.Clear();
+            try
+            {
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists()) me.IsVisible = true;
+            }
+            catch { }
+        }
+
+        private void OnCutsceneStartReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || !_mediaSyncEnabled || e.Args == null || e.Args.Length < 1) return;
+            string cname = e.Args[0] as string ?? "";
+            if (string.IsNullOrEmpty(cname)) return;
+
+            API.QueueAction(() =>
+            {
+                if (_isHost || !_running) return;
+                // Guard against duplicate triggers of the same cutscene
+                if (cname == _pendingCutscene) return;
+                if (_buddyPlayingCutscene && cname == _activeCutsceneName) return;
+                if (cname == _activeCutsceneName && (DateTime.UtcNow - _lastCutsceneStartAt).TotalSeconds < 10.0) return;
+
+                _pendingCutscene = cname;
+                _pendingCutsceneRequestedAt = DateTime.UtcNow;
+                Function.Call(Hash.REQUEST_CUTSCENE, cname, 8);
+            });
+        }
+
+        private void OnCutsceneStopReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running) return;
+            API.QueueAction(() =>
+            {
+                if (_isHost || !_running) return;
+                _pendingCutscene = "";
+                if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
+                {
+                    _buddyPlayingCutscene = false;
+                    Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
+                    Function.Call(Hash.REMOVE_CUTSCENE);
+                    RestoreHiddenCutsceneEntities();
+                    // Auto-regroup right beside Host (or into Host's car!) 0.7s after cutscene ends
+                    _buddyRegroupAt = DateTime.UtcNow.AddMilliseconds(700);
+                }
+            });
+        }
+
+        private void TickPendingCutscene()
+        {
+            if (_isHost) return;
+
+            // While cutscene is playing on Buddy, hide RAGECOOP synced clones so actors/cars are NEVER doubled!
+            if (_buddyPlayingCutscene)
+            {
+                if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
+                {
+                    HideSyncedEntitiesDuringCutscene();
+                }
+                else
+                {
+                    _buddyPlayingCutscene = false;
+                    RestoreHiddenCutsceneEntities();
+                    _buddyRegroupAt = DateTime.UtcNow.AddMilliseconds(500);
+                }
+            }
+
+            if (string.IsNullOrEmpty(_pendingCutscene)) return;
+
+            if (Function.Call<bool>(Hash.CAN_REQUEST_ASSETS_FOR_CUTSCENE_ENTITY))
+            {
+                ApplyHostOutfitToCutsceneProtagonist();
+            }
+
+            if (Function.Call<bool>(Hash.HAS_CUTSCENE_LOADED))
+            {
+                string played = _pendingCutscene;
+                _pendingCutscene = "";
+                _activeCutsceneName = played;
+                _lastCutsceneStartAt = DateTime.UtcNow;
+                _buddyPlayingCutscene = true;
+                HideSyncedEntitiesDuringCutscene();
+
+                // Register protagonist actor slots (usage=2 = create & animate cutscene actor)
+                Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, "Michael", 2, unchecked((int)PedHash.Michael), 0);
+                Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, "Franklin", 2, unchecked((int)PedHash.Franklin), 0);
+                Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, "Trevor", 2, unchecked((int)PedHash.Trevor), 0);
+
+                // Apply Host's exact clothes/props onto the protagonist AND register/show cutscene vehicles!
+                ApplyHostOutfitToCutsceneProtagonist();
+                RegisterCutsceneVehiclesAndKeepVisible();
+
+                Function.Call(Hash.START_CUTSCENE, 0);
+                SendTelemetry("CS_STARTED name=" + played);
+                return;
+            }
+
+            if ((DateTime.UtcNow - _pendingCutsceneRequestedAt).TotalSeconds > 6.0)
+            {
+                SendTelemetry("CS_TIMEOUT name=" + _pendingCutscene);
+                _pendingCutscene = "";
+                Function.Call(Hash.REMOVE_CUTSCENE);
+            }
+        }
+
+        private void TickBuddyAutoRespawnAndRegroup()
+        {
+            if (_isHost || !_running) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            DateTime now = DateTime.UtcNow;
+
+            // Keep hospital respawn controller killed & paused so hospital cutscene can NEVER trap Buddy!
+            Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, true);
+
+            // End brief post-respawn invincibility after 3s
+            if (_buddySpawnProtectUntil != DateTime.MinValue && now >= _buddySpawnProtectUntil)
+            {
+                _buddySpawnProtectUntil = DateTime.MinValue;
+                if (!_protectedForHostCutscene && !_buddyDowned)
+                {
+                    me.IsInvincible = false;
+                }
+            }
+
+            // 1. Instant-kill fallback (RPG/explosion dropped Health straight to 0 in 1 frame):
+            //    Resurrect IMMEDIATELY on frame 0 so GTA V's WASTED/hospital fade never begins!
+            if (me.IsDead || me.Health <= 0)
+            {
+                Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, "respawn_controller");
+                Function.Call(Hash.IGNORE_NEXT_RESTART, true);
+                Vector3 pos = me.Position;
+                Function.Call(Hash.NETWORK_RESURRECT_LOCAL_PLAYER, pos.X, pos.Y, pos.Z, me.Heading, true, false);
+                Function.Call(Hash.ANIMPOSTFX_STOP_ALL);
+                Function.Call(Hash.SET_TIME_SCALE, 1.0f);
+                Function.Call(Hash.RENDER_SCRIPT_CAMS, false, false, 0, true, false);
+                Function.Call(Hash.SET_PLAYER_CONTROL, Game.Player.Handle, true, 0);
+                GTA.UI.Screen.FadeIn(150);
+
+                me = Game.Player.Character;
+                if (me != null && me.Exists())
+                {
+                    me.Health = 125;
+                    me.IsInvincible = true;
+                    Function.Call(Hash.SET_PED_TO_RAGDOLL, me.Handle, 2000, 2000, 0, false, false, false);
+                }
+                if (!_buddyDowned)
+                {
+                    _buddyDowned = true;
+                    _buddyDownedAt = now;
+                    SendTelemetry("BUDDY_DOWNED (instant-revive) -> regrouping at host in 2s");
+                }
+            }
+            // 2. Normal lethal-hit catch (GTA V ped death threshold is 100; <= 118 catches lethal damage BEFORE WASTED!)
+            else if (!_buddyDowned && me.Health <= 118)
+            {
+                _buddyDowned = true;
+                _buddyDownedAt = now;
+                me.Health = 125;
+                me.IsInvincible = true;
+                if (!me.IsInVehicle())
+                {
+                    Function.Call(Hash.SET_PED_TO_RAGDOLL, me.Handle, 2000, 2000, 0, false, false, false);
+                }
+                SendTelemetry("BUDDY_DOWNED -> reviving at host in 2s");
+            }
+
+            // 3. Downed countdown -> clean revive beside Host (zero hospital screen, zero slow-mo!)
+            if (_buddyDowned)
+            {
+                double secs = (now - _buddyDownedAt).TotalSeconds;
+                if (secs < 2.0)
+                {
+                    GTA.UI.Screen.ShowSubtitle("~r~Downed!~w~ Reviving beside Host...", 500);
+                    return;
+                }
+
+                _buddyDowned = false;
+                Function.Call(Hash.ANIMPOSTFX_STOP_ALL);
+                Function.Call(Hash.SET_TIME_SCALE, 1.0f);
+                Function.Call(Hash.RENDER_SCRIPT_CAMS, false, false, 0, true, false);
+                Function.Call(Hash.SET_PLAYER_CONTROL, Game.Player.Handle, true, 0);
+                GTA.UI.Screen.FadeIn(200);
+
+                me = Game.Player.Character;
+                if (me != null && me.Exists())
+                {
+                    me.Task.ClearAllImmediately();
+                    me.Health = me.MaxHealth;
+                    me.Armor = 50;
+                    me.ClearBloodDamage();
+                    me.IsInvincible = true;
+                    _buddySpawnProtectUntil = now.AddSeconds(3.0);
+                }
+
+                TeleportToBuddy(false);
+                Notification.PostTicker("~g~Co-op Revive:~w~ Back beside Host! (3s shield)", false);
+                SendTelemetry("BUDDY_RESPAWNED cleanly at host");
+                return;
+            }
+
+            // Post-cutscene regroup ONLY if Buddy is on foot AND actually far away (>150m from Host)
+            if (_buddyRegroupAt != DateTime.MinValue && now >= _buddyRegroupAt)
+            {
+                _buddyRegroupAt = DateTime.MinValue;
+                if (!me.IsInVehicle())
+                {
+                    try
+                    {
+                        Vector3 hostPos = Vector3.Zero;
+                        Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                        if (players != null)
+                        {
+                            if (_currentHostPlayerId != 0 && _currentHostPlayerId != API.LocalPlayerID &&
+                                players.ContainsKey(_currentHostPlayerId) && players[_currentHostPlayerId] != null &&
+                                players[_currentHostPlayerId].Position.Length() > 1f)
+                            {
+                                hostPos = players[_currentHostPlayerId].Position;
+                            }
+                            else
+                            {
+                                foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                                {
+                                    if (kv.Key == API.LocalPlayerID) continue;
+                                    RageCoop.Client.Player pl = kv.Value;
+                                    if (pl != null && pl.Position.Length() > 1f) { hostPos = pl.Position; break; }
+                                }
+                            }
+                        }
+                        if (hostPos.Length() > 1f && me.Position.DistanceTo(hostPos) > 150f)
+                        {
+                            TeleportToBuddy(false);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        // ============================================================
+        // STATE SYNC (POLICE, MONEY, ARMOR, WEAPONS, BLIPS, CUTSCENE)
+        // ============================================================
+        private void OnHostStateReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || e.Args == null || e.Args.Length < 9) return;
+            int hostWanted = Convert.ToInt32(e.Args[0]);
+            int hostMoney = Convert.ToInt32(e.Args[1]);
+            int hostWeapon = Convert.ToInt32(e.Args[2]);
+            int hostAmmo = Convert.ToInt32(e.Args[3]);
+            bool hasObj = Convert.ToBoolean(e.Args[4]);
+            float ox = Convert.ToSingle(e.Args[5]);
+            float oy = Convert.ToSingle(e.Args[6]);
+            float oz = Convert.ToSingle(e.Args[7]);
+            bool hostMission = Convert.ToBoolean(e.Args[8]);
+            int hostArmor = e.Args.Length >= 10 ? Convert.ToInt32(e.Args[9]) : -1;
+            bool hostCutscene = e.Args.Length >= 11 && Convert.ToBoolean(e.Args[10]);
+            string encodedBlips = e.Args.Length >= 12 ? (e.Args[11] as string ?? "") : "";
+            string encodedDoors = e.Args.Length >= 13 ? (e.Args[12] as string ?? "") : "";
+            bool hasHostPos = e.Args.Length >= 16;
+            float hx = hasHostPos ? Convert.ToSingle(e.Args[13]) : 0f;
+            float hy = hasHostPos ? Convert.ToSingle(e.Args[14]) : 0f;
+            float hz = hasHostPos ? Convert.ToSingle(e.Args[15]) : 0f;
+            int hostMaxWanted = e.Args.Length >= 17 ? Convert.ToInt32(e.Args[16]) : 5;
+            int hostHpPct = e.Args.Length >= 18 ? Convert.ToInt32(e.Args[17]) : 100;
+
+            API.QueueAction(() =>
+            {
+                if (_isHost || !_running) return;
+                if (hasHostPos) _lastSeenHostPos = new Vector3(hx, hy, hz);
+                _lastHostInMission = hostMission;
+                _lastHostHpPct = hostHpPct;
+                _lastHostArmorVal = Math.Max(0, hostArmor);
+                _lastHostHasObj = hasObj;
+                _lastHostObjPos = new Vector3(ox, oy, oz);
+                ApplySyncedHostDoors(encodedDoors);
+                Ped me = Game.Player.Character;
+                if (me == null || !me.Exists()) return;
+
+                // 1. Sync Max Wanted Level & Police Stars (exact match to Rockstar's mission cop rules!)
+                int clampedMax = Math.Max(0, Math.Min(5, hostMaxWanted));
+                Function.Call(Hash.SET_MAX_WANTED_LEVEL, clampedMax);
+
+                int myWanted = Game.Player.WantedLevel;
+                if (clampedMax == 0)
+                {
+                    if (myWanted > 0)
+                    {
+                        Game.Player.WantedLevel = 0;
+                        Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
+                    }
+                    _lastAppliedHostWanted = 0;
+                }
+                else if (myWanted > hostWanted && hostWanted == _lastAppliedHostWanted)
+                {
+                    int reportWanted = Math.Min(myWanted, clampedMax);
+                    if (reportWanted > hostWanted && (DateTime.UtcNow - _lastBuddyWantedSent).TotalSeconds >= 2.0)
+                    {
+                        _lastBuddyWantedSent = DateTime.UtcNow;
+                        API.SendCustomEvent(EVT_BUDDY_WANTED, reportWanted);
+                    }
+                    _lastAppliedHostWanted = hostWanted;
+                }
+                else if (myWanted != hostWanted)
+                {
+                    int targetW = Math.Min(hostWanted, clampedMax);
+                    Game.Player.WantedLevel = targetW;
+                    Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
+                    _lastAppliedHostWanted = targetW;
+                }
+                else
+                {
+                    _lastAppliedHostWanted = hostWanted;
+                }
+
+                // 2. Sync Money
+                if (hostMoney >= 0 && hostMoney != _lastAppliedHostMoney)
+                {
+                    Game.Player.Money = hostMoney;
+                    _lastAppliedHostMoney = hostMoney;
+                }
+
+                // 3. Sync Armor upward
+                if (hostArmor >= 0 && hostArmor != _lastAppliedHostArmor)
+                {
+                    if (hostArmor > me.Armor) me.Armor = hostArmor;
+                    _lastAppliedHostArmor = hostArmor;
+                }
+
+                // 4. Sync Weapons + Ammo automatically
+                WeaponHash wh = (WeaponHash)hostWeapon;
+                if (wh != WeaponHash.Unarmed && wh != WeaponHash.Parachute && (uint)hostWeapon != 0 && (uint)hostWeapon != 0xA2719263)
+                {
+                    if (!me.Weapons.HasWeapon(wh))
+                    {
+                        me.Weapons.Give(wh, Math.Max(250, hostAmmo), false, true);
+                        Notification.PostTicker("~g~Co-op Weapon Unlocked:~w~ " + wh.ToString(), false);
+                    }
+                    else
+                    {
+                        Weapon w = me.Weapons[wh];
+                        if (w != null && w.Ammo < 80 && hostAmmo > 80)
+                        {
+                            w.Ammo = Math.Max(w.Ammo, hostAmmo);
+                        }
+                    }
+                }
+
+                // 5. Cutscene protection fallback (when buddy isn't already playing the synced cutscene)
+                if (hostCutscene)
+                {
+                    if (!_protectedForHostCutscene)
+                    {
+                        _protectedForHostCutscene = true;
+                        me.IsInvincible = true;
+                    }
+                    if (!_buddyPlayingCutscene && string.IsNullOrEmpty(_pendingCutscene))
+                    {
+                        GTA.UI.Screen.ShowSubtitle("~y~Host is in a cutscene...~w~ (protected until it ends)", 1200);
+                    }
+                }
+                else if (_protectedForHostCutscene)
+                {
+                    _protectedForHostCutscene = false;
+                    me.IsInvincible = false;
+                }
+
+                // 6. Auto-regroup disabled during live missions (use F11 or F7 -> Summon Buddy when wanted!)
+
+                // 7. Sync ALL Mission Blips
+                if (!string.IsNullOrEmpty(encodedBlips))
+                {
+                    ApplyEncodedBlips(encodedBlips, hostMission);
+                }
+                else if (hasObj)
+                {
+                    string fallback = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0:F0},{1:F0},{2:F0},{3},1",
+                        ox, oy, oz, hostMission ? 5 : 27
+                    );
+                    ApplyEncodedBlips(fallback, hostMission);
+                }
+                else if (_syncedBlips.Count > 0)
+                {
+                    ClearSyncedBlips();
+                }
+            });
+        }
+
+        private void ApplyEncodedBlips(string encoded, bool hostMission)
+        {
+            if (encoded == _lastBlipSignature) return;
+
+            ClearSyncedBlips();
+            _lastBlipSignature = encoded;
+
+            string[] entries = encoded.Split(';');
+            bool routeSet = false;
+
+            for (int i = 0; i < entries.Length && i < 12; i++)
+            {
+                string entry = entries[i];
+                if (string.IsNullOrEmpty(entry)) continue;
+                string[] parts = entry.Split(',');
+                if (parts.Length < 5) continue;
+
+                float x, y, z;
+                int color, sprite;
+                if (!float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x)) continue;
+                if (!float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y)) continue;
+                if (!float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out z)) continue;
+                if (!int.TryParse(parts[3], out color)) continue;
+                if (!int.TryParse(parts[4], out sprite)) continue;
+
+                Blip b = World.CreateBlip(new Vector3(x, y, z));
+                if (b == null || !b.Exists()) continue;
+
+                b.Sprite = (BlipSprite)sprite;
+                b.Color = (BlipColor)color;
+
+                if (color == 5 || color == 66)
+                {
+                    b.Name = "Mission Objective (Host)";
+                    if (!routeSet) { b.ShowRoute = true; routeSet = true; }
+                }
+                else if (color == 1)
+                {
+                    b.Name = "Mission Target";
+                }
+                else if (color == 3)
+                {
+                    b.Name = "Mission Ally / Vehicle";
+                }
+                else
+                {
+                    b.Name = hostMission ? "Mission Marker" : "Host Waypoint";
+                    if (!routeSet && !hostMission) { b.ShowRoute = true; routeSet = true; }
+                }
+
+                _syncedBlips.Add(b);
+            }
+        }
+
+        private void OnBuddyWantedReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || e.Args == null || e.Args.Length < 1) return;
+            int buddyWanted = Convert.ToInt32(e.Args[0]);
+            API.QueueAction(() =>
+            {
+                if (!_isHost || !_running) return;
+                // Never give Host stars if the active mission disabled cops (SET_MAX_WANTED_LEVEL == 0)!
+                int curMax = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
+                if (curMax <= 0) return;
+                int clamped = Math.Min(buddyWanted, curMax);
+                if (clamped > Game.Player.WantedLevel)
+                {
+                    Game.Player.WantedLevel = clamped;
+                    Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
+                }
+            });
+        }
+
+        // ============================================================
+        // MAIN TICK LOOP
+        // ============================================================
+        private void OnTick()
+        {
+            if (!_running || !API.IsOnServer)
+                return;
+
+            // Prevent older versions from ever overlapping with newer hot-loaded versions
+            try
+            {
+                object v = AppDomain.CurrentDomain.GetData("StoryCoopSync_ActiveVer");
+                if (v is int && (int)v > SCRIPT_VER) { OnStop(); return; }
+            }
+            catch { }
+
+            DrawMenuIfOpen();
+            CheckLocalMeleeSwing();
+            TickRemoteMeleeAnim();
+
+            DateTime now = DateTime.UtcNow;
+
+            // Retry handshake every 2s until server confirms role
+            if (!_roleKnown && (now - _lastHelloSend).TotalSeconds >= 2.0)
+            {
+                _lastHelloSend = now;
+                API.SendCustomEvent(EVT_HELLO);
+            }
+
+            // Every frame on Host: enforce clean cutscene hiding & instant restore the exact frame cutscene ends!
+            if (_roleKnown && _isHost)
+            {
+                if (Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                {
+                    HideSyncedEntitiesDuringCutscene();
+                }
+                else if (_hiddenForCutscene.Count > 0)
+                {
+                    RestoreHiddenCutsceneEntities();
+                }
+            }
+
+            if (_roleKnown && _isHost)
+            {
+                TickHostWingmanSpawn();
+            }
+
+            // On Buddy: zero local spawn densities every frame (replaces buggy RAGECOOP WorldThread.Traffic!)
+            if (_roleKnown && !_isHost)
+            {
+                if (_cleanWorldEnabled)
+                {
+                    Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 0);
+                    Function.Call(Hash.SET_PED_POPULATION_BUDGET, 0);
+                    Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                    Function.Call(Hash.SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                    Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                    Function.Call(Hash.SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                    Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f, 0f);
+                }
+
+                TickPendingDialogue();
+                TickPendingCutscene();
+                TickBuddyAutoRespawnAndRegroup();
+                TickBuddyDoorSync();
+                TickBuddyWingmanSeat();
+                DrawBuddyMissionHud();
+            }
+
+            // Every 200ms on Host: fast detection of dialogue lines, cutscenes & duplicate remote vehicle shield
+            if (_roleKnown && _isHost && (now - _lastTick200).TotalMilliseconds >= 200)
+            {
+                _lastTick200 = now;
+                CheckHostDialogueAndCutscene();
+                GuardHostAgainstDuplicateRemoteVehicles();
+            }
+
+            // Every 500ms: relationships, combat targeting, Buddy EntityPool-safe clean world, mission vehicle guard
+            if ((now - _lastTick500).TotalMilliseconds >= 500)
+            {
+                _lastTick500 = now;
+                RunPeriodicSync();
+            }
+
+            // Every 3s on Buddy: keep local SP story mission triggers suppressed
+            if (_roleKnown && !_isHost && (now - _lastTriggerKill).TotalSeconds >= 3.0)
+            {
+                _lastTriggerKill = now;
+                SuppressLocalMissionTriggers();
+            }
+
+            // Every 500ms on Host: broadcast state + mission blips
+            if (_roleKnown && _isHost && (now - _lastHostSend).TotalMilliseconds >= 500)
+            {
+                _lastHostSend = now;
+                BroadcastHostState();
+            }
+
+            // Every 2s on Host: ensure nearby vehicles & peds send full sync packets so Buddy sees them right away
+            if (_roleKnown && _isHost && (now - _lastFullSyncBoost).TotalSeconds >= 2.0)
+            {
+                _lastFullSyncBoost = now;
+                BoostHostEntityFullSync();
+            }
+
+            // Every 350ms on Host: fast sync of all 231 story/mission location IPLs & interior sets (prevents static IPL + dynamic prop/trailer overlap!)
+            if (_roleKnown && _isHost && (now - _lastWorldStateCheck).TotalMilliseconds >= 350)
+            {
+                _lastWorldStateCheck = now;
+                BroadcastHostWorldStateIfChanged();
+            }
+
+            // Every 750ms on both Host & Buddy: sync driven vehicle damage (doors, windows, tires, body/engine health)
+            if (_roleKnown && (now - _lastVehDmgSend).TotalMilliseconds >= 750)
+            {
+                _lastVehDmgSend = now;
+                CheckAndSendVehicleDamage();
+            }
+
+            // Every 1.2s on both Host & Buddy: sync outfits, hats, glasses, helmets & cutscene clothes
+            if (_roleKnown && (now - _lastOutfitCheck).TotalMilliseconds >= 1200)
+            {
+                _lastOutfitCheck = now;
+                CheckAndSendLocalOutfit();
+                ReapplyRemotePlayerProps();
+            }
+
+            // Every 5s on both Host & Buddy: stream live diagnostics to server console
+            if (_roleKnown && (now - _lastTelemSend).TotalSeconds >= 5.0)
+            {
+                _lastTelemSend = now;
+                SendPeriodicTelemetry();
+            }
+        }
+
+        private void RunPeriodicSync()
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            int myGroup = me.RelationshipGroup.Hash;
+            int buddyGroupHash = _buddyGroup.Hash;
+
+            // Safety guarantee: whenever no cutscene is playing, ensure nothing stays stuck invisible!
+            if (_hiddenForCutscene.Count > 0 && !Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+            {
+                RestoreHiddenCutsceneEntities();
+            }
+
+            // CRITICAL: Keep SYNCPED (all synced NPCs & enemies) NEUTRAL so Buddy can shoot EVERY enemy!
+            SetMutualRel(3, myGroup, _syncPedGroupHash);
+            Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, me.Handle, true, false);
+
+            // Put ONLY actual remote player peds into COOP_BUDDY (separate from SYNCPED NPCs!)
+            HashSet<int> remotePlayerHandles = new HashSet<int>();
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null)
+                {
+                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                    {
+                        if (kv.Key == API.LocalPlayerID) continue;
+                        RageCoop.Client.Player pl = kv.Value;
+                        if (pl == null || pl.Character == null) continue;
+                        Ped pPed = pl.Character.MainPed;
+                        if (pPed != null && pPed.Exists())
+                        {
+                            remotePlayerHandles.Add(pPed.Handle);
+                            if (pPed.RelationshipGroup.Hash != buddyGroupHash)
+                            {
+                                pPed.RelationshipGroup = _buddyGroup;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            SetMutualRel(2, myGroup, buddyGroupHash);
+
+            if (_isHost)
+            {
+                // Make Host's real cops chase & shoot BOTH Host and Buddy when wanted > 0!
+                int copGroup = Function.Call<int>(Hash.GET_HASH_KEY, "COP");
+                int armyGroup = Function.Call<int>(Hash.GET_HASH_KEY, "ARMY");
+                int hostWantedNow = Game.Player.WantedLevel;
+                SetMutualRel(hostWantedNow > 0 ? 5 : 3, copGroup, buddyGroupHash);
+                SetMutualRel(hostWantedNow >= 4 ? 5 : 3, armyGroup, buddyGroupHash);
+
+                Ped[] peds = World.GetNearbyPeds(me, 220f);
+
+                // PASS 1: Detect which hostile groups are ACTUALLY in active combat right now!
+                // Prevents mission guards/gangs from shooting Buddy during stealth, walk-ups, or pre-fight dialogue
+                // when Rockstar only called SET_EVERYONE_IGNORE_PLAYER on Host.
+                HashSet<int> activeHostileGroups = new HashSet<int>();
+                for (int i = 0; i < peds.Length; i++)
+                {
+                    Ped p = peds[i];
+                    if (p == null || !p.Exists() || p.IsDead || p == me) continue;
+                    if (remotePlayerHandles.Contains(p.Handle)) continue;
+
+                    int pGroup = p.RelationshipGroup.Hash;
+                    if (pGroup == buddyGroupHash || pGroup == _syncPedGroupHash || pGroup == copGroup || pGroup == armyGroup) continue;
+
+                    int relToMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
+                    int relGroup = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_GROUPS, pGroup, myGroup);
+                    if ((relToMe >= 0 && relToMe <= 2) || (relGroup >= 0 && relGroup <= 2)) continue;
+
+                    bool hostileToHost = (relToMe == 5 || relGroup == 5);
+                    if (!hostileToHost) continue;
+
+                    bool fightingHostOrAllies = p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() &&
+                                                !remotePlayerHandles.Contains(p.CombatTarget.Handle);
+                    bool activelyShooting = p.IsShooting;
+                    bool damagedInFight = p.Health > 0 && p.Health < p.MaxHealth;
+
+                    if (fightingHostOrAllies || activelyShooting || damagedInFight)
+                    {
+                        activeHostileGroups.Add(pGroup);
+                    }
+                }
+
+                // PASS 2: Apply exact relationships per group
+                for (int i = 0; i < peds.Length; i++)
+                {
+                    Ped p = peds[i];
+                    if (p == null || !p.Exists() || p.IsDead || p == me) continue;
+                    if (remotePlayerHandles.Contains(p.Handle)) continue;
+
+                    int pGroup = p.RelationshipGroup.Hash;
+                    if (pGroup == buddyGroupHash || pGroup == _syncPedGroupHash || pGroup == copGroup || pGroup == armyGroup) continue;
+
+                    int relToMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
+                    int relGroup = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_GROUPS, pGroup, myGroup);
+
+                    // Mission allies (Lamar, Ron, teammates) -> Companion with COOP_BUDDY ONLY
+                    if ((relToMe >= 0 && relToMe <= 2) || (relGroup >= 0 && relGroup <= 2))
+                    {
+                        SetMutualRel(0, pGroup, buddyGroupHash);
+                        if (p.IsInCombat)
+                        {
+                            Ped target = p.CombatTarget;
+                            if (target != null && target.Exists() && remotePlayerHandles.Contains(target.Handle))
+                            {
+                                p.Task.ClearAll();
+                            }
+                        }
+                    }
+                    // Actively fighting enemies -> Hate COOP_BUDDY so gunfights engage BOTH players!
+                    else if (activeHostileGroups.Contains(pGroup))
+                    {
+                        SetMutualRel(5, pGroup, buddyGroupHash);
+                    }
+                    // Pre-combat guards/gangs (stealth, walk-up, dialogue) -> Respect COOP_BUDDY so they DON'T shoot Buddy early!
+                    else if (relToMe >= 4 || relGroup >= 4)
+                    {
+                        SetMutualRel(1, pGroup, buddyGroupHash);
+                        if (p.IsInCombat)
+                        {
+                            Ped target = p.CombatTarget;
+                            if (target != null && target.Exists() && remotePlayerHandles.Contains(target.Handle))
+                            {
+                                p.Task.ClearAll();
+                            }
+                        }
+                    }
+                }
+
+                if (Game.IsMissionActive)
+                {
+                    CheckMissionVehicles(me, remotePlayerHandles);
+                }
+            }
+            else if (_roleKnown)
+            {
+                // BUDDY: EntityPool-safe Clean World + full combat targeting on all synced NPCs!
+                bool buddyInCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) || _buddyPlayingCutscene;
+
+                // Record every vehicle that originated from Host (!sv.IsLocal) so if Buddy drives it
+                // and RAGECOOP temporarily flips sv.IsLocal=true, Clean World still knows it's Host's car!
+                if (_vehsByIdField != null)
+                {
+                    try
+                    {
+                        Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                        if (dv != null)
+                        {
+                            if (_hostOriginatedVehIds.Count > 800) _hostOriginatedVehIds.Clear();
+                            if (_hostOriginatedVehHandles.Count > 800) _hostOriginatedVehHandles.Clear();
+                            foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                            {
+                                if (sv != null && !sv.IsLocal)
+                                {
+                                    _hostOriginatedVehIds.Add(sv.ID);
+                                    if (sv.MainVehicle != null && sv.MainVehicle.Exists())
+                                        _hostOriginatedVehHandles.Add(sv.MainVehicle.Handle);
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                Ped[] peds = World.GetNearbyPeds(me, 220f);
+                for (int i = 0; i < peds.Length; i++)
+                {
+                    Ped p = peds[i];
+                    if (p == null || !p.Exists() || p == me) continue;
+                    if (remotePlayerHandles.Contains(p.Handle)) continue;
+
+                    bool isSyncedFromHost = IsRemoteSyncedPed(p.Handle) || p.RelationshipGroup.Hash == _syncPedGroupHash;
+                    if (isSyncedFromHost)
+                    {
+                        // NEVER delete synced NPCs/drivers from Host — AND ensure Buddy can target & shoot them!
+                        if (!p.IsDead)
+                        {
+                            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, p.Handle, true);
+                            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED_BY_PLAYER, p.Handle, Game.Player.Handle, true);
+                        }
+                        continue;
+                    }
+
+                    // Local un-synced ped on Buddy (including stray SP family_scene / leftover cutscene MISSION_ENTITY peds!)
+                    if (!_cleanWorldEnabled || buddyInCutscene) continue;
+                    if (p.IsInVehicle() && p.CurrentVehicle == me.CurrentVehicle) continue;
+
+                    if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle))
+                    {
+                        Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, p.Handle, true, true);
+                    }
+                    p.Delete();
+                    _delPedsCount++;
+                }
+
+                if (_cleanWorldEnabled && !buddyInCutscene)
+                {
+                    Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, false);
+
+                    // 1. Delete ALL local non-Host-originated vehicles within 220m (EVEN IF IS_ENTITY_A_MISSION_ENTITY!)
+                    //    This kills duplicate vehicle_gen_controller personal/safehouse cars, leftover cutscene vehicles,
+                    //    and local prop trailers before RAGECOOP can sync them back into Host's mission!
+                    Vehicle[] vehs = World.GetNearbyVehicles(me, 220f);
+                    for (int i = 0; i < vehs.Length; i++)
+                    {
+                        Vehicle v = vehs[i];
+                        if (v == null || !v.Exists()) continue;
+                        if (v == me.CurrentVehicle) continue;
+                        if (IsRemoteSyncedVehicle(v.Handle)) continue;
+                        if (_hostOriginatedVehHandles.Contains(v.Handle)) continue;
+
+                        if (_getVehicleByHandle != null)
+                        {
+                            try
+                            {
+                                SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
+                                if (sv != null && _hostOriginatedVehIds.Contains(sv.ID)) continue;
+                            }
+                            catch { }
+                        }
+
+                        Ped drv = v.Driver;
+                        if (drv != null && drv.Exists() && (remotePlayerHandles.Contains(drv.Handle) || IsRemoteSyncedPed(drv.Handle)))
+                            continue;
+
+                        Function.Call(Hash.SET_ENTITY_COLLISION, v.Handle, false, false);
+                        if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle))
+                        {
+                            Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, v.Handle, true, true);
+                        }
+                        v.Delete();
+                        _delVehsCount++;
+                    }
+
+                    // 2. Also sweep EntityPool.VehiclesByID for any further-away local non-Host vehicles still syncing to Host!
+                    if (_vehsByIdField != null)
+                    {
+                        try
+                        {
+                            Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                            if (dv != null)
+                            {
+                                foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                                {
+                                    if (sv == null || !sv.IsLocal) continue;
+                                    if (_hostOriginatedVehIds.Contains(sv.ID)) continue;
+                                    Vehicle v = sv.MainVehicle;
+                                    if (v == null || !v.Exists()) continue;
+                                    if (v == me.CurrentVehicle) continue;
+                                    if (_hostOriginatedVehHandles.Contains(v.Handle)) continue;
+
+                                    Ped drv = v.Driver;
+                                    if (drv != null && drv.Exists() && (remotePlayerHandles.Contains(drv.Handle) || IsRemoteSyncedPed(drv.Handle)))
+                                        continue;
+
+                                    Function.Call(Hash.SET_ENTITY_COLLISION, v.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, v.Handle, true, true);
+                                    v.Delete();
+                                    _delVehsCount++;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+        }
+
+        // ============================================================
+        // HOST: ANTI-DUPLICATE & ANTI-PHYSICS-EXPLOSION VEHICLE SHIELD
+        // ============================================================
+        private void GuardHostAgainstDuplicateRemoteVehicles()
+        {
+            if (!_isHost || !_running || _vehsByIdField == null) return;
+            try
+            {
+                Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                if (dv == null || dv.Count == 0) return;
+
+                HashSet<int> remotePlayerHandles = new HashSet<int>();
+                List<Vector3> remotePlayerPositions = new List<Vector3>();
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null)
+                {
+                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                    {
+                        if (kv.Key == API.LocalPlayerID) continue;
+                        RageCoop.Client.Player pl = kv.Value;
+                        if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                        {
+                            remotePlayerHandles.Add(pl.Character.MainPed.Handle);
+                            remotePlayerPositions.Add(pl.Character.MainPed.Position);
+                        }
+                    }
+                }
+
+                foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                {
+                    if (sv == null || sv.IsLocal) continue;
+                    // NEVER delete any active Co-op Wingman vehicle!
+                    if (_activeWingmanSyncIds.Contains(sv.ID)) continue;
+
+                    Vehicle rv = sv.MainVehicle;
+                    if (rv == null || !rv.Exists()) continue;
+
+                    bool hasRemotePlayer = false;
+                    Ped drv = rv.Driver;
+                    if (drv != null && drv.Exists() && remotePlayerHandles.Contains(drv.Handle))
+                    {
+                        hasRemotePlayer = true;
+                    }
+                    else
+                    {
+                        Ped[] occ = rv.Occupants;
+                        if (occ != null)
+                        {
+                            for (int o = 0; o < occ.Length; o++)
+                            {
+                                if (occ[o] != null && occ[o].Exists() && remotePlayerHandles.Contains(occ[o].Handle))
+                                {
+                                    hasRemotePlayer = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // Also protect if Buddy is right next to / climbing into this vehicle (< 4.5m)
+                    bool buddyNextToVeh = false;
+                    for (int rp = 0; rp < remotePlayerPositions.Count; rp++)
+                    {
+                        if (rv.Position.DistanceTo(remotePlayerPositions[rp]) < 4.5f)
+                        {
+                            buddyNextToVeh = true;
+                            break;
+                        }
+                    }
+
+                    Vehicle[] nearbyLocal = World.GetNearbyVehicles(rv.Position, 12f);
+                    if (nearbyLocal == null) continue;
+
+                    for (int i = 0; i < nearbyLocal.Length; i++)
+                    {
+                        Vehicle lv = nearbyLocal[i];
+                        if (lv == null || !lv.Exists() || lv.Handle == rv.Handle) continue;
+                        if (IsRemoteSyncedVehicle(lv.Handle)) continue;
+
+                        bool localIsMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle);
+                        if (!localIsMission) continue; // Only shield genuine Host mission vehicles/props — NEVER normal traffic!
+
+                        float dist = rv.Position.DistanceTo(lv.Position);
+                        bool sameModel = (rv.Model.Hash == lv.Model.Hash);
+
+                        if (!hasRemotePlayer && !buddyNextToVeh)
+                        {
+                            // Empty stray duplicate from Buddy overlapping a Host MISSION vehicle/prop!
+                            if (dist < 3.0f || (sameModel && dist < 6.5f))
+                            {
+                                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
+                                Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
+                                Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
+                                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, rv.Handle, true, true);
+                                rv.Delete();
+                                _delVehsCount++;
+                                break;
+                            }
+                        }
+                        else if (sameModel && dist < 3.5f)
+                        {
+                            // Even if Buddy is inside/near it, prevent violent physics clipping with an identical Host mission vehicle!
+                            Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void BroadcastHostState()
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            int wanted = Game.Player.WantedLevel;
+            int money = Game.Player.Money;
+            int armor = me.Armor;
+            int weaponHash = (int)me.Weapons.Current.Hash;
+            int ammo = me.Weapons.Current.Ammo;
+            bool isMission = Game.IsMissionActive;
+            bool inCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE);
+
+            bool hasObj = false;
+            Vector3 objPos = Vector3.Zero;
+            StringBuilder blipsSb = new StringBuilder();
+            int blipCount = 0;
+
+            if (isMission)
+            {
+                int myHandle = me.Handle;
+                int myVehHandle = (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists()) ? me.CurrentVehicle.Handle : 0;
+                bool addedYellow = false;
+                int extraCount = 0;
+
+                // Pass 1: Find the ONE real active yellow mission objective blip (visible, non-short-range)
+                int bh = Function.Call<int>(Hash.GET_FIRST_BLIP_INFO_ID, 1);
+                while (Function.Call<bool>(Hash.DOES_BLIP_EXIST, bh) && !addedYellow)
+                {
+                    int alpha = Function.Call<int>(Hash.GET_BLIP_ALPHA, bh);
+                    int disp = Function.Call<int>(Hash.GET_BLIP_INFO_ID_DISPLAY, bh);
+                    int col = Function.Call<int>(Hash.GET_BLIP_COLOUR, bh);
+                    if (alpha > 0 && disp != 0 && (col == 5 || col == 66))
+                    {
+                        Vector3 coords = Function.Call<Vector3>(Hash.GET_BLIP_COORDS, bh);
+                        if (coords.Length() > 1f)
+                        {
+                            float rx = (float)Math.Round(coords.X / 2f) * 2f;
+                            float ry = (float)Math.Round(coords.Y / 2f) * 2f;
+                            float rz = (float)Math.Round(coords.Z / 2f) * 2f;
+                            blipsSb.AppendFormat(CultureInfo.InvariantCulture, "{0:F0},{1:F0},{2:F0},{3},1", rx, ry, rz, col);
+                            blipCount++;
+                            addedYellow = true;
+                            hasObj = true;
+                            objPos = coords;
+                        }
+                    }
+                    bh = Function.Call<int>(Hash.GET_NEXT_BLIP_INFO_ID, 1);
+                }
+
+                // Pass 2: Add up to 4 visible blips attached to REAL mission entities (red enemies / blue allies/mission cars)
+                for (int s = 0; s < MissionBlipSprites.Length && extraCount < 4; s++)
+                {
+                    int spriteId = MissionBlipSprites[s];
+                    int blipHandle = Function.Call<int>(Hash.GET_FIRST_BLIP_INFO_ID, spriteId);
+                    while (Function.Call<bool>(Hash.DOES_BLIP_EXIST, blipHandle) && extraCount < 4)
+                    {
+                        int alpha = Function.Call<int>(Hash.GET_BLIP_ALPHA, blipHandle);
+                        int disp = Function.Call<int>(Hash.GET_BLIP_INFO_ID_DISPLAY, blipHandle);
+                        int color = Function.Call<int>(Hash.GET_BLIP_COLOUR, blipHandle);
+                        bool shortRange = Function.Call<bool>(Hash.IS_BLIP_SHORT_RANGE, blipHandle);
+
+                        if (alpha > 0 && disp != 0 && !shortRange && (color == 1 || color == 3))
+                        {
+                            int ent = Function.Call<int>(Hash.GET_BLIP_INFO_ID_ENTITY_INDEX, blipHandle);
+                            if (ent != 0 && ent != myHandle && ent != myVehHandle &&
+                                Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, ent))
+                            {
+                                Vector3 coords = Function.Call<Vector3>(Hash.GET_BLIP_COORDS, blipHandle);
+                                if (coords.Length() > 1f && coords.DistanceTo(me.Position) < 600f)
+                                {
+                                    float rx = (float)Math.Round(coords.X / 2f) * 2f;
+                                    float ry = (float)Math.Round(coords.Y / 2f) * 2f;
+                                    float rz = (float)Math.Round(coords.Z / 2f) * 2f;
+
+                                    if (blipCount > 0) blipsSb.Append(';');
+                                    blipsSb.AppendFormat(CultureInfo.InvariantCulture, "{0:F0},{1:F0},{2:F0},{3},{4}", rx, ry, rz, color, spriteId);
+                                    blipCount++;
+                                    extraCount++;
+
+                                    if (!hasObj)
+                                    {
+                                        hasObj = true;
+                                        objPos = coords;
+                                    }
+                                }
+                            }
+                        }
+                        blipHandle = Function.Call<int>(Hash.GET_NEXT_BLIP_INFO_ID, spriteId);
+                    }
+                }
+            }
+
+            if (blipCount == 0 && Game.IsWaypointActive)
+            {
+                Vector3 wp = World.WaypointPosition;
+                if (wp.Length() > 1f)
+                {
+                    hasObj = true;
+                    objPos = wp;
+                    blipsSb.AppendFormat(CultureInfo.InvariantCulture, "{0:F0},{1:F0},{2:F0},27,1", wp.X, wp.Y, wp.Z);
+                }
+            }
+
+            string encodedDoors = BuildHostDoorsPayload(me);
+            Vector3 hostPos = me.Position;
+            int maxWanted = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
+            int hpPct = Math.Max(0, Math.Min(100, (int)(((me.Health - 100f) / Math.Max(1f, me.MaxHealth - 100f)) * 100f)));
+
+            API.SendCustomEvent(
+                EVT_HOST_STATE,
+                wanted,
+                money,
+                weaponHash,
+                ammo,
+                hasObj,
+                objPos.X,
+                objPos.Y,
+                objPos.Z,
+                isMission,
+                armor,
+                inCutscene,
+                blipsSb.ToString(),
+                encodedDoors,
+                hostPos.X,
+                hostPos.Y,
+                hostPos.Z,
+                maxWanted,
+                hpPct
+            );
+        }
+
+        private void CheckMissionVehicles(Ped me, HashSet<int> remotePlayerHandles)
+        {
+            if (me.IsInVehicle())
+            {
+                Vehicle v = me.CurrentVehicle;
+                if (v != null && v.Exists() && v.Handle != _lastVehHandle)
+                {
+                    _lastVehHandle = v.Handle;
+                    if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle))
+                    {
+                        v.LockStatus = VehicleLockStatus.Unlocked;
+                    }
+                }
+            }
+            else
+            {
+                _lastVehHandle = 0;
+            }
+
+            if ((DateTime.UtcNow - _lastMissionVehWarn).TotalSeconds >= 8)
+            {
+                Vehicle[] nearbyVehs = World.GetNearbyVehicles(me, 80f);
+                for (int i = 0; i < nearbyVehs.Length; i++)
+                {
+                    Vehicle v = nearbyVehs[i];
+                    if (v == null || !v.Exists()) continue;
+                    if (!Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle)) continue;
+
+                    Ped driver = v.Driver;
+                    if (driver != null && driver.Exists() && driver != me && remotePlayerHandles.Contains(driver.Handle))
+                    {
+                        _lastMissionVehWarn = DateTime.UtcNow;
+                        Notification.PostTicker(
+                            "~y~Co-op Warning:~w~ Buddy is driving a ~b~Mission Vehicle~w~! Host should drive mission vehicles so triggers don't freeze.",
+                            false
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static void SetMutualRel(int rel, int groupA, int groupB)
+        {
+            if (groupA == 0 || groupB == 0 || groupA == groupB) return;
+            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, rel, groupA, groupB);
+            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, rel, groupB, groupA);
+        }
+
+        private void CheckLocalMeleeSwing()
+        {
+            if (_menuOpen || API.IsChatFocused) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead || me.IsInVehicle()) return;
+
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastMeleeSend).TotalMilliseconds < 320) return;
+
+            const string dict = "melee@unarmed@streamed_core";
+            string detectedAnim = null;
+            bool heavy = false;
+
+            // 1. Check exact GTA V melee punch/kick animation currently playing on local player!
+            for (int i = 0; i < WatchedMeleeAnims.Length; i++)
+            {
+                if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, me.Handle, dict, WatchedMeleeAnims[i], 3))
+                {
+                    detectedAnim = WatchedMeleeAnims[i];
+                    heavy = detectedAnim.Contains("kick") || detectedAnim.Contains("heavy");
+                    break;
+                }
+            }
+
+            // 2. Fallback: melee attack key press detection (R / Q / Left-Click unarmed)
+            if (detectedAnim == null)
+            {
+                bool unarmed = (me.Weapons.Current.Hash == WeaponHash.Unarmed ||
+                                me.Weapons.Current.Group == WeaponGroup.Melee);
+                bool isKickKey = Game.IsControlJustPressed(GTA.Control.MeleeAttackAlternate) ||
+                                 Game.IsControlJustPressed(GTA.Control.MeleeAttackHeavy);
+                bool isPunchKey = Game.IsControlJustPressed(GTA.Control.MeleeAttack1) ||
+                                  Game.IsControlJustPressed(GTA.Control.MeleeAttack2) ||
+                                  Game.IsControlJustPressed(GTA.Control.MeleeAttackLight) ||
+                                  (unarmed && Game.IsControlJustPressed(GTA.Control.Attack));
+
+                if (isKickKey)
+                {
+                    detectedAnim = "kick_close_a";
+                    heavy = true;
+                }
+                else if (isPunchKey)
+                {
+                    _meleeAnimToggle = (_meleeAnimToggle + 1) % 3;
+                    detectedAnim = _meleeAnimToggle == 0 ? "short_0_punch" : (_meleeAnimToggle == 1 ? "heavy_punch_a" : "walking_punch");
+                    heavy = (_meleeAnimToggle == 1);
+                }
+            }
+
+            if (detectedAnim != null)
+            {
+                _lastMeleeSend = now;
+                API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, detectedAnim, heavy ? 1 : 0);
+            }
+        }
+
+        private void OnMeleeSwingReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || e.Args == null || e.Args.Length < 2) return;
+            int senderId = Convert.ToInt32(e.Args[0]);
+            string anim = e.Args[1] as string ?? "short_0_punch";
+            bool heavy = e.Args.Length >= 3 && Convert.ToInt32(e.Args[2]) != 0;
+
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                _activeRemoteMelees[senderId] = new RemoteMeleeState
+                {
+                    Anim = anim,
+                    Start = DateTime.UtcNow,
+                    DurationMs = anim.Contains("kick") ? 720 : 600
+                };
+
+                Ped remotePed = GetRemotePlayerPed(senderId);
+                if (remotePed == null || !remotePed.Exists() || remotePed.IsInVehicle()) return;
+
+                // On Host: apply realistic melee impact to nearby non-ally NPC right in front of Buddy's punch/kick!
+                if (_isHost)
+                {
+                    Ped me = Game.Player.Character;
+                    Vector3 hitCenter = remotePed.Position + remotePed.ForwardVector * 1.2f;
+                    Ped[] nearby = World.GetNearbyPeds(hitCenter, 1.55f);
+                    for (int i = 0; i < nearby.Length; i++)
+                    {
+                        Ped target = nearby[i];
+                        if (target == null || !target.Exists() || target.IsDead || target == remotePed || target == me) continue;
+                        if (target.RelationshipGroup.Hash == _buddyGroup.Hash) continue;
+
+                        // Don't hurt mission allies (Lamar, etc.)
+                        int rel = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, target.Handle, me.Handle);
+                        if (rel >= 0 && rel <= 2) continue;
+
+                        target.ApplyDamage(heavy ? 35 : 22);
+                        if (heavy)
+                        {
+                            Function.Call(Hash.SET_PED_TO_RAGDOLL, target.Handle, 900, 900, 0, false, false, false);
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+
+        private void TickRemoteMeleeAnim()
+        {
+            if (_activeRemoteMelees.Count == 0) return;
+
+            const string dict = "melee@unarmed@streamed_core";
+            Function.Call(Hash.REQUEST_ANIM_DICT, dict);
+            if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, dict)) return;
+
+            DateTime now = DateTime.UtcNow;
+            List<int> expired = null;
+
+            foreach (KeyValuePair<int, RemoteMeleeState> kv in _activeRemoteMelees)
+            {
+                RemoteMeleeState st = kv.Value;
+                double elapsedMs = (now - st.Start).TotalMilliseconds;
+                if (elapsedMs >= st.DurationMs)
+                {
+                    if (expired == null) expired = new List<int>();
+                    expired.Add(kv.Key);
+                    continue;
+                }
+
+                Ped remotePed = GetRemotePlayerPed(kv.Key);
+                if (remotePed == null || !remotePed.Exists() || remotePed.IsInVehicle()) continue;
+
+                // Keep playing at exact current phase even when RAGECOOP WalkTo() calls ClearAll() every frame!
+                if (!Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, remotePed.Handle, dict, st.Anim, 3))
+                {
+                    float phase = (float)(elapsedMs / st.DurationMs);
+                    if (phase < 0f) phase = 0f;
+                    if (phase > 0.92f) phase = 0.92f;
+                    int flag = (st.Anim.Contains("kick") || remotePed.Velocity.Length() < 1.8f) ? 0 : 48;
+                    Function.Call(Hash.TASK_PLAY_ANIM, remotePed.Handle, dict, st.Anim, 100.0f, -8.0f, st.DurationMs, flag, phase, false, false, false);
+                }
+            }
+
+            if (expired != null)
+            {
+                for (int i = 0; i < expired.Count; i++) _activeRemoteMelees.Remove(expired[i]);
+            }
+        }
+
+        private Ped GetHostRemotePed()
+        {
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players == null) return null;
+
+                if (_currentHostPlayerId != 0 && _currentHostPlayerId != API.LocalPlayerID && players.ContainsKey(_currentHostPlayerId))
+                {
+                    RageCoop.Client.Player hostPl = players[_currentHostPlayerId];
+                    if (hostPl != null && hostPl.Character != null && hostPl.Character.MainPed != null && hostPl.Character.MainPed.Exists())
+                    {
+                        return hostPl.Character.MainPed;
+                    }
+                }
+
+                foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                {
+                    if (kv.Key == API.LocalPlayerID) continue;
+                    RageCoop.Client.Player pl = kv.Value;
+                    if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                    {
+                        return pl.Character.MainPed;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private Ped GetRemotePlayerPed(int playerId)
+        {
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null && players.ContainsKey(playerId))
+                {
+                    RageCoop.Client.Player pl = players[playerId];
+                    if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                    {
+                        return pl.Character.MainPed;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private void OnKeyDown(object sender, KeyEventArgs e)
+        {
+            if (API.IsChatFocused) return;
+            if (HandleMenuKeyDown(e.KeyCode)) return;
+
+            if (e.KeyCode == Keys.F8)
+            {
+                RequestCoopRideOrJoinHost();
+            }
+            else if (e.KeyCode == Keys.F10)
+            {
+                KillSelfForRetry();
+            }
+            else if (e.KeyCode == Keys.F11)
+            {
+                TeleportToBuddy(true);
+            }
+            else if (e.KeyCode == Keys.F12)
+            {
+                UnfreezePlayer();
+            }
+        }
+
+        private void UnfreezePlayer()
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            Function.Call(Hash.SET_PLAYER_CONTROL, Game.Player.Handle, true, 0);
+            me.IsPositionFrozen = false;
+            me.Task.ClearAllImmediately();
+
+            if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
+            {
+                me.CurrentVehicle.IsPositionFrozen = false;
+                Function.Call(Hash.SET_VEHICLE_UNDRIVEABLE, me.CurrentVehicle.Handle, false);
+                me.CurrentVehicle.LockStatus = VehicleLockStatus.Unlocked;
+            }
+
+            if (me.IsDead || me.Health <= 0)
+            {
+                Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, "respawn_controller");
+                Vector3 p = me.Position;
+                Function.Call(Hash.NETWORK_RESURRECT_LOCAL_PLAYER, p.X, p.Y, p.Z, me.Heading, true, false);
+                me = Game.Player.Character;
+                if (me != null && me.Exists()) me.Health = me.MaxHealth;
+            }
+
+            Function.Call(Hash.ANIMPOSTFX_STOP_ALL);
+            Function.Call(Hash.SET_TIME_SCALE, 1.0f);
+            Function.Call(Hash.RENDER_SCRIPT_CAMS, false, false, 0, true, false);
+            GTA.UI.Screen.FadeIn(300);
+            RestoreHiddenCutsceneEntities();
+            if (me != null && me.Exists()) me.IsVisible = true;
+
+            Notification.PostTicker("~g~Story Co-op:~w~ Unfroze controls, vehicle, death-FX & camera!", false);
+        }
+
+        private void TeleportToBuddy(bool autoSeatPassenger, int preferredPlayerId = 0)
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            Vector3 dest = Vector3.Zero;
+            Vehicle buddyVeh = null;
+            bool found = false;
+
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null)
+                {
+                    int targetId = preferredPlayerId != 0 ? preferredPlayerId : (!_isHost ? _currentHostPlayerId : 0);
+                    RageCoop.Client.Player chosen = null;
+
+                    if (targetId != 0 && targetId != API.LocalPlayerID && players.ContainsKey(targetId))
+                    {
+                        chosen = players[targetId];
+                    }
+
+                    if (chosen == null)
+                    {
+                        foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                        {
+                            if (kv.Key == API.LocalPlayerID) continue;
+                            if (kv.Value != null) { chosen = kv.Value; break; }
+                        }
+                    }
+
+                    if (chosen != null)
+                    {
+                        if (chosen.Character != null && chosen.Character.MainPed != null && chosen.Character.MainPed.Exists())
+                        {
+                            Ped b = chosen.Character.MainPed;
+                            Vector3 livePos = chosen.Position.Length() > 1f ? chosen.Position : b.Position;
+                            // Only consider target's vehicle if it is genuinely at their LIVE position (prevents random stale car!)
+                            if (b.IsInVehicle() && b.CurrentVehicle != null && b.CurrentVehicle.Exists() &&
+                                b.CurrentVehicle.Position.DistanceTo(livePos) < 6f)
+                            {
+                                buddyVeh = b.CurrentVehicle;
+                            }
+                            dest = livePos + b.ForwardVector * -2.2f + new Vector3(0, 0, 0.5f);
+                            found = true;
+                        }
+                        else if (chosen.Position.Length() > 1f)
+                        {
+                            dest = chosen.Position + new Vector3(0, 2.0f, 1.0f);
+                            found = true;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (!found)
+            {
+                Notification.PostTicker("~y~Story Co-op:~w~ No connected buddy found.", false);
+                return;
+            }
+
+            if (autoSeatPassenger && buddyVeh != null && buddyVeh.Exists())
+            {
+                VehicleSeat freeSeat;
+                if (TryFindFreePassengerSeat(buddyVeh, out freeSeat))
+                {
+                    buddyVeh.LockStatus = VehicleLockStatus.Unlocked;
+                    me.SetIntoVehicle(buddyVeh, freeSeat);
+                    Notification.PostTicker("~g~Story Co-op:~w~ Warped into buddy's vehicle!", false);
+                    return;
+                }
+            }
+
+            if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
+            {
+                me.CurrentVehicle.Position = dest + new Vector3(0, 0, 1.0f);
+            }
+            else
+            {
+                me.Position = dest;
+            }
+            Notification.PostTicker("~g~Story Co-op:~w~ Teleported to buddy!", false);
+        }
+    }
+}

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>GrandCoopV.Client</AssemblyName>
+    <RootNamespace>StoryCoopSync</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="ScriptHookVDotNet3">
+      <HintPath>$(GtaVDir)/ScriptHookVDotNet3.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RageCoop.Client">
+      <HintPath>$(GtaVDir)/scripts/RageCoop/RageCoop.Client.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RageCoop.Core">
+      <HintPath>$(GtaVDir)/scripts/RageCoop/RageCoop.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="LemonUI.SHVDN3">
+      <HintPath>$(LemonUiDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
