@@ -1,0 +1,7 @@
+{
+  "HostUsername": "",
+  "PreferLocalhostHost": true,
+  "AutoAssignFirstHost": true,
+  "AllowLiveHostSwap": true,
+  "DebugTelemetry": false
+}

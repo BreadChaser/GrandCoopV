@@ -9,6 +9,7 @@ staged/
 
 # User/runtime configs & saved player profiles
 StoryCoopConfig.json
+!server-template/StoryCoopConfig.json
 profiles/
 
 # IDE & OS
