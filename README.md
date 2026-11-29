@@ -38,11 +38,13 @@ client script automatically when they connect.
 All screenshots were taken in-game.
 
 > [!NOTE]
-> Grand Coop V v1.0.1-beta is a public beta. Prologue, Los Santos free-roam,
-> story missions, character customization, live host swapping, and vehicle/light
-> sync stabilization have been tested in-game, though a few heavily scripted
-> mission sequences and upstream RAGECOOP-V quirks remain. See
-> [Known issues](#known-issues).
+> This was built and playtested with a buddy while playing through GTA V Story
+> Mode together. It's fairly playable, but expect some jank — GTA V's campaign
+> wasn't designed for multiplayer, and some scripted missions and upstream
+> RAGECOOP-V quirks still show through. See [Known issues](#known-issues).
+>
+> I'm not sure how much I'll maintain this going forward, so pull requests and
+> forks are more than welcome.
 
 ## Features
 
@@ -173,9 +175,10 @@ with your `RageCoop.Server` log and `ScriptHookVDotNet.log` if you can.
 ## FAQ
 
 **How many players can join?**
-There is no hardcoded player cap. Sessions scale to whatever your RAGECOOP-V
-server `MaxPlayers` is set to, with one active Host and everyone else playing as
-Partners.
+There is no hardcoded player cap — it is built to scale to whatever your
+RAGECOOP-V server `MaxPlayers` is set to, with one active Host and everyone
+else playing as Partners. That said, it has only been playtested live with 2
+players so far.
 
 **Do my friends need to install Grand Coop V manually?**
 No. Friends only need a working GTA V Legacy + RAGECOOP-V client install. The
