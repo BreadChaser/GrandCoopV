@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
+using GrandCoopV.Core;
+using GrandCoopV.Protocol;
 using RageCoop.Server;
 using RageCoop.Server.Scripting;
 
@@ -11,104 +14,80 @@ namespace StoryCoopSync
 {
     public class StoryCoopConfig
     {
-        public string HostUsername { get; set; } = "";
+        public int SchemaVersion { get; set; } = 2;
+        public string HostUsername { get; set; } = string.Empty;
         public bool PreferLocalhostHost { get; set; } = true;
         public bool AutoAssignFirstHost { get; set; } = true;
         public bool AllowLiveHostSwap { get; set; } = true;
-        public bool AutoHotReloadClient { get; set; } = true;
+        public bool AutoHotReloadClient { get; set; } = false;
+        public string ClientDllName { get; set; } = string.Empty;
+        public bool EnableDebugSnapshots { get; set; } = false;
         public bool DebugTelemetry { get; set; } = false;
     }
 
     public class StoryCoopSyncServer : ServerScript
     {
-        private const int EVT_ROLE = 0x53430001;
-        private const int EVT_HOST_STATE = 0x53430002;
-        private const int EVT_BUDDY_WANTED = 0x53430003;
-        private const int EVT_DIALOGUE_START = 0x53430004;
-        private const int EVT_DIALOGUE_STOP = 0x53430005;
-        private const int EVT_CUTSCENE_START = 0x53430006;
-        private const int EVT_CUTSCENE_STOP = 0x53430007;
-        private const int EVT_DEBUG_LOG = 0x53430008;
-        private const int EVT_HELLO = 0x53430009;
-        private const int EVT_COOP_CMD = 0x5343000A;
-        private const int EVT_WORLD_STATE = 0x5343000B;
-        private const int EVT_MELEE_SWING = 0x5343000C;
-        private const int EVT_VEH_DAMAGE = 0x5343000D;
-        private const int EVT_OUTFIT_SYNC = 0x5343000E;
-        private const int EVT_HOST_SWAP = 0x5343000F;
-        private const int EVT_FLASHLIGHT_SYNC = 0x53430014;
-        private const int EVT_CLIENT_HOTRELOAD = 0x53430016;
-        private const int EVT_SNAPSHOT_CHUNK = 0x53430017;
-
-        private sealed class PendingSnapshotUpload
-        {
-            public string Tag = "";
-            public string Role = "";
-            public string SafeUser = "";
-            public int TotalChunks = 0;
-            public string[] Chunks = Array.Empty<string>();
-            public int ReceivedChunks = 0;
-            public string StateText = "";
-            public DateTime CreatedAt = DateTime.UtcNow;
-        }
-        private readonly Dictionary<string, PendingSnapshotUpload> _pendingSnapshots = new Dictionary<string, PendingSnapshotUpload>();
-        private readonly object _snapshotLock = new object();
-
-        private const int HOTRELOAD_CHUNK_SIZE = 24 * 1024;
-        private const int HOTRELOAD_POLL_MS = 2000;
+        private const int HotReloadChunkSize = 24 * 1024;
+        private const int HotReloadPollMs = 2000;
+        private const int MaxStoredSnapshotFiles = 40;
 
         private readonly object _hostLock = new object();
-        private StoryCoopConfig _config = new StoryCoopConfig();
-        private long? _currentHostId = null;
-        private Client _currentHostClient = null;
-        private bool _hostExplicitlySwapped = false;
-
-        private object[] _lastHostState = null;
-        private object[] _lastWorldState = null;
-        private object[] _lastHostOutfit = null;
-
-        // Live client DLL hot-reload state
+        private readonly HostElectionEngine _hostElection = new HostElectionEngine();
         private readonly object _hotReloadLock = new object();
-        private string _clientResourceDir = "";
-        private byte[] _clientDllBytes = null;
-        private string _clientDllHash = "";
-        private string _clientDllName = "";
-        private string _initialBootHash = "";
-        private bool _hasHotReloadedSinceBoot = false;
-        private Timer _hotReloadTimer = null;
-        private int _hotReloadPolling = 0;
+        private readonly object _snapshotLock = new object();
+        private readonly ChunkReassembler _snapshotReassembler =
+            new ChunkReassembler(maxTotalBytes: 540 * 1024, maxChunks: 40, maxConcurrentBuffers: 8, expirySeconds: 30);
+        private readonly Dictionary<string, string> _snapshotStateText =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private ServerPaths _paths;
+        private StoryCoopConfig _config = new StoryCoopConfig();
+        private object[] _lastHostState;
+        private object[] _lastWorldState;
+        private object[] _lastHostOutfit;
+
+        private byte[] _clientDllBytes;
+        private string _clientDllHash = string.Empty;
+        private string _clientDllName = string.Empty;
+        private string _initialBootHash = string.Empty;
+        private bool _hasHotReloadedSinceBoot;
+        private Timer _hotReloadTimer;
+        private int _hotReloadPolling;
 
         public override void OnStart()
         {
+            _paths = new ServerPaths(
+                AppDomain.CurrentDomain.BaseDirectory,
+                CurrentResource?.Name,
+                CurrentResource?.DataFolder);
+
             LoadOrCreateConfig();
 
             API.Events.OnPlayerReady += OnPlayerReady;
             API.Events.OnPlayerDisconnected += OnPlayerDisconnected;
-            API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostState);
-            API.RegisterCustomEventHandler(EVT_BUDDY_WANTED, OnBuddyWanted);
-            API.RegisterCustomEventHandler(EVT_DIALOGUE_START, OnDialogueStart);
-            API.RegisterCustomEventHandler(EVT_DIALOGUE_STOP, OnDialogueStop);
-            API.RegisterCustomEventHandler(EVT_CUTSCENE_START, OnCutsceneStart);
-            API.RegisterCustomEventHandler(EVT_CUTSCENE_STOP, OnCutsceneStop);
-            API.RegisterCustomEventHandler(EVT_DEBUG_LOG, OnDebugLog);
-            API.RegisterCustomEventHandler(EVT_HELLO, OnClientHello);
-            API.RegisterCustomEventHandler(EVT_COOP_CMD, OnCoopCmd);
-            API.RegisterCustomEventHandler(EVT_WORLD_STATE, OnWorldState);
-            API.RegisterCustomEventHandler(EVT_MELEE_SWING, OnMeleeSwing);
-            API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamage);
-            API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSync);
-            API.RegisterCustomEventHandler(EVT_HOST_SWAP, OnHostSwap);
-            API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSync);
-            API.RegisterCustomEventHandler(EVT_SNAPSHOT_CHUNK, OnSnapshotChunk);
+            API.RegisterCustomEventHandler(CoopEvents.HostState, OnHostState);
+            API.RegisterCustomEventHandler(CoopEvents.BuddyWanted, OnBuddyWanted);
+            API.RegisterCustomEventHandler(CoopEvents.DialogueStart, OnDialogueStart);
+            API.RegisterCustomEventHandler(CoopEvents.DialogueStop, OnDialogueStop);
+            API.RegisterCustomEventHandler(CoopEvents.CutsceneStart, OnCutsceneStart);
+            API.RegisterCustomEventHandler(CoopEvents.CutsceneStop, OnCutsceneStop);
+            API.RegisterCustomEventHandler(CoopEvents.DebugLog, OnDebugLog);
+            API.RegisterCustomEventHandler(CoopEvents.Hello, OnClientHello);
+            API.RegisterCustomEventHandler(CoopEvents.CoopCmd, OnCoopCmd);
+            API.RegisterCustomEventHandler(CoopEvents.WorldState, OnWorldState);
+            API.RegisterCustomEventHandler(CoopEvents.MeleeSwing, OnMeleeSwing);
+            API.RegisterCustomEventHandler(CoopEvents.VehDamage, OnVehDamage);
+            API.RegisterCustomEventHandler(CoopEvents.OutfitSync, OnOutfitSync);
+            API.RegisterCustomEventHandler(CoopEvents.HostSwap, OnHostSwap);
+            API.RegisterCustomEventHandler(CoopEvents.FlashlightSync, OnFlashlightSync);
+            API.RegisterCustomEventHandler(CoopEvents.SnapshotChunk, OnSnapshotChunk);
 
             InitClientHotReloadWatcher();
 
             Logger?.Info(
-                $"[StoryCoopSync] v5.0 Server active (Live Hot-Reload + Live Host Swap + Multi-Player + Sync Stabilizer + Smooth Transitions) | " +
-                $"HostUsername='{_config.HostUsername}' PreferLocalhost={_config.PreferLocalhostHost} " +
-                $"AutoAssign={_config.AutoAssignFirstHost} AllowSwap={_config.AllowLiveHostSwap} " +
-                $"AutoHotReload={_config.AutoHotReloadClient} DebugTelemetry={_config.DebugTelemetry}"
-            );
+                $"[GrandCoopV] Server v{CoopVersion.DisplayVersion} (proto {CoopVersion.ProtocolVersion}) active | " +
+                $"DataDir='{_paths.DataDir}' HostUsername='{_config.HostUsername}' PreferLocalhost={_config.PreferLocalhostHost} " +
+                $"AllowSwap={_config.AllowLiveHostSwap} HotReload={_config.AutoHotReloadClient} DebugSnapshots={_config.EnableDebugSnapshots}");
         }
 
         public override void OnStop()
@@ -116,7 +95,14 @@ namespace StoryCoopSync
             API.Events.OnPlayerReady -= OnPlayerReady;
             API.Events.OnPlayerDisconnected -= OnPlayerDisconnected;
 
-            try { _hotReloadTimer?.Dispose(); } catch { }
+            try
+            {
+                _hotReloadTimer?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Logger?.Warning($"[GrandCoopV] Error disposing hot-reload timer: {ex.Message}");
+            }
             _hotReloadTimer = null;
         }
 
@@ -130,133 +116,60 @@ namespace StoryCoopSync
                 AllowTrailingCommas = true
             };
 
-            string configPath = ResolveConfigPath();
             try
             {
-                if (File.Exists(configPath))
+                if (File.Exists(_paths.ConfigPath))
                 {
-                    string raw = File.ReadAllText(configPath);
+                    string raw = File.ReadAllText(_paths.ConfigPath);
                     var loaded = JsonSerializer.Deserialize<StoryCoopConfig>(raw, jsonOpts);
                     if (loaded != null)
                     {
                         _config = loaded;
-                        _config.HostUsername ??= "";
-                        Logger?.Info($"[StoryCoopSync] Loaded config from '{configPath}'");
+                        _config.HostUsername ??= string.Empty;
+                        _config.ClientDllName ??= string.Empty;
+                        Logger?.Info($"[GrandCoopV] Loaded config from '{_paths.ConfigPath}'");
                         return;
                     }
                 }
 
                 _config = new StoryCoopConfig();
-                string dir = Path.GetDirectoryName(configPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-                File.WriteAllText(configPath, JsonSerializer.Serialize(_config, jsonOpts));
-                Logger?.Info($"[StoryCoopSync] Created default config at '{configPath}'");
+                ProfileStorage.WriteTextAtomically(_paths.ConfigPath, JsonSerializer.Serialize(_config, jsonOpts));
+                Logger?.Info($"[GrandCoopV] Created default config at '{_paths.ConfigPath}'");
             }
             catch (Exception ex)
             {
                 _config = new StoryCoopConfig();
-                Logger?.Warning($"[StoryCoopSync] Failed to load/save config at '{configPath}': {ex.Message} (using defaults)");
+                Logger?.Warning($"[GrandCoopV] Failed loading config '{_paths.ConfigPath}': {ex.Message} (using defaults)");
             }
         }
 
-        private string ResolveConfigPath()
+        private string ResolveExpectedClientDllPath()
         {
-            const string fileName = "StoryCoopConfig.json";
-            string resName = !string.IsNullOrEmpty(CurrentResource?.Name) ? CurrentResource.Name : "StoryCoopSync";
-            string asmDir = "";
-            try
+            if (string.IsNullOrEmpty(_paths.ClientResourceDir) || !Directory.Exists(_paths.ClientResourceDir))
+                return null;
+
+            if (!string.IsNullOrWhiteSpace(_config.ClientDllName))
             {
-                string loc = typeof(StoryCoopSyncServer).Assembly.Location;
-                if (!string.IsNullOrEmpty(loc)) asmDir = Path.GetDirectoryName(loc) ?? "";
-            }
-            catch { }
-
-            string resourceDir = !string.IsNullOrEmpty(asmDir) && Directory.Exists(asmDir)
-                ? asmDir
-                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources", "Server", resName);
-            string dataDir = CurrentResource?.DataFolder ?? "";
-
-            string resourcePath = Path.Combine(resourceDir, fileName);
-            if (File.Exists(resourcePath)) return resourcePath;
-
-            if (!string.IsNullOrEmpty(dataDir))
-            {
-                string dataPath = Path.Combine(dataDir, fileName);
-                if (File.Exists(dataPath)) return dataPath;
+                string explicitPath = Path.Combine(_paths.ClientResourceDir, Path.GetFileName(_config.ClientDllName.Trim()));
+                return File.Exists(explicitPath) ? explicitPath : null;
             }
 
-            if (Directory.Exists(resourceDir)) return resourcePath;
-            if (!string.IsNullOrEmpty(dataDir)) return Path.Combine(dataDir, fileName);
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, fileName);
-        }
+            string canonicalName = $"GrandCoopV_Client_{CoopVersion.ClientDllSuffix}.dll";
+            string canonicalPath = Path.Combine(_paths.ClientResourceDir, canonicalName);
+            if (File.Exists(canonicalPath))
+                return canonicalPath;
 
-        private string ResolveClientResourceDir()
-        {
-            string resName = !string.IsNullOrEmpty(CurrentResource?.Name) ? CurrentResource.Name : "StoryCoopSync";
-            string primary = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources", "Client", resName);
-            if (Directory.Exists(primary)) return primary;
-
-            try
-            {
-                string loc = typeof(StoryCoopSyncServer).Assembly.Location;
-                if (!string.IsNullOrEmpty(loc))
-                {
-                    string asmDir = Path.GetDirectoryName(loc) ?? "";
-                    if (!string.IsNullOrEmpty(asmDir))
-                    {
-                        string fromAsm = Path.GetFullPath(Path.Combine(asmDir, "..", "..", "Client", resName));
-                        if (Directory.Exists(fromAsm)) return fromAsm;
-                    }
-                }
-            }
-            catch { }
-
-            string fromCwd = Path.Combine(Directory.GetCurrentDirectory(), "Resources", "Client", resName);
-            if (Directory.Exists(fromCwd)) return fromCwd;
-
-            return primary;
-        }
-
-        private static string FindNewestClientDll(string dir)
-        {
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
-            string bestPath = null;
-            DateTime bestTime = DateTime.MinValue;
-            try
-            {
-                foreach (string file in Directory.GetFiles(dir, "*.dll"))
-                {
-                    try
-                    {
-                        var fi = new FileInfo(file);
-                        if (!fi.Exists || fi.Length < 4096) continue;
-                        DateTime wt = fi.LastWriteTimeUtc;
-                        if (bestPath == null || wt > bestTime)
-                        {
-                            bestPath = file;
-                            bestTime = wt;
-                        }
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-            return bestPath;
-        }
-
-        private static string ComputeShortSha256(byte[] data)
-        {
-            byte[] digest = SHA256.HashData(data);
-            return Convert.ToHexString(digest).Substring(0, 16);
+            // Single-DLL directory fallback only when exactly one DLL is present
+            string[] dlls = Directory.GetFiles(_paths.ClientResourceDir, "*.dll");
+            return dlls.Length == 1 ? dlls[0] : null;
         }
 
         private void InitClientHotReloadWatcher()
         {
-            _clientResourceDir = ResolveClientResourceDir();
-            string dllPath = FindNewestClientDll(_clientResourceDir);
+            if (!_config.AutoHotReloadClient)
+                return;
+
+            string dllPath = ResolveExpectedClientDllPath();
             if (!string.IsNullOrEmpty(dllPath))
             {
                 try
@@ -264,7 +177,7 @@ namespace StoryCoopSync
                     byte[] bytes = File.ReadAllBytes(dllPath);
                     if (bytes.Length >= 4096)
                     {
-                        string hash = ComputeShortSha256(bytes);
+                        string hash = ChunkReassembler.ComputeShortSha256Upper(bytes);
                         string name = Path.GetFileName(dllPath);
                         lock (_hotReloadLock)
                         {
@@ -274,117 +187,70 @@ namespace StoryCoopSync
                             _initialBootHash = hash;
                             _hasHotReloadedSinceBoot = false;
                         }
-                        Logger?.Info($"[StoryCoopSync] Watching client DLL '{name}' ({bytes.Length} bytes, hash={hash}) in '{_clientResourceDir}'");
+                        Logger?.Info($"[GrandCoopV] Hot-reload watching '{name}' ({bytes.Length} bytes, hash={hash})");
                     }
                 }
                 catch (Exception ex)
                 {
-                    Logger?.Warning($"[StoryCoopSync] Failed reading initial client DLL '{dllPath}': {ex.Message}");
+                    Logger?.Warning($"[GrandCoopV] Failed reading client DLL '{dllPath}': {ex.Message}");
                 }
             }
             else
             {
-                Logger?.Info($"[StoryCoopSync] Watching client folder '{_clientResourceDir}' (no client DLL found yet)");
+                Logger?.Warning($"[GrandCoopV] AutoHotReloadClient enabled, but no unambiguous client DLL found in '{_paths.ClientResourceDir}'");
             }
 
-            if (_config.AutoHotReloadClient)
-            {
-                _hotReloadTimer = new Timer(OnHotReloadTimerTick, null, HOTRELOAD_POLL_MS, HOTRELOAD_POLL_MS);
-            }
+            _hotReloadTimer = new Timer(_ => _ = PollHotReloadAsync(), null, HotReloadPollMs, HotReloadPollMs);
         }
 
-        private void OnHotReloadTimerTick(object state)
+        private async Task PollHotReloadAsync()
         {
             if (!_config.AutoHotReloadClient) return;
             if (Interlocked.CompareExchange(ref _hotReloadPolling, 1, 0) != 0) return;
 
             try
             {
-                string dllPath = FindNewestClientDll(_clientResourceDir);
+                string dllPath = ResolveExpectedClientDllPath();
                 if (string.IsNullOrEmpty(dllPath)) return;
 
-                byte[] bytes;
-                try
-                {
-                    var fi = new FileInfo(dllPath);
-                    if (!fi.Exists || fi.Length < 4096) return;
-                    bytes = File.ReadAllBytes(dllPath);
-                }
-                catch
-                {
-                    return;
-                }
-
+                byte[] bytes = await File.ReadAllBytesAsync(dllPath).ConfigureAwait(false);
                 if (bytes.Length < 4096) return;
-                string newHash = ComputeShortSha256(bytes);
+                string newHash = ChunkReassembler.ComputeShortSha256Upper(bytes);
 
                 string prevHash;
                 lock (_hotReloadLock) { prevHash = _clientDllHash; }
                 if (string.Equals(newHash, prevHash, StringComparison.OrdinalIgnoreCase))
                     return;
 
-                // Wait briefly and re-verify file stability to avoid reading a half-written copy
-                long firstLen = bytes.Length;
-                Thread.Sleep(250);
-                try
-                {
-                    var fi2 = new FileInfo(dllPath);
-                    if (!fi2.Exists || fi2.Length < 4096) return;
-                    if (fi2.Length != firstLen)
-                    {
-                        bytes = File.ReadAllBytes(dllPath);
-                        if (bytes.Length < 4096) return;
-                        newHash = ComputeShortSha256(bytes);
-                    }
-                    else
-                    {
-                        byte[] verifyBytes = File.ReadAllBytes(dllPath);
-                        if (verifyBytes.Length != firstLen)
-                        {
-                            bytes = verifyBytes;
-                            newHash = ComputeShortSha256(bytes);
-                        }
-                    }
-                }
-                catch
-                {
+                await Task.Delay(250).ConfigureAwait(false);
+                byte[] stableBytes = await File.ReadAllBytesAsync(dllPath).ConfigureAwait(false);
+                if (stableBytes.Length < 4096) return;
+                string stableHash = ChunkReassembler.ComputeShortSha256Upper(stableBytes);
+                if (!string.Equals(stableHash, newHash, StringComparison.OrdinalIgnoreCase))
                     return;
-                }
 
                 string dllName = Path.GetFileName(dllPath);
                 lock (_hotReloadLock)
                 {
-                    if (string.Equals(newHash, _clientDllHash, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(stableHash, _clientDllHash, StringComparison.OrdinalIgnoreCase))
                         return;
-
-                    _clientDllBytes = bytes;
-                    _clientDllHash = newHash;
+                    _clientDllBytes = stableBytes;
+                    _clientDllHash = stableHash;
                     _clientDllName = dllName;
                     _hasHotReloadedSinceBoot = true;
                 }
 
-                var readyClients = new List<Client>();
-                foreach (var kv in API.GetAllClients())
-                {
-                    Client c = kv.Value;
-                    if (c != null && c.IsReady)
-                    {
-                        readyClients.Add(c);
-                    }
-                }
-
-                Logger?.Info(
-                    $"[StoryCoopSync] Hot-reloaded client DLL '{dllName}' ({bytes.Length} bytes, hash={newHash}) -> pushing to {readyClients.Count} connected player(s)"
-                );
+                List<Client> readyClients = GetReadyClients(exclude: null);
+                Logger?.Info($"[GrandCoopV] Hot-reloaded client DLL '{dllName}' ({stableBytes.Length} bytes, hash={stableHash}) -> pushing to {readyClients.Count} player(s)");
 
                 foreach (Client c in readyClients)
                 {
-                    PushClientDllToClient(c, bytes, newHash, dllName);
+                    await PushClientDllToClientAsync(c, stableBytes, stableHash, dllName).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
             {
-                Logger?.Warning($"[StoryCoopSync] Hot-reload poll error: {ex.Message}");
+                Logger?.Warning($"[GrandCoopV] Hot-reload poll error: {ex.Message}");
             }
             finally
             {
@@ -392,28 +258,28 @@ namespace StoryCoopSync
             }
         }
 
-        private void PushClientDllToClient(Client client, byte[] dllBytes, string hash, string dllName)
+        private async Task PushClientDllToClientAsync(Client client, byte[] dllBytes, string hash, string dllName)
         {
             if (client == null || dllBytes == null || dllBytes.Length == 0) return;
 
             int totalBytes = dllBytes.Length;
-            int totalChunks = (totalBytes + HOTRELOAD_CHUNK_SIZE - 1) / HOTRELOAD_CHUNK_SIZE;
+            int totalChunks = (totalBytes + HotReloadChunkSize - 1) / HotReloadChunkSize;
             for (int chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++)
             {
                 try
                 {
-                    int offset = chunkIdx * HOTRELOAD_CHUNK_SIZE;
-                    int len = Math.Min(HOTRELOAD_CHUNK_SIZE, totalBytes - offset);
+                    int offset = chunkIdx * HotReloadChunkSize;
+                    int len = Math.Min(HotReloadChunkSize, totalBytes - offset);
                     string b64Chunk = Convert.ToBase64String(dllBytes, offset, len);
-                    client.SendCustomEvent(EVT_CLIENT_HOTRELOAD, hash, totalBytes, chunkIdx, totalChunks, b64Chunk, dllName);
+                    client.SendCustomEvent(CoopEvents.ClientHotReload, hash, totalBytes, chunkIdx, totalChunks, b64Chunk, dllName);
                     if (totalChunks > 1 && chunkIdx + 1 < totalChunks)
                     {
-                        Thread.Sleep(10);
+                        await Task.Delay(10).ConfigureAwait(false);
                     }
                 }
                 catch (Exception ex)
                 {
-                    Logger?.Warning($"[StoryCoopSync] Failed pushing hot-reload chunk {chunkIdx + 1}/{totalChunks} to '{client.Username}': {ex.Message}");
+                    Logger?.Warning($"[GrandCoopV] Failed pushing hot-reload chunk {chunkIdx + 1}/{totalChunks} to '{client.Username}': {ex.Message}");
                     return;
                 }
             }
@@ -422,824 +288,565 @@ namespace StoryCoopSync
         private static bool IsLocalhost(Client c)
         {
             if (c == null) return false;
-            string ip = c.EndPoint?.Address?.ToString() ?? "";
+            string ip = c.EndPoint?.Address?.ToString() ?? string.Empty;
             return ip == "127.0.0.1" || ip == "::1" || ip == "::ffff:127.0.0.1";
         }
 
-        private bool MatchesConfiguredHostUsername(Client c)
+        private HostElectionOptions BuildElectionOptions()
         {
-            if (c == null || string.IsNullOrWhiteSpace(_config.HostUsername) || string.IsNullOrEmpty(c.Username))
-                return false;
-            return c.Username.Equals(_config.HostUsername.Trim(), StringComparison.OrdinalIgnoreCase);
+            return new HostElectionOptions
+            {
+                ConfiguredHostUsername = _config.HostUsername,
+                PreferLocalhostHost = _config.PreferLocalhostHost,
+                AutoAssignFirstHost = _config.AutoAssignFirstHost
+            };
         }
 
-        private long? GetClientId(Client c)
+        private int? GetAuthoritativeClientId(Client target)
         {
-            if (c == null) return null;
+            if (target == null) return null;
             foreach (var kv in API.GetAllClients())
             {
-                if (ReferenceEquals(kv.Value, c))
+                if (ReferenceEquals(kv.Value, target))
                     return kv.Key;
             }
             return null;
         }
 
-        private List<KeyValuePair<int, Client>> GetSortedReadyClients(Client exclude = null)
+        private Client FindClientById(long clientId)
         {
-            var list = new List<KeyValuePair<int, Client>>();
+            foreach (var kv in API.GetAllClients())
+            {
+                if (kv.Key == clientId)
+                    return kv.Value;
+            }
+            return null;
+        }
+
+        private List<ConnectedPeerInfo> SnapshotReadyPeers(Client exclude = null)
+        {
+            var list = new List<ConnectedPeerInfo>();
+            foreach (var kv in API.GetAllClients())
+            {
+                Client c = kv.Value;
+                if (c == null || !c.IsReady || ReferenceEquals(c, exclude)) continue;
+                list.Add(new ConnectedPeerInfo
+                {
+                    Id = kv.Key,
+                    Username = c.Username ?? string.Empty,
+                    IsLocalhost = IsLocalhost(c)
+                });
+            }
+            list.Sort((a, b) => a.Id.CompareTo(b.Id));
+            return list;
+        }
+
+        private List<Client> GetReadyClients(Client exclude)
+        {
+            var list = new List<Client>();
             foreach (var kv in API.GetAllClients())
             {
                 Client c = kv.Value;
                 if (c != null && c.IsReady && !ReferenceEquals(c, exclude))
                 {
-                    list.Add(kv);
+                    list.Add(c);
                 }
             }
-            list.Sort((a, b) => a.Key.CompareTo(b.Key));
             return list;
-        }
-
-        private void EnsureValidCurrentHostLocked()
-        {
-            if (_currentHostClient == null && !_currentHostId.HasValue)
-                return;
-
-            foreach (var kv in API.GetAllClients())
-            {
-                if (kv.Value != null &&
-                    (ReferenceEquals(kv.Value, _currentHostClient) || (_currentHostId.HasValue && kv.Key == _currentHostId.Value)))
-                {
-                    _currentHostClient = kv.Value;
-                    _currentHostId = kv.Key;
-                    return;
-                }
-            }
-
-            _currentHostClient = null;
-            _currentHostId = null;
         }
 
         private bool IsHostClient(Client c)
         {
-            if (c == null) return false;
+            int? id = GetAuthoritativeClientId(c);
+            if (!id.HasValue) return false;
             lock (_hostLock)
             {
-                if (_currentHostClient != null && ReferenceEquals(c, _currentHostClient))
-                    return true;
-                if (_currentHostId.HasValue)
-                {
-                    long? cid = GetClientId(c);
-                    if (cid.HasValue && cid.Value == _currentHostId.Value)
-                        return true;
-                }
-                return false;
+                return _hostElection.CurrentHostId.HasValue && _hostElection.CurrentHostId.Value == id.Value;
             }
         }
 
-        private int GetCurrentHostIdOrZero()
+        private List<Client> GetPartners()
         {
-            lock (_hostLock)
+            long? hostId;
+            lock (_hostLock) { hostId = _hostElection.CurrentHostId; }
+
+            var partners = new List<Client>();
+            foreach (var kv in API.GetAllClients())
             {
-                EnsureValidCurrentHostLocked();
-                return _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
+                Client c = kv.Value;
+                if (c != null && c.IsReady && (!hostId.HasValue || kv.Key != hostId.Value))
+                {
+                    partners.Add(c);
+                }
+            }
+            return partners;
+        }
+
+        private void BroadcastToOtherReadyClients(Client sender, int eventHash, params object[] args)
+        {
+            List<Client> others = GetReadyClients(exclude: sender);
+            if (others.Count > 0)
+            {
+                API.SendCustomEvent(others, eventHash, args);
             }
         }
 
-        private Client PickBestEligibleHostLocked(Client exclude = null)
+        private void BroadcastRolesLocked(long? hostId, bool announceSwap, Client fallbackClient = null)
         {
-            var ready = GetSortedReadyClients(exclude);
-            if (ready.Count == 0) return null;
-
-            if (!string.IsNullOrWhiteSpace(_config.HostUsername))
-            {
-                foreach (var kv in ready)
-                {
-                    if (MatchesConfiguredHostUsername(kv.Value))
-                        return kv.Value;
-                }
-            }
-
-            if (_config.PreferLocalhostHost)
-            {
-                foreach (var kv in ready)
-                {
-                    if (IsLocalhost(kv.Value))
-                        return kv.Value;
-                }
-            }
-
-            return ready[0].Value;
-        }
-
-        private void SetNewHostLocked(Client newHost, bool broadcastSwapNotification)
-        {
-            _currentHostClient = newHost;
-            _currentHostId = GetClientId(newHost);
             _lastHostState = null;
             _lastWorldState = null;
             _lastHostOutfit = null;
 
-            int hostIdInt = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
-            var allReady = new List<Client>();
+            int hostIdInt = hostId.HasValue ? unchecked((int)hostId.Value) : 0;
+            var notified = new List<Client>();
+            string hostName = "Host";
 
             foreach (var kv in API.GetAllClients())
             {
                 Client c = kv.Value;
                 if (c == null || !c.IsReady) continue;
-                allReady.Add(c);
-                bool isH = ReferenceEquals(c, newHost);
-                c.SendCustomEvent(EVT_ROLE, isH, hostIdInt);
+                bool isHost = hostId.HasValue && kv.Key == hostId.Value;
+                if (isHost && !string.IsNullOrEmpty(c.Username)) hostName = c.Username;
+                c.SendCustomEvent(CoopEvents.Role, isHost, hostIdInt);
+                notified.Add(c);
             }
 
-            if (newHost != null && !allReady.Contains(newHost))
+            if (fallbackClient != null && !notified.Contains(fallbackClient))
             {
-                newHost.SendCustomEvent(EVT_ROLE, true, hostIdInt);
-                allReady.Add(newHost);
+                int? fId = GetAuthoritativeClientId(fallbackClient);
+                bool isHost = hostId.HasValue && fId.HasValue && fId.Value == hostId.Value;
+                if (isHost && !string.IsNullOrEmpty(fallbackClient.Username)) hostName = fallbackClient.Username;
+                fallbackClient.SendCustomEvent(CoopEvents.Role, isHost, hostIdInt);
+                notified.Add(fallbackClient);
             }
 
-            if (broadcastSwapNotification && newHost != null)
+            if (announceSwap && hostId.HasValue && notified.Count > 0)
             {
-                string hostName = !string.IsNullOrEmpty(newHost.Username) ? newHost.Username : "Host";
-                Logger?.Info($"[StoryCoopSync] Host changed -> '{hostName}' (id={hostIdInt})");
-                if (allReady.Count > 0)
-                {
-                    API.SendCustomEvent(allReady, EVT_COOP_CMD, "HOST_CHANGED", hostName);
-                }
+                Logger?.Info($"[GrandCoopV] Host changed -> '{hostName}' (id={hostIdInt})");
+                API.SendCustomEvent(notified, CoopEvents.CoopCmd, "HOST_CHANGED", hostName);
             }
         }
 
-        // Returns true if a host assignment/swap broadcast was performed for all clients.
-        private bool AssignHostIfNeededLocked(Client client)
+        private void SendCachedHostStateToPartner(Client client)
         {
-            if (client == null) return false;
-            EnsureValidCurrentHostLocked();
+            if (client == null) return;
+            object[] hostState;
+            object[] worldState;
+            object[] hostOutfit;
 
-            if (_currentHostClient == null)
+            lock (_hostLock)
             {
-                bool shouldBecomeHost =
-                    MatchesConfiguredHostUsername(client) ||
-                    (_config.PreferLocalhostHost && IsLocalhost(client)) ||
-                    _config.AutoAssignFirstHost;
-
-                if (shouldBecomeHost)
-                {
-                    SetNewHostLocked(client, broadcastSwapNotification: false);
-                    return true;
-                }
-                return false;
+                hostState = _lastHostState;
+                worldState = _lastWorldState;
+                hostOutfit = _lastHostOutfit;
             }
 
-            // If configured HostUsername joins while a temporary auto-assigned host is active (and nobody manually swapped),
-            // promote the configured HostUsername automatically.
-            if (!_hostExplicitlySwapped &&
-                !ReferenceEquals(client, _currentHostClient) &&
-                MatchesConfiguredHostUsername(client) &&
-                !MatchesConfiguredHostUsername(_currentHostClient))
-            {
-                SetNewHostLocked(client, broadcastSwapNotification: true);
-                return true;
-            }
-
-            return false;
+            if (hostState != null) client.SendCustomEvent(CoopEvents.HostState, hostState);
+            if (worldState != null) client.SendCustomEvent(CoopEvents.WorldState, worldState);
+            if (hostOutfit != null) client.SendCustomEvent(CoopEvents.OutfitSync, hostOutfit);
         }
 
-        private List<Client> GetBuddies()
+        private void AssignRoleAndSync(Client client, string sourceTag, int clientProtoVer = 0, string clientHash = "")
         {
-            var buddies = new List<Client>();
-            foreach (var kv in API.GetAllClients())
-            {
-                Client c = kv.Value;
-                if (c != null && c.IsReady && !IsHostClient(c))
-                {
-                    buddies.Add(c);
-                }
-            }
-            return buddies;
-        }
+            int? clientId = GetAuthoritativeClientId(client);
+            if (!clientId.HasValue) return;
 
-        private List<Client> GetHosts()
-        {
-            var hosts = new List<Client>();
-            foreach (var kv in API.GetAllClients())
+            bool isHost;
+            int hostIdInt;
+            bool hostChanged;
+
+            lock (_hostLock)
             {
-                Client c = kv.Value;
-                if (c != null && c.IsReady && IsHostClient(c))
+                long? prevHost = _hostElection.CurrentHostId;
+                List<ConnectedPeerInfo> peers = SnapshotReadyPeers();
+                if (!peers.Any(p => p.Id == clientId.Value))
                 {
-                    hosts.Add(c);
+                    peers.Add(new ConnectedPeerInfo
+                    {
+                        Id = clientId.Value,
+                        Username = client.Username ?? string.Empty,
+                        IsLocalhost = IsLocalhost(client)
+                    });
+                    peers.Sort((a, b) => a.Id.CompareTo(b.Id));
+                }
+
+                _hostElection.TryElectHost(peers, BuildElectionOptions(), out long elected);
+                long? curHost = _hostElection.CurrentHostId;
+                hostChanged = curHost != prevHost;
+                isHost = curHost.HasValue && curHost.Value == clientId.Value;
+                hostIdInt = curHost.HasValue ? unchecked((int)curHost.Value) : 0;
+
+                if (hostChanged)
+                {
+                    BroadcastRolesLocked(curHost, announceSwap: prevHost.HasValue, fallbackClient: client);
                 }
             }
-            return hosts;
+
+            string verDesc = clientProtoVer > 0 ? $" proto={clientProtoVer}" : string.Empty;
+            string hashDesc = !string.IsNullOrEmpty(clientHash) ? $" hash={clientHash}" : string.Empty;
+            Logger?.Info($"[GrandCoopV] {sourceTag} '{client.Username}'{verDesc}{hashDesc} -> role={(isHost ? "HOST" : "PARTNER")} (hostId={hostIdInt})");
+
+            if (!hostChanged)
+            {
+                client.SendCustomEvent(CoopEvents.Role, isHost, hostIdInt);
+            }
+            if (!isHost)
+            {
+                SendCachedHostStateToPartner(client);
+            }
         }
 
         private void OnPlayerReady(object sender, Client client)
         {
             if (client == null) return;
-
-            bool isHost;
-            int hostId;
-            bool broadcasted;
-
-            lock (_hostLock)
-            {
-                broadcasted = AssignHostIfNeededLocked(client);
-                isHost = ReferenceEquals(client, _currentHostClient);
-                hostId = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
-            }
-
-            Logger?.Info($"[StoryCoopSync] Player '{client.Username}' ready -> role={(isHost ? "HOST" : "BUDDY")} (hostId={hostId})");
-
-            if (!broadcasted)
-            {
-                client.SendCustomEvent(EVT_ROLE, isHost, hostId);
-            }
-
-            if (!isHost)
-            {
-                SendCachedHostStateToBuddy(client);
-            }
+            AssignRoleAndSync(client, "Player ready");
         }
 
         private void OnPlayerDisconnected(object sender, Client client)
         {
             if (client == null) return;
+            int? clientId = GetAuthoritativeClientId(client);
+            if (!clientId.HasValue) return;
 
             lock (_hostLock)
             {
-                bool wasHost = ReferenceEquals(client, _currentHostClient);
-                if (!wasHost && _currentHostId.HasValue)
+                List<ConnectedPeerInfo> remaining = SnapshotReadyPeers(exclude: client);
+                if (_hostElection.OnPeerDisconnected(clientId.Value, remaining, BuildElectionOptions(), out long? newHostId))
                 {
-                    long? cid = GetClientId(client);
-                    if (cid.HasValue && cid.Value == _currentHostId.Value)
-                        wasHost = true;
-                }
-
-                if (!wasHost) return;
-
-                Logger?.Info($"[StoryCoopSync] Host '{client.Username}' disconnected.");
-                _currentHostId = null;
-                _currentHostClient = null;
-                _hostExplicitlySwapped = false;
-                _lastHostState = null;
-                _lastWorldState = null;
-                _lastHostOutfit = null;
-
-                if (_config.AutoAssignFirstHost)
-                {
-                    Client nextHost = PickBestEligibleHostLocked(exclude: client);
-                    if (nextHost != null)
-                    {
-                        SetNewHostLocked(nextHost, broadcastSwapNotification: true);
-                    }
-                    else
-                    {
-                        Logger?.Info("[StoryCoopSync] No remaining ready players; waiting for next Host.");
-                    }
+                    Logger?.Info($"[GrandCoopV] Host '{client.Username}' disconnected.");
+                    BroadcastRolesLocked(newHostId, announceSwap: newHostId.HasValue);
                 }
             }
         }
 
         private void OnHostSwap(CustomEventReceivedArgs e)
         {
-            if (e.Client == null) return;
-
+            if (e?.Client == null) return;
             if (!_config.AllowLiveHostSwap)
             {
-                Logger?.Info($"[StoryCoopSync] Host swap request from '{e.Client.Username}' rejected (AllowLiveHostSwap=false)");
-                e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "Live Host Swap is disabled in server config.");
+                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "HOST_SWAP_MSG", "Live Host Swap is disabled in server config.");
                 return;
             }
 
+            int? requesterId = GetAuthoritativeClientId(e.Client);
+            if (!requesterId.HasValue) return;
+
             string action = "CLAIM";
-            if (e.Args != null && e.Args.Length >= 1 && e.Args[0] is string raw && !string.IsNullOrWhiteSpace(raw))
+            if (SafeArgs.TryGetString(e.Args, 0, out string raw, 32) && !string.IsNullOrWhiteSpace(raw))
             {
                 action = raw.Trim().ToUpperInvariant();
             }
 
             lock (_hostLock)
             {
-                EnsureValidCurrentHostLocked();
-
+                List<ConnectedPeerInfo> peers = SnapshotReadyPeers();
                 if (action == "CLAIM")
                 {
-                    if (ReferenceEquals(e.Client, _currentHostClient))
+                    if (_hostElection.CurrentHostId.HasValue && _hostElection.CurrentHostId.Value == requesterId.Value)
                     {
-                        int hostId = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
-                        e.Client.SendCustomEvent(EVT_ROLE, true, hostId);
-                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "You are already the Mission Host.");
+                        e.Client.SendCustomEvent(CoopEvents.Role, true, requesterId.Value);
+                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "HOST_SWAP_MSG", "You are already the Mission Host.");
                         return;
                     }
-
-                    _hostExplicitlySwapped = true;
-                    SetNewHostLocked(e.Client, broadcastSwapNotification: true);
+                    if (_hostElection.ClaimHost(requesterId.Value, peers))
+                    {
+                        BroadcastRolesLocked(_hostElection.CurrentHostId, announceSwap: true);
+                    }
                 }
                 else if (action == "PASS")
                 {
-                    if (!ReferenceEquals(e.Client, _currentHostClient))
+                    if (!_hostElection.CurrentHostId.HasValue || _hostElection.CurrentHostId.Value != requesterId.Value)
                     {
-                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "Only the current Host can pass the Host role.");
+                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "HOST_SWAP_MSG", "Only the current Host can pass the Host role.");
                         return;
                     }
-
-                    var ready = GetSortedReadyClients();
-                    if (ready.Count <= 1)
+                    if (_hostElection.PassHostToNext(requesterId.Value, peers, out long _))
                     {
-                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "No other ready players connected to receive Host.");
-                        return;
+                        BroadcastRolesLocked(_hostElection.CurrentHostId, announceSwap: true);
                     }
-
-                    int curIdx = -1;
-                    for (int i = 0; i < ready.Count; i++)
+                    else
                     {
-                        if (ReferenceEquals(ready[i].Value, e.Client))
-                        {
-                            curIdx = i;
-                            break;
-                        }
+                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "HOST_SWAP_MSG", "No other ready players connected to receive Host.");
                     }
-
-                    Client nextHost = null;
-                    for (int step = 1; step <= ready.Count; step++)
-                    {
-                        Client candidate = ready[(curIdx + step) % ready.Count].Value;
-                        if (!ReferenceEquals(candidate, e.Client))
-                        {
-                            nextHost = candidate;
-                            break;
-                        }
-                    }
-
-                    if (nextHost == null)
-                    {
-                        e.Client.SendCustomEvent(EVT_COOP_CMD, "HOST_SWAP_MSG", "No other ready players connected to receive Host.");
-                        return;
-                    }
-
-                    _hostExplicitlySwapped = true;
-                    SetNewHostLocked(nextHost, broadcastSwapNotification: true);
                 }
-            }
-        }
-
-        private void SendCachedHostStateToBuddy(Client client)
-        {
-            if (client == null) return;
-            if (_lastHostState != null)
-            {
-                client.SendCustomEvent(EVT_HOST_STATE, _lastHostState);
-            }
-            if (_lastWorldState != null)
-            {
-                client.SendCustomEvent(EVT_WORLD_STATE, _lastWorldState);
-            }
-            if (_lastHostOutfit != null)
-            {
-                client.SendCustomEvent(EVT_OUTFIT_SYNC, _lastHostOutfit);
             }
         }
 
         private void OnHostState(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 9)
-                return;
+            if (!IsHostClient(e?.Client) || e.Args == null || e.Args.Length < 9) return;
+            lock (_hostLock) { _lastHostState = e.Args; }
 
-            _lastHostState = e.Args;
-
-            var buddies = GetBuddies();
-            if (buddies.Count > 0)
-            {
-                API.SendCustomEvent(buddies, EVT_HOST_STATE, e.Args);
-            }
+            var partners = GetPartners();
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.HostState, e.Args);
         }
 
         private void OnBuddyWanted(CustomEventReceivedArgs e)
         {
-            if (IsHostClient(e.Client) || e.Args == null || e.Args.Length < 1)
-                return;
+            if (e?.Client == null || IsHostClient(e.Client) || e.Args == null || e.Args.Length < 1) return;
+            if (!SafeArgs.TryGetInt(e.Args, 0, out int wanted, 0, 5)) return;
 
-            var hosts = GetHosts();
-            if (hosts.Count > 0)
-            {
-                API.SendCustomEvent(hosts, EVT_BUDDY_WANTED, e.Args);
-            }
+            long? hostId;
+            lock (_hostLock) { hostId = _hostElection.CurrentHostId; }
+            Client host = hostId.HasValue ? FindClientById(hostId.Value) : null;
+            host?.SendCustomEvent(CoopEvents.BuddyWanted, wanted);
         }
 
         private void OnDialogueStart(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 3)
-                return;
-
-            Logger?.Info($"[StoryCoopSync] Dialogue sync -> block='{e.Args[0]}' root='{e.Args[1]}' speakers='{e.Args[2]}'");
-            var buddies = GetBuddies();
-            if (buddies.Count > 0)
-            {
-                API.SendCustomEvent(buddies, EVT_DIALOGUE_START, e.Args);
-            }
+            if (!IsHostClient(e?.Client) || e.Args == null || e.Args.Length < 3) return;
+            var partners = GetPartners();
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.DialogueStart, e.Args);
         }
 
         private void OnDialogueStop(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e.Client))
-                return;
-
-            var buddies = GetBuddies();
-            if (buddies.Count > 0)
-            {
-                API.SendCustomEvent(buddies, EVT_DIALOGUE_STOP);
-            }
+            if (!IsHostClient(e?.Client)) return;
+            var partners = GetPartners();
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.DialogueStop);
         }
 
         private void OnCutsceneStart(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 1)
-                return;
-
-            Logger?.Info($"[StoryCoopSync] Cutscene sync -> '{e.Args[0]}'");
-            var buddies = GetBuddies();
-            if (buddies.Count > 0)
-            {
-                API.SendCustomEvent(buddies, EVT_CUTSCENE_START, e.Args);
-            }
+            if (!IsHostClient(e?.Client) || !SafeArgs.TryGetString(e.Args, 0, out string cname, 128)) return;
+            Logger?.Info($"[GrandCoopV] Cutscene sync -> '{cname}'");
+            var partners = GetPartners();
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.CutsceneStart, cname);
         }
 
         private void OnCutsceneStop(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e.Client))
-                return;
+            if (!IsHostClient(e?.Client)) return;
+            var partners = GetPartners();
+            if (partners.Count == 0) return;
 
-            Logger?.Info("[StoryCoopSync] Cutscene stop -> buddies");
-            var buddies = GetBuddies();
-            if (buddies.Count > 0)
-            {
-                if (e.Args != null && e.Args.Length > 0)
-                {
-                    API.SendCustomEvent(buddies, EVT_CUTSCENE_STOP, e.Args);
-                }
-                else
-                {
-                    API.SendCustomEvent(buddies, EVT_CUTSCENE_STOP);
-                }
-            }
+            if (e.Args != null && e.Args.Length > 0)
+                API.SendCustomEvent(partners, CoopEvents.CutsceneStop, e.Args);
+            else
+                API.SendCustomEvent(partners, CoopEvents.CutsceneStop);
         }
 
         private void OnDebugLog(CustomEventReceivedArgs e)
         {
-            if (!_config.DebugTelemetry)
-                return;
-            if (e.Client == null || e.Args == null || e.Args.Length < 1)
-                return;
-            string role = IsHostClient(e.Client) ? "HOST" : "BUDDY";
-            string msg = e.Args[0] as string ?? "";
+            if (!_config.DebugTelemetry || e?.Client == null) return;
+            if (!SafeArgs.TryGetString(e.Args, 0, out string msg, 1024)) return;
+            string role = IsHostClient(e.Client) ? "HOST" : "PARTNER";
             Logger?.Info($"[TELEM:{role}:{e.Client.Username}] {msg}");
         }
 
         private void OnClientHello(CustomEventReceivedArgs e)
         {
-            if (e.Client == null) return;
+            if (e?.Client == null) return;
 
-            int clientScriptVer = 0;
-            string clientLoadedHash = "";
-            if (e.Args != null && e.Args.Length >= 1)
-            {
-                try { clientScriptVer = Convert.ToInt32(e.Args[0]); } catch { }
-            }
-            if (e.Args != null && e.Args.Length >= 2 && e.Args[1] is string h)
-            {
-                clientLoadedHash = h.Trim().ToUpperInvariant();
-            }
+            SafeArgs.TryGetInt(e.Args, 0, out int clientProtoVer, 0, 10000);
+            SafeArgs.TryGetString(e.Args, 1, out string rawHash, 64);
+            string clientHash = (rawHash ?? string.Empty).Trim().ToUpperInvariant();
 
-            bool isHost;
-            int hostId;
-            bool broadcasted;
+            AssignRoleAndSync(e.Client, "Client HELLO", clientProtoVer, clientHash);
 
-            lock (_hostLock)
-            {
-                broadcasted = AssignHostIfNeededLocked(e.Client);
-                isHost = ReferenceEquals(e.Client, _currentHostClient);
-                hostId = _currentHostId.HasValue ? (int)_currentHostId.Value : 0;
-            }
+            if (!_config.AutoHotReloadClient) return;
 
-            string verDesc = clientScriptVer > 0 ? $" ver={clientScriptVer}" : "";
-            string hashDesc = !string.IsNullOrEmpty(clientLoadedHash) ? $" hash={clientLoadedHash}" : "";
-            Logger?.Info($"[StoryCoopSync] Client HELLO from '{e.Client.Username}'{verDesc}{hashDesc} -> role={(isHost ? "HOST" : "BUDDY")} (hostId={hostId})");
-            if (!broadcasted)
+            byte[] pushBytes = null;
+            string pushHash = string.Empty;
+            string pushName = string.Empty;
+            lock (_hotReloadLock)
             {
-                e.Client.SendCustomEvent(EVT_ROLE, isHost, hostId);
-            }
-            if (!isHost)
-            {
-                SendCachedHostStateToBuddy(e.Client);
-            }
-
-            if (_config.AutoHotReloadClient)
-            {
-                byte[] pushBytes = null;
-                string pushHash = "";
-                string pushName = "";
-                bool shouldPush = false;
-
-                lock (_hotReloadLock)
+                bool hasBoot = string.IsNullOrEmpty(clientHash) &&
+                               string.Equals(_clientDllHash, _initialBootHash, StringComparison.OrdinalIgnoreCase);
+                if (_hasHotReloadedSinceBoot &&
+                    _clientDllBytes != null &&
+                    !string.IsNullOrEmpty(_clientDllHash) &&
+                    !hasBoot &&
+                    !string.Equals(clientHash, _clientDllHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    bool clientHasCurrentBoot = string.IsNullOrEmpty(clientLoadedHash) &&
-                        string.Equals(_clientDllHash, _initialBootHash, StringComparison.OrdinalIgnoreCase);
-
-                    if (_hasHotReloadedSinceBoot &&
-                        _clientDllBytes != null &&
-                        !string.IsNullOrEmpty(_clientDllHash) &&
-                        !clientHasCurrentBoot &&
-                        !string.Equals(clientLoadedHash, _clientDllHash, StringComparison.OrdinalIgnoreCase))
-                    {
-                        shouldPush = true;
-                        pushBytes = _clientDllBytes;
-                        pushHash = _clientDllHash;
-                        pushName = _clientDllName;
-                    }
+                    pushBytes = _clientDllBytes;
+                    pushHash = _clientDllHash;
+                    pushName = _clientDllName;
                 }
+            }
 
-                if (shouldPush)
-                {
-                    Client targetClient = e.Client;
-                    Logger?.Info($"[StoryCoopSync] Pushing hot-reloaded client DLL ({pushHash}) to newly joined '{targetClient.Username}' (had '{clientLoadedHash}')");
-                    ThreadPool.QueueUserWorkItem(_ => PushClientDllToClient(targetClient, pushBytes, pushHash, pushName));
-                }
+            if (pushBytes != null)
+            {
+                Client target = e.Client;
+                Logger?.Info($"[GrandCoopV] Pushing hot-reloaded client ({pushHash}) to '{target.Username}'");
+                _ = Task.Run(() => PushClientDllToClientAsync(target, pushBytes, pushHash, pushName));
             }
         }
 
         private void OnWorldState(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e.Client) || e.Args == null || e.Args.Length < 2)
-                return;
+            if (!IsHostClient(e?.Client) || e.Args == null || e.Args.Length < 2) return;
+            lock (_hostLock) { _lastWorldState = e.Args; }
 
-            _lastWorldState = e.Args;
-            if (_config.DebugTelemetry)
-            {
-                Logger?.Info($"[StoryCoopSync] Building/IPL world-state sync -> iplMask={e.Args[0]} propMask={e.Args[1]}");
-            }
-            var buddies = GetBuddies();
-            if (buddies.Count > 0)
-            {
-                API.SendCustomEvent(buddies, EVT_WORLD_STATE, e.Args);
-            }
+            var partners = GetPartners();
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.WorldState, e.Args);
         }
 
         private void OnMeleeSwing(CustomEventReceivedArgs e)
         {
-            if (e.Client == null || e.Args == null || e.Args.Length < 2)
-                return;
+            if (e?.Client == null || e.Args == null || e.Args.Length < 2) return;
+            int? senderId = GetAuthoritativeClientId(e.Client);
+            if (!senderId.HasValue) return;
+            if (!SafeArgs.TryGetString(e.Args, 1, out string anim, 96)) return;
+            SafeArgs.TryGetInt(e.Args, 2, out int heavy, 0, 1);
 
-            var others = new List<Client>();
-            foreach (var kv in API.GetAllClients())
-            {
-                Client c = kv.Value;
-                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
-                {
-                    others.Add(c);
-                }
-            }
-            if (others.Count > 0)
-            {
-                API.SendCustomEvent(others, EVT_MELEE_SWING, e.Args);
-            }
+            BroadcastToOtherReadyClients(e.Client, CoopEvents.MeleeSwing, senderId.Value, anim, heavy);
         }
 
         private void OnVehDamage(CustomEventReceivedArgs e)
         {
-            if (e.Client == null || e.Args == null || e.Args.Length < 6)
-                return;
-
-            var others = new List<Client>();
-            foreach (var kv in API.GetAllClients())
-            {
-                Client c = kv.Value;
-                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
-                {
-                    others.Add(c);
-                }
-            }
-            if (others.Count > 0)
-            {
-                API.SendCustomEvent(others, EVT_VEH_DAMAGE, e.Args);
-            }
+            if (e?.Client == null || e.Args == null || e.Args.Length < 6) return;
+            BroadcastToOtherReadyClients(e.Client, CoopEvents.VehDamage, e.Args);
         }
 
         private void OnOutfitSync(CustomEventReceivedArgs e)
         {
-            if (e.Client == null || e.Args == null || e.Args.Length < 4)
-                return;
-
+            if (e?.Client == null || e.Args == null || e.Args.Length < 4) return;
             if (IsHostClient(e.Client))
             {
-                _lastHostOutfit = e.Args;
+                lock (_hostLock) { _lastHostOutfit = e.Args; }
             }
-
-            var others = new List<Client>();
-            foreach (var kv in API.GetAllClients())
-            {
-                Client c = kv.Value;
-                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
-                {
-                    others.Add(c);
-                }
-            }
-            if (others.Count > 0)
-            {
-                API.SendCustomEvent(others, EVT_OUTFIT_SYNC, e.Args);
-            }
+            BroadcastToOtherReadyClients(e.Client, CoopEvents.OutfitSync, e.Args);
         }
 
         private void OnFlashlightSync(CustomEventReceivedArgs e)
         {
-            if (e.Client == null || e.Args == null || e.Args.Length < 2)
-                return;
+            if (e?.Client == null || e.Args == null || e.Args.Length < 2) return;
+            int? senderId = GetAuthoritativeClientId(e.Client);
+            if (!senderId.HasValue) return;
 
-            var others = new List<Client>();
-            foreach (var kv in API.GetAllClients())
-            {
-                Client c = kv.Value;
-                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
-                {
-                    others.Add(c);
-                }
-            }
-            if (others.Count > 0)
-            {
-                API.SendCustomEvent(others, EVT_FLASHLIGHT_SYNC, e.Args);
-            }
+            object[] stamped = (object[])e.Args.Clone();
+            stamped[0] = senderId.Value;
+            BroadcastToOtherReadyClients(e.Client, CoopEvents.FlashlightSync, stamped);
         }
 
         private void OnCoopCmd(CustomEventReceivedArgs e)
         {
-            if (e.Client == null || e.Args == null || e.Args.Length < 1) return;
-            string cmd = e.Args[0] as string ?? "";
-            Logger?.Info($"[StoryCoopSync] Co-op menu command '{cmd}' from '{e.Client.Username}'");
+            if (e?.Client == null || !SafeArgs.TryGetString(e.Args, 0, out string cmd, 160)) return;
 
-            if (cmd == "SPAWN_WINGMAN_RIDE")
+            bool senderIsHost = IsHostClient(e.Client);
+            CommandRoute route = CommandPermissions.Authorize(cmd, senderIsHost, _config.EnableDebugSnapshots);
+            if (route == CommandRoute.Reject)
             {
-                int forceW = 0;
-                if (e.Args.Length >= 2)
-                {
-                    try { forceW = Convert.ToInt32(e.Args[1]); } catch { }
-                }
+                Logger?.Warning($"[GrandCoopV] Rejected unauthorized command '{cmd}' from '{e.Client.Username}' (isHost={senderIsHost})");
+                return;
+            }
 
-                int requesterId = 0;
-                if (e.Args.Length >= 3)
+            if (route == CommandRoute.ServerLogOnly)
+            {
+                if (_config.DebugTelemetry)
                 {
-                    try { requesterId = Convert.ToInt32(e.Args[2]); } catch { }
-                }
-                if (requesterId == 0)
-                {
-                    long? cid = GetClientId(e.Client);
-                    if (cid.HasValue) requesterId = (int)cid.Value;
-                }
-
-                var hosts = GetHosts();
-                hosts.RemoveAll(h => ReferenceEquals(h, e.Client));
-                if (hosts.Count > 0)
-                {
-                    API.SendCustomEvent(hosts, EVT_COOP_CMD, cmd, forceW, requesterId);
+                    Logger?.Info($"[GrandCoopV] {cmd} from '{e.Client.Username}'");
                 }
                 return;
             }
 
-            var targets = new List<Client>();
-            foreach (var kv in API.GetAllClients())
-            {
-                Client c = kv.Value;
-                if (c != null && c.IsReady && !ReferenceEquals(c, e.Client))
-                {
-                    targets.Add(c);
-                }
-            }
-            if (targets.Count > 0)
-            {
-                API.SendCustomEvent(targets, EVT_COOP_CMD, e.Args);
-            }
-        }
+            int? senderId = GetAuthoritativeClientId(e.Client);
+            if (!senderId.HasValue) return;
 
-        private static string SanitizeFileToken(string raw, string fallback)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return fallback;
-            var sb = new System.Text.StringBuilder(raw.Length);
-            for (int i = 0; i < raw.Length && sb.Length < 40; i++)
+            if (route == CommandRoute.PartnerToHost)
             {
-                char ch = raw[i];
-                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+                SafeArgs.TryGetInt(e.Args, 1, out int forceW, 0, 1);
+                long? hostId;
+                lock (_hostLock) { hostId = _hostElection.CurrentHostId; }
+                Client host = hostId.HasValue ? FindClientById(hostId.Value) : null;
+                if (host != null && !ReferenceEquals(host, e.Client))
                 {
-                    sb.Append(ch);
+                    host.SendCustomEvent(CoopEvents.CoopCmd, cmd, forceW, senderId.Value);
                 }
+                return;
             }
-            return sb.Length > 0 ? sb.ToString() : fallback;
+
+            object[] payload = e.Args;
+            if (CommandPermissions.OverwritesSenderIdAtArg1(cmd) && e.Args.Length >= 2)
+            {
+                payload = (object[])e.Args.Clone();
+                payload[1] = senderId.Value;
+            }
+
+            if (route == CommandRoute.HostToPartners)
+            {
+                var partners = GetPartners();
+                if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.CoopCmd, payload);
+                return;
+            }
+
+            BroadcastToOtherReadyClients(e.Client, CoopEvents.CoopCmd, payload);
         }
 
         private void OnSnapshotChunk(CustomEventReceivedArgs e)
         {
-            if (e.Client == null || e.Args == null || e.Args.Length < 6) return;
-
-            string tag = SanitizeFileToken(e.Args[0] as string ?? "", DateTime.UtcNow.ToString("yyyyMMdd_HHmmss"));
-            string role = IsHostClient(e.Client) ? "HOST" : "BUDDY";
-            string safeUser = SanitizeFileToken(e.Client.Username ?? "player", "player");
-            int seqIdx = Convert.ToInt32(e.Args[1]);
-            int totalChunks = Convert.ToInt32(e.Args[2]);
-            string chunkB64 = e.Args[3] as string ?? "";
-            string stateText = e.Args[4] as string ?? "";
-            bool hasImage = Convert.ToBoolean(e.Args[5]);
-
-            if (totalChunks < 0 || totalChunks > 40) return;
-            if (hasImage && (seqIdx < 0 || seqIdx >= totalChunks)) return;
-
-            string snapDir = Path.Combine(AppContext.BaseDirectory, "snapshots");
-            try { Directory.CreateDirectory(snapDir); } catch { return; }
-
-            if (!hasImage || totalChunks == 0)
-            {
-                try
-                {
-                    string txtPath = Path.Combine(snapDir, $"{tag}_{role}_{safeUser}.txt");
-                    File.WriteAllText(txtPath, stateText ?? "");
-                    Logger?.Info($"[StoryCoopSync] Saved sync snapshot state '{Path.GetFileName(txtPath)}' (no image)");
-                }
-                catch { }
+            if (!_config.EnableDebugSnapshots || e?.Client == null || e.Args == null || e.Args.Length < 6)
                 return;
-            }
 
-            string uploadKey = $"{tag}|{safeUser}|{role}";
-            byte[] completedBytes = null;
-            string completedState = "";
+            if (!SafeArgs.TryGetString(e.Args, 0, out string rawTag, 64)) return;
+            if (!SafeArgs.TryGetInt(e.Args, 1, out int seqIdx, 0, 39)) return;
+            if (!SafeArgs.TryGetInt(e.Args, 2, out int totalChunks, 0, 40)) return;
+            if (!SafeArgs.TryGetString(e.Args, 3, out string chunkB64, 32 * 1024)) return;
+            if (!SafeArgs.TryGetString(e.Args, 4, out string stateText, 16 * 1024)) return;
+            if (!SafeArgs.TryGetBool(e.Args, 5, out bool hasImage)) return;
 
-            lock (_snapshotLock)
+            string tag = ProfileStorage.SanitizeSlug(rawTag);
+            string role = IsHostClient(e.Client) ? "HOST" : "PARTNER";
+            string safeUser = ProfileStorage.SanitizeSlug(e.Client.Username ?? "player");
+            string snapDir = Path.Combine(_paths.DataDir, "debug-snapshots");
+
+            try
             {
-                // Prune stale incomplete uploads older than 30s
-                if (_pendingSnapshots.Count > 16)
+                Directory.CreateDirectory(snapDir);
+                if (!hasImage || totalChunks == 0)
                 {
-                    var stale = new List<string>();
-                    foreach (var kv in _pendingSnapshots)
+                    ProfileStorage.WriteTextAtomically(Path.Combine(snapDir, $"{tag}_{role}_{safeUser}.txt"), stateText);
+                    EnforceSnapshotRetention(snapDir);
+                    return;
+                }
+
+                byte[] chunkBytes = Convert.FromBase64String(chunkB64);
+                string key = $"{tag}|{safeUser}|{role}";
+                byte[] completed = null;
+                string completedState = string.Empty;
+
+                lock (_snapshotLock)
+                {
+                    if (seqIdx == 0 && !string.IsNullOrEmpty(stateText))
                     {
-                        if ((DateTime.UtcNow - kv.Value.CreatedAt).TotalSeconds > 30) stale.Add(kv.Key);
+                        _snapshotStateText[key] = stateText;
                     }
-                    foreach (var k in stale) _pendingSnapshots.Remove(k);
-                }
-
-                if (!_pendingSnapshots.TryGetValue(uploadKey, out var up) || up.TotalChunks != totalChunks)
-                {
-                    up = new PendingSnapshotUpload
+                    if (_snapshotReassembler.AddChunk(key, 0, seqIdx, totalChunks, chunkBytes, string.Empty, DateTime.UtcNow, out completed))
                     {
-                        Tag = tag,
-                        Role = role,
-                        SafeUser = safeUser,
-                        TotalChunks = totalChunks,
-                        Chunks = new string[totalChunks],
-                        ReceivedChunks = 0,
-                        StateText = "",
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    _pendingSnapshots[uploadKey] = up;
-                }
-
-                if (seqIdx == 0 && !string.IsNullOrEmpty(stateText))
-                {
-                    up.StateText = stateText;
-                }
-
-                if (up.Chunks[seqIdx] == null)
-                {
-                    up.Chunks[seqIdx] = chunkB64;
-                    up.ReceivedChunks++;
-                }
-
-                if (up.ReceivedChunks >= up.TotalChunks)
-                {
-                    _pendingSnapshots.Remove(uploadKey);
-                    try
-                    {
-                        string joined = string.Concat(up.Chunks);
-                        if (joined.Length <= 720 * 1024) // ~540 KB decoded max
-                        {
-                            completedBytes = Convert.FromBase64String(joined);
-                            completedState = up.StateText;
-                        }
+                        _snapshotStateText.TryGetValue(key, out completedState);
+                        _snapshotStateText.Remove(key);
                     }
-                    catch { }
                 }
-            }
 
-            if (completedBytes != null && completedBytes.Length > 0)
-            {
-                try
+                if (completed != null && completed.Length > 0)
                 {
                     string baseName = $"{tag}_{role}_{safeUser}";
-                    string imgPath = Path.Combine(snapDir, baseName + ".jpg");
-                    string txtPath = Path.Combine(snapDir, baseName + ".txt");
-                    File.WriteAllBytes(imgPath, completedBytes);
+                    File.WriteAllBytes(Path.Combine(snapDir, baseName + ".jpg"), completed);
                     if (!string.IsNullOrEmpty(completedState))
                     {
-                        File.WriteAllText(txtPath, completedState);
+                        ProfileStorage.WriteTextAtomically(Path.Combine(snapDir, baseName + ".txt"), completedState);
                     }
-                    Logger?.Info($"[StoryCoopSync] Saved sync snapshot '{baseName}.jpg' ({completedBytes.Length / 1024} KB)");
+                    EnforceSnapshotRetention(snapDir);
+                    Logger?.Info($"[GrandCoopV] Saved debug snapshot '{baseName}.jpg' ({completed.Length / 1024} KB)");
                 }
-                catch (Exception ex)
-                {
-                    Logger?.Warning($"[StoryCoopSync] Failed writing snapshot: {ex.Message}");
-                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.Warning($"[GrandCoopV] Snapshot write failed: {ex.Message}");
+            }
+        }
+
+        private static void EnforceSnapshotRetention(string snapDir)
+        {
+            var files = new DirectoryInfo(snapDir).GetFiles()
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .ToArray();
+            for (int i = MaxStoredSnapshotFiles; i < files.Length; i++)
+            {
+                try { files[i].Delete(); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
     }

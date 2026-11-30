@@ -190,7 +190,7 @@ After the script finishes, skip to
        │       └── StoryCoopConfig.json   (from server-template/ or created on first run)
        └── Client/
            └── GrandCoopV/
-               └── GrandCoopV_Client_v1_0_3.dll
+               └── GrandCoopV_Client_v1_0_4.dll
    ```
 
 #### Step 3 — Recommended `Settings.xml` values
@@ -271,7 +271,7 @@ If something doesn't load, check these four log files in order:
 | `Grand Theft Auto V/asiloader.log` | Whether `dinput8.dll` and `ScriptHookVDotNet.asi` loaded at all. If this file is missing, BattlEye is still on or (on Linux) `WINEDLLOVERRIDES="dinput8=n,b"` is missing. |
 | `Grand Theft Auto V/ScriptHookV.log` | Whether `ScriptHookV.dll` matches your GTA V Legacy game version. |
 | `Grand Theft Auto V/ScriptHookVDotNet.log` | Whether `RageCoop.Client.dll` started. Look for `Started script RageCoop.Client.Main`. If it mentions an API version mismatch, update to the `v3.7.0` nightly build. |
-| `Grand Theft Auto V/scripts/RageCoop/Data/RageCoop.Client.log` | Whether you connected to the server and loaded `GrandCoopV_Client_v1_0_3.dll`. |
+| `Grand Theft Auto V/scripts/RageCoop/Data/RageCoop.Client.log` | Whether you connected to the server and loaded `GrandCoopV_Client_v1_0_4.dll`. |
 
 ### Common issues
 

@@ -6,6 +6,8 @@ using System.Windows.Forms;
 using GTA;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Core;
+using GrandCoopV.Protocol;
 using LemonUI;
 using LemonUI.Menus;
 using RageCoop.Client;
@@ -985,7 +987,8 @@ namespace StoryCoopSync
                 MaintainLocalFreemodeAppearance();
             }
 
-            // Auto-persist Partner's weapons + attachments + tints every 30s when loadout changes
+            // Auto-persist Partner's weapons + attachments + tints every 30s ONLY when owned weapon/attachment structure changes
+            // (never on bullet/ammo count ticks!)
             if (!_isHostRole && _roleKnown && _profileLoadedFromServer && !_pendingLocalApply &&
                 _profile != null && (now - _lastWeaponPersistCheck).TotalSeconds >= 30.0)
             {
@@ -993,7 +996,9 @@ namespace StoryCoopSync
                 if (me != null && me.Exists() && !me.IsDead && Game.Player.IsAlive)
                 {
                     string curWp = SerializeWeaponsFromPed(me);
-                    if (!string.IsNullOrEmpty(curWp) && curWp != _profile.WeaponsData)
+                    string curSig = ExtractWeaponStructureSignature(curWp);
+                    string prevSig = ExtractWeaponStructureSignature(_profile.WeaponsData);
+                    if (!string.IsNullOrEmpty(curWp) && curSig != prevSig)
                     {
                         _profile.WeaponsData = curWp;
                         SaveAndSyncProfile(false);
@@ -1040,29 +1045,46 @@ namespace StoryCoopSync
         // ============================================================
         // NATIVE E-TO-INTERACT CO-OP SHOPS (ZERO MODEL MORPHING!)
         // ============================================================
+        private static string ExtractWeaponStructureSignature(string weaponsData)
+        {
+            if (string.IsNullOrWhiteSpace(weaponsData)) return string.Empty;
+            string[] entries = weaponsData.Split('|');
+            StringBuilder sb = new StringBuilder(weaponsData.Length);
+            for (int i = 0; i < entries.Length; i++)
+            {
+                if (string.IsNullOrEmpty(entries[i])) continue;
+                string[] parts = entries[i].Split(':');
+                // Format: hash:ammo:tint:comp1,comp2 -> keep hash, tint, and components; ignore ammo
+                string h = parts.Length > 0 ? parts[0] : "";
+                string tint = parts.Length > 2 ? parts[2] : "0";
+                string comps = parts.Length > 3 ? parts[3] : "";
+                if (sb.Length > 0) sb.Append('|');
+                sb.Append(h).Append(':').Append(tint).Append(':').Append(comps);
+            }
+            return sb.ToString();
+        }
+
         private bool TrySpendShopCash(int price)
         {
             if (price <= 0) return true;
-            // On GTA Online Freemode models (mp_m_freemode_01 / mp_f_freemode_01), GTA V Story Mode's
-            // Game.Player.Money ALWAYS returns 0! Read our synced Co-op Wallet (mirrored from Host) too!
-            int localMoney = 0;
-            try { localMoney = Game.Player.Money; } catch { }
-            int coopMoney = StoryCoopSyncClient.SyncedCoopCash;
-            int available = Math.Max(localMoney, coopMoney);
-
-            if (available >= price)
+            // Partners spend exclusively from the in-memory Co-op Wallet (never mutates SP0/1/2 story saves)
+            if (!_isHostRole)
             {
-                if (localMoney >= price)
+                if (StoryCoopSyncClient.TrySpendPartnerCoopCash(price))
                 {
-                    try { Game.Player.Money = localMoney - price; } catch { }
+                    return true;
                 }
-                if (coopMoney >= price)
-                {
-                    StoryCoopSyncClient.SyncedCoopCash = coopMoney - price;
-                }
+                int available = Math.Max(0, StoryCoopSyncClient.SyncedCoopCash);
+                Notification.PostTicker("~r~Not enough co-op cash!~w~ Have ~g~$" + available + "~w~ / Need ~g~$" + price, false);
+                return false;
+            }
+
+            if (Game.Player.Money >= price)
+            {
+                Game.Player.Money -= price;
                 return true;
             }
-            Notification.PostTicker("~r~Not enough cash!~w~ Have ~g~$" + Math.Max(0, available) + "~w~ / Need ~g~$" + price, false);
+            Notification.PostTicker("~r~Not enough cash!~w~ Need ~g~$" + price, false);
             return false;
         }
 

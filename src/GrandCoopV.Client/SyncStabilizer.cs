@@ -20,8 +20,10 @@ namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient
     {
-        private const int EVT_FLASHLIGHT_SYNC = 0x53430014;
-        private const int EVT_SNAPSHOT_CHUNK = 0x53430017;
+        private const int EVT_FLASHLIGHT_SYNC = GrandCoopV.Protocol.CoopEvents.FlashlightSync;
+#if GRANDCOOP_DEVTOOLS
+        private const int EVT_SNAPSHOT_CHUNK = GrandCoopV.Protocol.CoopEvents.SnapshotChunk;
+#endif
 
         // Cached reflection handles for RageCoop.Client runtime stabilization
         private FieldInfo _mainTickedField = null;
@@ -350,12 +352,18 @@ namespace StoryCoopSync
                         // NEVER drop a Host-originated vehicle (like Host's active car!) so Host's synced ped is never voided!
                         if (!buddyInThisVeh && !isWingmanVeh)
                         {
-                            bool strayNonHostVeh = _cleanWorldEnabled &&
-                                                   !_buddyPlayingCutscene &&
-                                                   !_hostOriginatedVehIds.Contains(sv.ID) &&
-                                                   !_hostOriginatedVehHandles.Contains(v.Handle) &&
-                                                   !_buddyProtectedVehHandles.Contains(v.Handle) &&
-                                                   (me == null || !me.Exists() || me.LastVehicle == null || !me.LastVehicle.Exists() || v.Handle != me.LastVehicle.Handle);
+                            bool isLastVeh = me != null && me.Exists() && me.LastVehicle != null && me.LastVehicle.Exists() && v.Handle == me.LastVehicle.Handle;
+                            bool strayNonHostVeh = GrandCoopV.Core.DuplicateVehiclePolicy.ShouldPartnerDropStrayLocalVehicle(
+                                new GrandCoopV.Core.PartnerLocalVehicleCheck
+                                {
+                                    CleanWorldEnabled = _cleanWorldEnabled,
+                                    PartnerPlayingCutscene = _buddyPlayingCutscene,
+                                    PartnerInsideVehicle = buddyInThisVeh,
+                                    IsWingmanVehicle = isWingmanVeh,
+                                    IsHostOriginated = _hostOriginatedVehIds.Contains(sv.ID) || _hostOriginatedVehHandles.Contains(v.Handle),
+                                    IsProtectedVehicle = _buddyProtectedVehHandles.Contains(v.Handle),
+                                    IsPartnerLastVehicle = isLastVeh
+                                });
 
                             if (strayNonHostVeh)
                             {
@@ -1326,10 +1334,11 @@ namespace StoryCoopSync
             }
         }
 
+#if GRANDCOOP_DEVTOOLS
         // ============================================================
-        // OPT-IN SYNCHRONIZED VISUAL COMPARISON SNAPSHOTS (F9 / F7)
-        // Captures ONLY the focused GTA V game window (grcWindow) + entity sync state
-        // when triggered by the player or when the player explicitly opted in via F7.
+        // DEV-ONLY OPT-IN SYNCHRONIZED VISUAL COMPARISON SNAPSHOTS
+        // Compiled ONLY when GRANDCOOP_DEVTOOLS is defined; defaults OFF.
+        // Uploads strictly to the server's bounded debug-snapshots folder (never writes into GTA V install).
         // ============================================================
         private bool _allowDebugSnapshots = ReadPersistedAllowSnapshots();
         private bool _shownSnapOptInHint = false;
@@ -1342,141 +1351,17 @@ namespace StoryCoopSync
                 object v = AppDomain.CurrentDomain.GetData("StoryCoopSync_AllowDebugSnaps");
                 if (v is bool) return (bool)v;
             }
-            catch { }
-            return true;
+            catch (Exception ex)
+            {
+                API.Logger?.Warning("[GrandCoopV] ReadPersistedAllowSnapshots failed: " + ex.Message);
+            }
+            return false;
         }
 
         private static void SavePersistedAllowSnapshots(bool allow)
         {
-            try { AppDomain.CurrentDomain.SetData("StoryCoopSync_AllowDebugSnaps", allow); } catch { }
-        }
-
-        private sealed class HostPendingSnap
-        {
-            public int Total;
-            public string[] Chunks;
-            public int Received;
-            public string StateText;
-            public DateTime CreatedAt;
-        }
-        private readonly Dictionary<string, HostPendingSnap> _hostPendingSnaps = new Dictionary<string, HostPendingSnap>();
-        private readonly object _hostSnapLock = new object();
-
-        private static string GetLocalSnapshotsDir()
-        {
-            string dir = Path.Combine(Path.GetTempPath(), "GrandCoopV_Snapshots");
-            try
-            {
-                string rcDir = Path.GetDirectoryName(typeof(SyncedPed).Assembly.Location);
-                if (!string.IsNullOrEmpty(rcDir) && Directory.Exists(rcDir))
-                {
-                    dir = Path.Combine(rcDir, "Data", "Snapshots");
-                }
-                Directory.CreateDirectory(dir);
-            }
-            catch { }
-            return dir;
-        }
-
-        private static string SanitizeSnapToken(string raw, string fallback)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return fallback;
-            StringBuilder sb = new StringBuilder(raw.Length);
-            for (int i = 0; i < raw.Length && sb.Length < 36; i++)
-            {
-                char ch = raw[i];
-                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
-                {
-                    sb.Append(ch);
-                }
-            }
-            return sb.Length > 0 ? sb.ToString() : fallback;
-        }
-
-        private void HandleSnapChunkOnHost(string tag, int senderId, string role, int seqIdx, int totalChunks, string chunkB64, string stateText, bool hasImage)
-        {
-            if (!_isHost || !_running) return;
-            string safeTag = SanitizeSnapToken(tag, "snap");
-            string safeRole = SanitizeSnapToken(role, "BUDDY");
-            string safeName = "p" + Math.Abs(senderId);
-            try
-            {
-                Dictionary<int, RageCoop.Client.Player> players = API.Players;
-                if (players != null && players.ContainsKey(senderId) && players[senderId] != null && !string.IsNullOrEmpty(players[senderId].Username))
-                {
-                    safeName = SanitizeSnapToken(players[senderId].Username, safeName);
-                }
-            }
-            catch { }
-
-            string snapDir = GetLocalSnapshotsDir();
-            if (!hasImage || totalChunks <= 0)
-            {
-                try
-                {
-                    File.WriteAllText(Path.Combine(snapDir, safeTag + "_" + safeRole + "_" + safeName + ".txt"), stateText ?? "");
-                    SendDiag("SNAP_SAVED", safeTag + "_" + safeRole + "_" + safeName + " (state_only)", 0.2);
-                }
-                catch { }
-                return;
-            }
-            if (totalChunks > 40 || seqIdx < 0 || seqIdx >= totalChunks) return;
-
-            byte[] doneBytes = null;
-            string doneState = "";
-            string key = safeTag + "|" + safeRole + "|" + safeName;
-            lock (_hostSnapLock)
-            {
-                HostPendingSnap up;
-                if (!_hostPendingSnaps.TryGetValue(key, out up) || up.Total != totalChunks)
-                {
-                    up = new HostPendingSnap
-                    {
-                        Total = totalChunks,
-                        Chunks = new string[totalChunks],
-                        Received = 0,
-                        StateText = "",
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    _hostPendingSnaps[key] = up;
-                }
-                if (seqIdx == 0 && !string.IsNullOrEmpty(stateText)) up.StateText = stateText;
-                if (up.Chunks[seqIdx] == null)
-                {
-                    up.Chunks[seqIdx] = chunkB64 ?? "";
-                    up.Received++;
-                }
-                if (up.Received >= up.Total)
-                {
-                    _hostPendingSnaps.Remove(key);
-                    try
-                    {
-                        string joined = string.Concat(up.Chunks);
-                        if (joined.Length <= 720 * 1024)
-                        {
-                            doneBytes = Convert.FromBase64String(joined);
-                            doneState = up.StateText;
-                        }
-                    }
-                    catch { }
-                }
-            }
-
-            if (doneBytes != null && doneBytes.Length > 0)
-            {
-                try
-                {
-                    string baseName = safeTag + "_" + safeRole + "_" + safeName;
-                    File.WriteAllBytes(Path.Combine(snapDir, baseName + ".jpg"), doneBytes);
-                    if (!string.IsNullOrEmpty(doneState))
-                    {
-                        File.WriteAllText(Path.Combine(snapDir, baseName + ".txt"), doneState);
-                    }
-                    SendDiag("SNAP_SAVED", baseName + ".jpg (" + (doneBytes.Length / 1024) + "KB)", 0.2);
-                }
-                catch { }
-            }
+            try { AppDomain.CurrentDomain.SetData("StoryCoopSync_AllowDebugSnaps", allow); }
+            catch (Exception ex) { API.Logger?.Warning("[GrandCoopV] SavePersistedAllowSnapshots failed: " + ex.Message); }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1721,8 +1606,12 @@ namespace StoryCoopSync
                         if (totalChunks > 1) Thread.Sleep(85);
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    API.Logger?.Warning("[GrandCoopV] Snapshot upload failed: " + ex.Message);
+                }
             });
         }
+#endif
     }
 }

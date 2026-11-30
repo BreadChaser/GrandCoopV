@@ -9,6 +9,8 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Core;
+using GrandCoopV.Protocol;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
@@ -16,22 +18,23 @@ namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient : ClientScript
     {
-        private const int SCRIPT_VER = 53;
-        private const int EVT_ROLE = 0x53430001;
-        private const int EVT_HOST_STATE = 0x53430002;
-        private const int EVT_BUDDY_WANTED = 0x53430003;
-        private const int EVT_DIALOGUE_START = 0x53430004;
-        private const int EVT_DIALOGUE_STOP = 0x53430005;
-        private const int EVT_CUTSCENE_START = 0x53430006;
-        private const int EVT_CUTSCENE_STOP = 0x53430007;
-        private const int EVT_DEBUG_LOG = 0x53430008;
-        private const int EVT_HELLO = 0x53430009;
-        private const int EVT_COOP_CMD = 0x5343000A;
-        private const int EVT_WORLD_STATE = 0x5343000B;
-        private const int EVT_MELEE_SWING = 0x5343000C;
-        private const int EVT_VEH_DAMAGE = 0x5343000D;
-        private const int EVT_OUTFIT_SYNC = 0x5343000E;
-        private const int EVT_HOST_SWAP = 0x5343000F;
+        private const int SCRIPT_VER = CoopVersion.ProtocolVersion;
+        private const int EVT_ROLE = CoopEvents.Role;
+        private const int EVT_HOST_STATE = CoopEvents.HostState;
+        private const int EVT_BUDDY_WANTED = CoopEvents.BuddyWanted;
+        private const int EVT_DIALOGUE_START = CoopEvents.DialogueStart;
+        private const int EVT_DIALOGUE_STOP = CoopEvents.DialogueStop;
+        private const int EVT_CUTSCENE_START = CoopEvents.CutsceneStart;
+        private const int EVT_CUTSCENE_STOP = CoopEvents.CutsceneStop;
+        private const int EVT_DEBUG_LOG = CoopEvents.DebugLog;
+        private const int EVT_HELLO = CoopEvents.Hello;
+        private const int EVT_COOP_CMD = CoopEvents.CoopCmd;
+        private const int EVT_WORLD_STATE = CoopEvents.WorldState;
+        private const int EVT_MELEE_SWING = CoopEvents.MeleeSwing;
+        private const int EVT_VEH_DAMAGE = CoopEvents.VehDamage;
+        private const int EVT_OUTFIT_SYNC = CoopEvents.OutfitSync;
+        private const int EVT_HOST_SWAP = CoopEvents.HostSwap;
+        private const int EVT_CLIENT_HOTRELOAD = CoopEvents.ClientHotReload;
 
         private static readonly string[] SpTriggerScripts = new string[]
         {
@@ -282,7 +285,23 @@ namespace StoryCoopSync
         }
 
         internal static StoryCoopSyncClient ActiveInstance;
-        internal static int SyncedCoopCash = -1;
+        private readonly PartnerSaveGuard _partnerSaveGuard = new PartnerSaveGuard();
+        private readonly GtaPartnerSaveBackend _partnerSaveBackend = new GtaPartnerSaveBackend();
+
+        internal static int SyncedCoopCash
+        {
+            get
+            {
+                StoryCoopSyncClient inst = ActiveInstance;
+                return inst != null ? inst._partnerSaveGuard.CoopWalletCash : -1;
+            }
+        }
+
+        internal static bool TrySpendPartnerCoopCash(int price)
+        {
+            StoryCoopSyncClient inst = ActiveInstance;
+            return inst != null && inst._partnerSaveGuard.TrySpendCoopCash(price);
+        }
 
         internal static Ped ResolveRemotePlayerPed(int playerId)
         {
@@ -317,6 +336,7 @@ namespace StoryCoopSync
                 Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
                 if (!_isHost)
                 {
+                    _partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend);
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
@@ -608,6 +628,9 @@ namespace StoryCoopSync
 
                 if (_isHost)
                 {
+                    // Restore Partner's original story state if swapping from Partner -> Host
+                    _partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend);
+
                     // Restore normal GTA V spawn budgets, police dispatch & death/arrest handling (Buddy -> Host swap or initial Host)
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
@@ -665,13 +688,16 @@ namespace StoryCoopSync
                     RefreshMenuState();
                     SendTelemetry((roleChanged ? "SWAP_TO_HOST" : "INIT_HOST") + " dlgBase=" + _dialogueBase + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
                     Notification.PostTicker(
-                        "~g~Grand Coop V v1.0.3 (HOST):~w~ You are the Mission Host!\n" +
+                        "~g~Grand Coop V v" + CoopVersion.DisplayVersion + " (HOST):~w~ You are the Mission Host!\n" +
                         "~y~F7~w~=Menu | ~y~F8~w~=Wingman | ~y~F12~w~=Unfreeze",
                         false
                     );
                 }
                 else
                 {
+                    // Snapshot Partner's original story protagonist, money, and weapons so we restore them cleanly on disconnect
+                    _partnerSaveGuard.EnterPartnerSession(_partnerSaveBackend);
+
                     // Clean up any Host-side state (Host -> Buddy swap or initial Buddy)
                     RestoreHiddenCutsceneEntities();
                     _hostConvActive = false;
@@ -713,7 +739,7 @@ namespace StoryCoopSync
                     RefreshMenuState();
                     SendTelemetry((roleChanged ? "SWAP_TO_BUDDY" : "INIT_BUDDY") + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
                     Notification.PostTicker(
-                        "~g~Grand Coop V v1.0.3 (PARTNER):~w~ ~y~F6~w~=Online Character | ~y~F7~w~=Menu | ~y~F8~w~=Ride/Join Host",
+                        "~g~Grand Coop V v" + CoopVersion.DisplayVersion + " (PARTNER):~w~ ~y~F6~w~=Online Character | ~y~F7~w~=Menu | ~y~F8~w~=Ride/Join Host",
                         false
                     );
                 }
@@ -804,12 +830,10 @@ namespace StoryCoopSync
         }
 
         // ============================================================
-        // HOST: CAPTURE LIVE SCRIPTED DIALOGUE & CUTSCENES
+        // HOST: PER-FRAME CUTSCENE TRANSITIONS & 200ms DIALOGUE CAPTURE
         // ============================================================
-        private void CheckHostDialogueAndCutscene()
+        private void TickHostCutsceneState()
         {
-            // 1. Cutscene capture — use IS_CUTSCENE_PLAYING so pre-loaded cutscenes NEVER trigger early/twice!
-            // Also hide remote synced player/clones on HOST during cutscenes so Host doesn't see doubled characters either!
             bool csPlaying = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
             if (csPlaying)
             {
@@ -823,11 +847,33 @@ namespace StoryCoopSync
                     SnapshotHostPreCutsceneRemoteVehicles();
                     SyncHostLiveCutsceneOutfits(true);
                 }
-                else
-                {
-                    SyncHostLiveCutsceneOutfits(false);
-                }
                 HideSyncedEntitiesDuringCutscene();
+            }
+            else if (_hostCutsceneActive)
+            {
+                _hostCutsceneActive = false;
+                _hostCutsceneEndedAt = DateTime.UtcNow;
+                RestoreHiddenCutsceneEntities();
+                _hostCutsceneSentName = "";
+                _lastHostCutsceneOutfitSigs.Clear();
+                SendHostCutsceneStop();
+                _hostWaitControlAfterCutscene = true;
+                _hostControlRegainedAt = DateTime.MinValue;
+                ProtectHostAllyMissionVehicles();
+                GuardHostAgainstDuplicateRemoteVehicles();
+            }
+            else if (_hiddenForCutscene.Count > 0)
+            {
+                RestoreHiddenCutsceneEntities();
+            }
+        }
+
+        private void CheckHostDialogueAndCutscene()
+        {
+            // 1. Cutscene name resolution + periodic outfit sync (transitions handled per-frame in TickHostCutsceneState)
+            if (_hostCutsceneActive)
+            {
+                SyncHostLiveCutsceneOutfits(false);
 
                 if (string.IsNullOrEmpty(_hostCutsceneSentName) &&
                     (DateTime.UtcNow - _hostCutsceneStartTime).TotalSeconds <= 4.0)
@@ -845,20 +891,6 @@ namespace StoryCoopSync
                         }
                     }
                 }
-            }
-            else if (_hostCutsceneActive)
-            {
-                _hostCutsceneActive = false;
-                _hostCutsceneEndedAt = DateTime.UtcNow;
-                RestoreHiddenCutsceneEntities();
-                _hostCutsceneSentName = "";
-                _lastHostCutsceneOutfitSigs.Clear();
-                SendHostCutsceneStop();
-                _hostWaitControlAfterCutscene = true;
-                _hostControlRegainedAt = DateTime.MinValue;
-                // Frame-0 post-cutscene protection BEFORE physics ticks: shield Ron's plane / mission aircraft & purge any duplicate planes!
-                ProtectHostAllyMissionVehicles();
-                GuardHostAgainstDuplicateRemoteVehicles();
             }
 
             // 2. Mission Dialogue Audio + Subtitles capture
@@ -2202,26 +2234,31 @@ namespace StoryCoopSync
         private void OnHostStateReceived(CustomEventReceivedArgs e)
         {
             if (!_running || e.Args == null || e.Args.Length < 9) return;
-            int hostWanted = Convert.ToInt32(e.Args[0]);
-            int hostMoney = Convert.ToInt32(e.Args[1]);
-            int hostWeapon = Convert.ToInt32(e.Args[2]);
-            int hostAmmo = Convert.ToInt32(e.Args[3]);
-            bool hasObj = Convert.ToBoolean(e.Args[4]);
-            float ox = Convert.ToSingle(e.Args[5]);
-            float oy = Convert.ToSingle(e.Args[6]);
-            float oz = Convert.ToSingle(e.Args[7]);
-            bool hostMission = Convert.ToBoolean(e.Args[8]);
-            int hostArmor = e.Args.Length >= 10 ? Convert.ToInt32(e.Args[9]) : -1;
-            bool hostCutscene = e.Args.Length >= 11 && Convert.ToBoolean(e.Args[10]);
-            string encodedBlips = e.Args.Length >= 12 ? (e.Args[11] as string ?? "") : "";
-            string encodedDoors = e.Args.Length >= 13 ? (e.Args[12] as string ?? "") : "";
-            bool hasHostPos = e.Args.Length >= 16;
-            float hx = hasHostPos ? Convert.ToSingle(e.Args[13]) : 0f;
-            float hy = hasHostPos ? Convert.ToSingle(e.Args[14]) : 0f;
-            float hz = hasHostPos ? Convert.ToSingle(e.Args[15]) : 0f;
-            int hostMaxWanted = e.Args.Length >= 17 ? Convert.ToInt32(e.Args[16]) : 5;
-            int hostHpPct = e.Args.Length >= 18 ? Convert.ToInt32(e.Args[17]) : 100;
-            string hostObjHint = e.Args.Length >= 19 ? (e.Args[18] as string ?? "") : "";
+            if (!SafeArgs.TryGetInt(e.Args, 0, out int hostWanted, 0, 5)) return;
+            if (!SafeArgs.TryGetInt(e.Args, 1, out int hostMoney, -1, int.MaxValue)) return;
+            if (!SafeArgs.TryGetInt(e.Args, 2, out int hostWeapon)) return;
+            if (!SafeArgs.TryGetInt(e.Args, 3, out int hostAmmo, 0, 999999)) return;
+            if (!SafeArgs.TryGetBool(e.Args, 4, out bool hasObj)) return;
+            if (!SafeArgs.TryGetFloat(e.Args, 5, out float ox)) return;
+            if (!SafeArgs.TryGetFloat(e.Args, 6, out float oy)) return;
+            if (!SafeArgs.TryGetFloat(e.Args, 7, out float oz)) return;
+            if (!SafeArgs.TryGetBool(e.Args, 8, out bool hostMission)) return;
+
+            int hostArmor = -1;
+            SafeArgs.TryGetInt(e.Args, 9, out hostArmor, -1, 200);
+            bool hostCutscene = false;
+            SafeArgs.TryGetBool(e.Args, 10, out hostCutscene);
+            SafeArgs.TryGetString(e.Args, 11, out string encodedBlips, 4096);
+            SafeArgs.TryGetString(e.Args, 12, out string encodedDoors, 4096);
+            float hx = 0f, hy = 0f, hz = 0f;
+            bool hasHostPos = SafeArgs.TryGetFloat(e.Args, 13, out hx) &&
+                              SafeArgs.TryGetFloat(e.Args, 14, out hy) &&
+                              SafeArgs.TryGetFloat(e.Args, 15, out hz);
+            int hostMaxWanted = 5;
+            if (!SafeArgs.TryGetInt(e.Args, 16, out hostMaxWanted, 0, 5)) hostMaxWanted = 5;
+            int hostHpPct = 100;
+            if (!SafeArgs.TryGetInt(e.Args, 17, out hostHpPct, 0, 100)) hostHpPct = 100;
+            SafeArgs.TryGetString(e.Args, 18, out string hostObjHint, 256);
 
             API.QueueAction(() =>
             {
@@ -2273,26 +2310,11 @@ namespace StoryCoopSync
                     _lastAppliedHostWanted = hostWanted;
                 }
 
-                // 2. Sync Money (also update SyncedCoopCash + SP stats because GTA V returns Game.Player.Money == 0 on Freemode models!)
-                if (hostMoney >= 0)
+                // 2. Sync Co-op Wallet in mod memory ONLY (never writes SP0/1/2_TOTAL_CASH or mutates Partner story saves)
+                if (hostMoney >= 0 && hostMoney != _lastAppliedHostMoney)
                 {
-                    if (hostMoney != _lastAppliedHostMoney)
-                    {
-                        SyncedCoopCash = hostMoney;
-                        Game.Player.Money = hostMoney;
-                        try
-                        {
-                            Function.Call(Hash.STAT_SET_INT, Function.Call<int>(Hash.GET_HASH_KEY, "SP0_TOTAL_CASH"), hostMoney, true);
-                            Function.Call(Hash.STAT_SET_INT, Function.Call<int>(Hash.GET_HASH_KEY, "SP1_TOTAL_CASH"), hostMoney, true);
-                            Function.Call(Hash.STAT_SET_INT, Function.Call<int>(Hash.GET_HASH_KEY, "SP2_TOTAL_CASH"), hostMoney, true);
-                        }
-                        catch { }
-                        _lastAppliedHostMoney = hostMoney;
-                    }
-                    else if (SyncedCoopCash < 0)
-                    {
-                        SyncedCoopCash = hostMoney;
-                    }
+                    _partnerSaveGuard.UpdateSyncedHostCash(hostMoney);
+                    _lastAppliedHostMoney = hostMoney;
                 }
 
                 // 3. Sync Armor upward
@@ -2468,17 +2490,11 @@ namespace StoryCoopSync
                 API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash());
             }
 
-            // Every frame on Host: enforce clean cutscene hiding & instant restore the exact frame cutscene ends!
+            // Every frame on Host: detect cutscene start/stop BEFORE hiding or restoring entities
+            // so pre-cutscene remote vehicle snapshots and Frame-0 post-cutscene shields never race.
             if (_roleKnown && _isHost)
             {
-                if (Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
-                {
-                    HideSyncedEntitiesDuringCutscene();
-                }
-                else if (_hiddenForCutscene.Count > 0)
-                {
-                    RestoreHiddenCutsceneEntities();
-                }
+                TickHostCutsceneState();
             }
 
             if (_roleKnown && _isHost)
@@ -2931,6 +2947,18 @@ namespace StoryCoopSync
                 Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
                 if (dv == null || dv.Count == 0) return;
 
+                // Fast exit before any world scan if no remote synced vehicles exist in EntityPool
+                bool hasAnyRemoteVeh = false;
+                foreach (SyncedVehicle checkSv in dv.Values)
+                {
+                    if (checkSv != null && !checkSv.IsLocal && checkSv.MainVehicle != null && checkSv.MainVehicle.Exists())
+                    {
+                        hasAnyRemoteVeh = true;
+                        break;
+                    }
+                }
+                if (!hasAnyRemoteVeh) return;
+
                 Ped me = Game.Player.Character;
                 if (me == null || !me.Exists()) return;
                 Vehicle myVeh = me.IsInVehicle() ? me.CurrentVehicle : null;
@@ -3078,13 +3106,20 @@ namespace StoryCoopSync
                             "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
                             sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, peerDrivingOrAtVeh ? 1 : 0, isWingman ? 1 : 0), 5.0);
 
-                        // Delete ONLY truly stationary, completely empty overlapping clones (NEVER a moving or occupied car!),
-                        // EXCEPT within 6s after a cutscene ends where a same-model duplicate aircraft (like Buddy's cutscene Cuban 800)
-                        // must ALWAYS be purged immediately even if Buddy's ped happens to stand nearby!
-                        bool exactOverlapAnyModel = dist < 1.5f;
-                        bool postCsDupAircraft = postCutsceneWindow && sameModel && (rv.IsPlane || rv.IsHelicopter) &&
-                                                 dist < dupRad && !hasRemotePlayer && !isWingman;
-                        if (postCsDupAircraft || (!peerDrivingOrAtVeh && !hasAnyOccupant && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel)))
+                        bool shouldPurge = DuplicateVehiclePolicy.ShouldHostPurgeRemoteVehicle(new HostRemoteVehicleCheck
+                        {
+                            IsWingman = isWingman,
+                            IsCutsceneSpawnedClone = false,
+                            InPostCutsceneWindow = postCutsceneWindow,
+                            SameModelAsMissionVehicle = sameModel,
+                            IsAircraft = rv.IsPlane || rv.IsHelicopter,
+                            HasRemotePlayerSeated = hasRemotePlayer,
+                            PeerNearOrMoving = peerDrivingOrAtVeh,
+                            HasAnyOccupant = hasAnyOccupant,
+                            DistanceToMissionVehicle = dist,
+                            DuplicateRadius = dupRad
+                        });
+                        if (shouldPurge)
                         {
                             int killedId = sv.ID;
                             int killedModel = rv.Model.Hash;
@@ -3356,7 +3391,6 @@ namespace StoryCoopSync
 
             int wanted = Game.Player.WantedLevel;
             int money = Game.Player.Money;
-            SyncedCoopCash = money;
             int armor = me.Armor;
             int weaponHash = (int)me.Weapons.Current.Hash;
             int ammo = me.Weapons.Current.Ammo;
@@ -3864,11 +3898,7 @@ namespace StoryCoopSync
             {
                 RequestCoopRideOrJoinHost();
             }
-            else if (e.KeyCode == Keys.F9)
-            {
-                RequestSyncedDebugSnapshotPair();
-            }
-            else if (e.KeyCode == Keys.F10)
+            else if (e.KeyCode == Keys.F10 && e.Shift)
             {
                 KillSelfForRetry();
             }

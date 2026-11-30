@@ -1,11 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../Version.props" />
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <AssemblyName>GrandCoopV.Client</AssemblyName>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>GrandCoopV_Client_$(GrandCoopDllSuffix)</AssemblyName>
     <RootNamespace>StoryCoopSync</RootNamespace>
     <LangVersion>latest</LangVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../GrandCoopV.Protocol/*.cs" Link="Shared/Protocol/%(Filename)%(Extension)" />
+    <Compile Include="../GrandCoopV.Core/*.cs" Link="Shared/Core/%(Filename)%(Extension)" />
+  </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />

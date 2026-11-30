@@ -74,7 +74,7 @@ All screenshots were taken in-game.
   the real in-engine cutscene for every Partner
 - **Story dialogue and subtitles**: reads active GTA V conversation lines and
   plays the native voice lines and subtitles on Partners' clients
-- **Interiors and IPLs**: tracks over 1,700 story IPLs and loads or unloads
+- **Interiors and IPLs**: tracks 233 curated story IPLs and loads or unloads
   them on Partners as the Host moves through mission interiors and heist spots
 - **Doors and gates**: syncs door lock states and open ratios around the Host so
   Partners never get stuck behind closed mission doors
@@ -99,18 +99,17 @@ All screenshots were taken in-game.
 **Menus, sync stability, and getting around**
 - **Mouse and keyboard UI**: both menus (`F7` Co-op Menu and `F6` Character
   Studio) are built on LemonUI to match RAGECOOP-V's own interface
-- **Built-in sync stabilizer**: eliminates RAGECOOP-V parked-vehicle launch
+- **Built-in sync stabilizer**: mitigates RAGECOOP-V parked-vehicle launch
   spikes, high-beam headlight and brake-light strobing, remote weapon and
-  tactical flashlight flickering (plus synced flashlight toggles), and premature
-  high-FPS or Clean World vehicle despawning
-- **One-button ride along (`F8`)**: unlocks and hops reliably into an open seat
+  tactical flashlight flickering (plus synced flashlight toggles and attachments),
+  bicycle/bike seat drops, and premature high-FPS or Clean World vehicle despawning
+- **One-button ride along (`F8`)**: unlocks and hops into an open seat
   in the Host's vehicle; if the vehicle is full, the Host spawns a stationary,
-  synced Wingman ride with safe spawn clearance that seats you automatically
-  (tracked per player for 3+ player sessions)
-- **Zero-restart live hot-reload**: drop an updated `GrandCoopV_Client_*.dll`
-  into `Resources/Client/GrandCoopV/` while the server is running and every
-  connected player (plus late joiners) updates and reloads in place in under 2
-  seconds — no server restart, no GTA V restart, and no disconnect
+  synced Wingman ride with clearance checks that seats you automatically
+- **Optional live client hot-reload (dev flag)**: when `AutoHotReloadClient` is
+  explicitly enabled in `StoryCoopConfig.json`, updating the configured client
+  DLL pushes a validated live reload to connected players without restarting the
+  server (off by default in release configs)
 - **Quick travel**: teleport to the Host, summon all Partners, or warp straight
   to the Host's active objective from `F7`
 
@@ -163,8 +162,8 @@ official GitHub releases directly — no third-party binaries bundled.
 1. Download the latest release zip from
    [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
 2. Extract `Resources/` directly into your RAGECOOP-V server folder so you have:
-   - `Resources/Server/GrandCoopV/GrandCoopV.Server.dll`
-   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_3.dll`
+   - `Resources/Server/GrandCoopV/GrandCoopV.Server.dll` (plus `GrandCoopV.Core.dll` and `GrandCoopV.Protocol.dll`)
+   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_4.dll`
 3. Copy [`server-template/Settings.xml`](server-template/Settings.xml) into your
    server folder (or verify `<AnnounceSelf>false</AnnounceSelf>`,
    `<KickGodMode>false</KickGodMode>`, and `<KickSpamming>false</KickSpamming>`
@@ -194,11 +193,14 @@ connect, and the server sends Grand Coop V automatically.
 | `PreferLocalhostHost` | `true` | Prefer a client connecting from `127.0.0.1` when choosing the initial Host. |
 | `AutoAssignFirstHost` | `true` | Assign the first player who joins as Host, and promote the next player if the Host leaves. |
 | `AllowLiveHostSwap` | `true` | Allow players to claim or pass the Host role live from the `F7` menu. |
-| `AutoHotReloadClient` | `true` | Watch `Resources/Client/GrandCoopV/` for updated client DLLs and push live zero-restart hot-reloads to connected players (and late joiners) without restarting `RageCoop.Server`. |
+| `AutoHotReloadClient` | `false` | Optional developer feature: watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_4.dll`) and push validated live reloads without restarting `RageCoop.Server`. |
+| `ClientDllName` | `""` | Explicit client DLL filename for hot-reload. Leave empty to use the canonical versioned client DLL. |
+| `EnableDebugSnapshots` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): store bounded side-by-side sync diagnostics under `<DataFolder>/debug-snapshots/` (max 40 files). |
 | `DebugTelemetry` | `false` | Print verbose `[TELEM:*]` sync logs to the server console for troubleshooting. |
 
-Saved player character profiles are stored in
-`Resources/Server/GrandCoopV/profiles/<username>.json`.
+Saved player character profiles are stored atomically in the resource's data folder
+(`Resources/Server/GrandCoopV/profiles/<slug>_<hash>.json`), with automatic
+one-time migration from legacy `StoryCoopSync/profiles/` folders.
 
 ## Controls
 
@@ -208,6 +210,9 @@ Saved player character profiles are stored in
 | `F6` | Open or close the GTA Online Character Studio (Co-op Partners only; mouse + keyboard) |
 | `F8` | Hop into an open seat in the Host's vehicle, or request a synced Wingman ride |
 | `F9` | RAGECOOP-V's built-in connection menu |
+| `Shift+F10` | Kill self to trigger Mission Failed / checkpoint retry if soft-locked |
+| `F11` | Teleport to the Host / connected buddy |
+| `F12` | Emergency unfreeze / restore player control |
 | `Arrow keys` / `Enter` / `Backspace` | Navigate menus, confirm, or go back |
 | `Mouse` | Point, scroll, left-click to select, right-click to go back |
 
@@ -260,22 +265,31 @@ Protagonist automatically and restores your saved Online character whenever you
 switch back to Partner.
 
 **Will this overwrite my Story Mode saves?**
-No. Grand Coop V never modifies your save files. The Host plays from their own
-GTA V save as usual; Partners stay in Clean World so their local story progress
-isn't disrupted.
+Grand Coop V never writes Story Mode cash stats (`SP0/1/2_TOTAL_CASH`) for
+Partners — co-op shop cash is tracked purely in memory, and `PartnerSaveGuard`
+snapshots each Partner's original protagonist model, cash, and weapons on join
+and restores them on disconnect or Host swap. Because GTA V's built-in autosave
+can still run if a session crashes unexpectedly, keeping a manual backup save
+slot is still recommended.
 
 **Can we switch whose save file we're playing on without restarting the server?**
 Yes. Open `F7` and pick **Claim Host Role (Use My Save)** as a Partner, or
 **Pass Host To Next Player** as the Host.
 
 **Where are my GTA Online character outfits saved?**
-On the server under `Resources/Server/GrandCoopV/profiles/<username>.json`.
+On the server in the resource's data folder (`Resources/Server/GrandCoopV/profiles/<slug>_<hash>.json`).
 Whenever you reconnect with the same RAGECOOP-V username, your character loads
 automatically and syncs to everyone else.
 
+## Architecture and verification
+
+- Code map and layer rules: [docs/architecture.md](docs/architecture.md)
+- Recorded 2-player live playtest verification: [docs/verification/v1.0.4.md](docs/verification/v1.0.4.md)
+- Automated test & invariant check script: `bash scripts/check.sh`
+
 ## Building from source
 
-Server builds target `.NET 6.0` (Docker or local `dotnet` SDK) against
+Server and test builds target `.NET 6.0` (Docker or local `dotnet` SDK) against
 `RageCoop.Server.dll` and `RageCoop.Core.dll`. Client builds target
 `.NET Framework 4.8` against `ScriptHookVDotNet3.dll`, `RageCoop.Client.dll`,
 `RageCoop.Core.dll`, and `LemonUI.SHVDN3.dll`.
@@ -290,9 +304,11 @@ LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
 ./build.sh
 ```
 
-The packaged resource lands in `dist/GrandCoopV-v1_0_3.zip`. On Windows, you can
-also open `src/GrandCoopV.Server/GrandCoopV.Server.csproj` and
-`src/GrandCoopV.Client/GrandCoopV.Client.csproj` directly with `dotnet build`
+The packaged resource lands in `dist/GrandCoopV-v1_0_4.zip` (versioned from
+`Version.props`). On Windows, you can also open
+`src/GrandCoopV.Server/GrandCoopV.Server.csproj`,
+`src/GrandCoopV.Client/GrandCoopV.Client.csproj`, and
+`tests/GrandCoopV.Tests/GrandCoopV.Tests.csproj` directly with `dotnet build`
 or Visual Studio.
 
 ## Credits and license

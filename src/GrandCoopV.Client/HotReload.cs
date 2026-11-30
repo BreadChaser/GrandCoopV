@@ -1,16 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Security.Cryptography;
-using System.Text;
 using GTA.UI;
+using GrandCoopV.Core;
+using GrandCoopV.Protocol;
 using RageCoop.Client.Scripting;
 
 namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient
     {
-        private const int EVT_CLIENT_HOTRELOAD = 0x53430016;
         private const string APPDOMAIN_ACTIVE_GEN_KEY = "StoryCoopSync_ActiveGen";
         private const string APPDOMAIN_LOADED_HASH_KEY = "StoryCoopSync_LoadedHash";
         private const string APPDOMAIN_LOADED_ASM_KEY = "StoryCoopSync_LoadedAsm";
@@ -18,19 +17,8 @@ namespace StoryCoopSync
         private int _myGen = 0;
         private volatile bool _hotReloadInProgress = false;
         private readonly object _hotReloadRxLock = new object();
-        private readonly Dictionary<string, PendingHotReload> _pendingHotReloads =
-            new Dictionary<string, PendingHotReload>(StringComparer.OrdinalIgnoreCase);
-
-        private sealed class PendingHotReload
-        {
-            public string Hash;
-            public string DllName;
-            public int TotalBytes;
-            public int TotalChunks;
-            public byte[][] Chunks;
-            public int ReceivedCount;
-            public DateTime StartedAt;
-        }
+        private readonly ChunkReassembler _hotReloadReassembler =
+            new ChunkReassembler(maxTotalBytes: 16 * 1024 * 1024, maxChunks: 1024, maxConcurrentBuffers: 4, expirySeconds: 60);
 
         private static int BumpActiveGen()
         {
@@ -44,7 +32,10 @@ namespace StoryCoopSync
                 }
                 AppDomain.CurrentDomain.SetData(APPDOMAIN_ACTIVE_GEN_KEY, nextGen);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                API.Logger?.Warning("[GrandCoopV] BumpActiveGen failed: " + ex.Message);
+            }
             return nextGen;
         }
 
@@ -63,7 +54,10 @@ namespace StoryCoopSync
                     return true;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                API.Logger?.Warning("[GrandCoopV] IsSuperseded check failed: " + ex.Message);
+            }
             return false;
         }
 
@@ -75,11 +69,14 @@ namespace StoryCoopSync
                 if (ReferenceEquals(loadedAsm, typeof(StoryCoopSyncClient).Assembly))
                 {
                     string h = AppDomain.CurrentDomain.GetData(APPDOMAIN_LOADED_HASH_KEY) as string;
-                    return h ?? "";
+                    return h ?? string.Empty;
                 }
             }
-            catch { }
-            return "";
+            catch (Exception ex)
+            {
+                API.Logger?.Warning("[GrandCoopV] GetLoadedClientHash failed: " + ex.Message);
+            }
+            return string.Empty;
         }
 
         public static void UnregisterScriptHandlersFromRageCoop(Type scriptType)
@@ -125,20 +122,9 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
-        }
-
-        private static string ComputeShortSha256Hex(byte[] data)
-        {
-            using (SHA256 sha = SHA256.Create())
+            catch (Exception ex)
             {
-                byte[] digest = sha.ComputeHash(data);
-                StringBuilder sb = new StringBuilder(16);
-                for (int i = 0; i < 8 && i < digest.Length; i++)
-                {
-                    sb.Append(digest[i].ToString("X2"));
-                }
-                return sb.ToString();
+                API.Logger?.Warning("[GrandCoopV] Failed unregistering handlers: " + ex.Message);
             }
         }
 
@@ -147,106 +133,37 @@ namespace StoryCoopSync
             if (!_running || IsSuperseded() || _hotReloadInProgress) return;
             if (e == null || e.Args == null || e.Args.Length < 5) return;
 
-            string hash = e.Args[0] as string;
-            if (string.IsNullOrEmpty(hash)) return;
-            hash = hash.Trim().ToUpperInvariant();
+            if (!SafeArgs.TryGetString(e.Args, 0, out string rawHash, 64) || string.IsNullOrWhiteSpace(rawHash)) return;
+            string hash = rawHash.Trim().ToUpperInvariant();
+            if (string.Equals(hash, GetLoadedClientHash(), StringComparison.OrdinalIgnoreCase)) return;
 
-            if (string.Equals(hash, GetLoadedClientHash(), StringComparison.OrdinalIgnoreCase))
-                return;
+            if (!SafeArgs.TryGetInt(e.Args, 1, out int totalBytes, 1, 16 * 1024 * 1024)) return;
+            if (!SafeArgs.TryGetInt(e.Args, 2, out int chunkIdx, 0, 1023)) return;
+            if (!SafeArgs.TryGetInt(e.Args, 3, out int totalChunks, 1, 1024)) return;
+            if (!SafeArgs.TryGetString(e.Args, 4, out string b64Chunk, 64 * 1024) || string.IsNullOrEmpty(b64Chunk)) return;
 
-            int totalBytes;
-            int chunkIdx;
-            int totalChunks;
-            try
-            {
-                totalBytes = Convert.ToInt32(e.Args[1]);
-                chunkIdx = Convert.ToInt32(e.Args[2]);
-                totalChunks = Convert.ToInt32(e.Args[3]);
-            }
-            catch
-            {
-                return;
-            }
-
-            string b64Chunk = e.Args[4] as string;
-            string dllName = (e.Args.Length >= 6 ? e.Args[5] as string : null) ?? "GrandCoopV_Client.dll";
-
-            if (totalBytes <= 0 || totalBytes > 16 * 1024 * 1024) return;
-            if (totalChunks <= 0 || totalChunks > 1024) return;
-            if (chunkIdx < 0 || chunkIdx >= totalChunks) return;
-            if (string.IsNullOrEmpty(b64Chunk)) return;
+            SafeArgs.TryGetString(e.Args, 5, out string dllName, 128);
+            if (string.IsNullOrWhiteSpace(dllName)) dllName = "GrandCoopV_Client.dll";
 
             byte[] chunkBytes;
             try
             {
                 chunkBytes = Convert.FromBase64String(b64Chunk);
             }
-            catch
+            catch (FormatException ex)
             {
+                API.Logger?.Warning("[GrandCoopV] Invalid base64 hot-reload chunk: " + ex.Message);
                 return;
             }
 
-            byte[] assembled = null;
+            byte[] assembled;
             lock (_hotReloadRxLock)
             {
                 if (_hotReloadInProgress) return;
-
-                if (_pendingHotReloads.Count >= 4 && !_pendingHotReloads.ContainsKey(hash))
-                {
-                    _pendingHotReloads.Clear();
-                }
-
-                PendingHotReload pending;
-                if (!_pendingHotReloads.TryGetValue(hash, out pending) ||
-                    pending.TotalBytes != totalBytes ||
-                    pending.TotalChunks != totalChunks)
-                {
-                    pending = new PendingHotReload
-                    {
-                        Hash = hash,
-                        DllName = dllName,
-                        TotalBytes = totalBytes,
-                        TotalChunks = totalChunks,
-                        Chunks = new byte[totalChunks][],
-                        ReceivedCount = 0,
-                        StartedAt = DateTime.UtcNow
-                    };
-                    _pendingHotReloads[hash] = pending;
-                }
-
-                if (pending.Chunks[chunkIdx] == null)
-                {
-                    pending.Chunks[chunkIdx] = chunkBytes;
-                    pending.ReceivedCount++;
-                }
-
-                if (pending.ReceivedCount < pending.TotalChunks)
-                    return;
-
-                _pendingHotReloads.Remove(hash);
-
-                int offset = 0;
-                assembled = new byte[totalBytes];
-                for (int i = 0; i < pending.TotalChunks; i++)
-                {
-                    byte[] c = pending.Chunks[i];
-                    if (c == null || offset + c.Length > totalBytes)
-                    {
-                        return;
-                    }
-                    Buffer.BlockCopy(c, 0, assembled, offset, c.Length);
-                    offset += c.Length;
-                }
-
-                if (offset != totalBytes)
-                    return;
-
-                string computedHash = ComputeShortSha256Hex(assembled);
-                if (!string.Equals(computedHash, hash, StringComparison.OrdinalIgnoreCase))
+                if (!_hotReloadReassembler.AddChunk(hash, totalBytes, chunkIdx, totalChunks, chunkBytes, hash, DateTime.UtcNow, out assembled))
                 {
                     return;
                 }
-
                 _hotReloadInProgress = true;
             }
 
@@ -269,26 +186,9 @@ namespace StoryCoopSync
                 ClientResource resRef = CurrentResource;
                 Assembly oldAsm = typeof(StoryCoopSyncClient).Assembly;
 
-                // 1. Stop previous Character Studio instance and unregister its handlers
-                try
-                {
-                    Action stopStudio = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_StopAction") as Action;
-                    if (stopStudio != null)
-                    {
-                        stopStudio();
-                    }
-                }
-                catch { }
-
-                // 2. Stop this StoryCoopSyncClient instance (closes menus, clears blips, detaches ticks/handlers)
-                this.OnStop();
-
-                // 3. Load the new client assembly directly from memory
+                // 1. Validate, load, and instantiate the replacement assembly BEFORE stopping the live client!
+                //    If loading or reflection fails, the current client stays running cleanly.
                 Assembly newAsm = Assembly.Load(dllBytes);
-                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_ASM_KEY, newAsm);
-                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_HASH_KEY, hash);
-
-                // 4. Instantiate and start every ClientScript in the newly loaded assembly
                 Type[] types = newAsm.GetTypes();
                 List<ClientScript> newScripts = new List<ClientScript>();
                 PropertyInfo curResProp = typeof(ClientScript).GetProperty(
@@ -306,22 +206,41 @@ namespace StoryCoopSync
 
                     if (curResProp != null && resRef != null)
                     {
-                        try { curResProp.SetValue(script, resRef, null); } catch { }
+                        curResProp.SetValue(script, resRef, null);
                     }
                     newScripts.Add(script);
                 }
 
+                if (newScripts.Count == 0)
+                {
+                    _hotReloadInProgress = false;
+                    Notification.PostTicker("~r~Grand Coop V:~w~ Hot-reload rejected (no ClientScript found in " + dllName + ").", false);
+                    return;
+                }
+
+                // 2. Replacement assembly is verified and instantiated -> now cleanly stop the old scripts
+                try
+                {
+                    Action stopStudio = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_StopAction") as Action;
+                    if (stopStudio != null) stopStudio();
+                }
+                catch (Exception ex)
+                {
+                    API.Logger?.Warning("[GrandCoopV] Error stopping previous Character Studio: " + ex.Message);
+                }
+
+                this.OnStop();
+
+                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_ASM_KEY, newAsm);
+                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_HASH_KEY, hash);
+
                 if (resRef != null && resRef.Scripts != null)
                 {
-                    try
+                    resRef.Scripts.RemoveAll(s => s != null && s.GetType().Assembly == oldAsm);
+                    for (int i = 0; i < newScripts.Count; i++)
                     {
-                        resRef.Scripts.RemoveAll(s => s != null && s.GetType().Assembly == oldAsm);
-                        for (int i = 0; i < newScripts.Count; i++)
-                        {
-                            resRef.Scripts.Add(newScripts[i]);
-                        }
+                        resRef.Scripts.Add(newScripts[i]);
                     }
-                    catch { }
                 }
 
                 for (int i = 0; i < newScripts.Count; i++)
@@ -329,16 +248,13 @@ namespace StoryCoopSync
                     newScripts[i].OnStart();
                 }
 
-                Notification.PostTicker("~g~Grand Coop V:~w~ Hot-reloaded client live! (zero restart)", false);
+                Notification.PostTicker("~g~Grand Coop V:~w~ Hot-reloaded client live (" + CoopVersion.DisplayVersion + ")", false);
             }
             catch (Exception ex)
             {
                 _hotReloadInProgress = false;
-                try
-                {
-                    Notification.PostTicker("~r~Grand Coop V:~w~ Hot-reload failed: " + ex.Message, false);
-                }
-                catch { }
+                API.Logger?.Error("[GrandCoopV] Live hot-reload failed (kept previous client active): " + ex.Message);
+                Notification.PostTicker("~r~Grand Coop V:~w~ Hot-reload failed: " + ex.Message, false);
             }
         }
     }

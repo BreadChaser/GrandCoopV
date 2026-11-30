@@ -1,8 +1,11 @@
 {
+  "SchemaVersion": 2,
   "HostUsername": "",
   "PreferLocalhostHost": true,
   "AutoAssignFirstHost": true,
   "AllowLiveHostSwap": true,
-  "AutoHotReloadClient": true,
+  "AutoHotReloadClient": false,
+  "ClientDllName": "",
+  "EnableDebugSnapshots": false,
   "DebugTelemetry": false
 }

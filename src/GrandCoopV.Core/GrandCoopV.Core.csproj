@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../Version.props" />
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>GrandCoopV.Core</AssemblyName>
+    <RootNamespace>GrandCoopV.Core</RootNamespace>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../GrandCoopV.Protocol/GrandCoopV.Protocol.csproj" />
+  </ItemGroup>
+</Project>

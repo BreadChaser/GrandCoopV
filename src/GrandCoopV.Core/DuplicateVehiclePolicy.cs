@@ -1,0 +1,57 @@
+namespace GrandCoopV.Core
+{
+    public sealed class HostRemoteVehicleCheck
+    {
+        public bool IsWingman { get; set; }
+        public bool IsCutsceneSpawnedClone { get; set; }
+        public bool InPostCutsceneWindow { get; set; }
+        public bool SameModelAsMissionVehicle { get; set; }
+        public bool IsAircraft { get; set; }
+        public bool HasRemotePlayerSeated { get; set; }
+        public bool PeerNearOrMoving { get; set; }
+        public bool HasAnyOccupant { get; set; }
+        public float DistanceToMissionVehicle { get; set; }
+        public float DuplicateRadius { get; set; }
+    }
+
+    public sealed class PartnerLocalVehicleCheck
+    {
+        public bool CleanWorldEnabled { get; set; }
+        public bool PartnerPlayingCutscene { get; set; }
+        public bool PartnerInsideVehicle { get; set; }
+        public bool IsWingmanVehicle { get; set; }
+        public bool IsHostOriginated { get; set; }
+        public bool IsProtectedVehicle { get; set; }
+        public bool IsPartnerLastVehicle { get; set; }
+    }
+
+    public static class DuplicateVehiclePolicy
+    {
+        public static bool ShouldHostPurgeRemoteVehicle(HostRemoteVehicleCheck c)
+        {
+            if (c == null || c.IsWingman) return false;
+
+            if (c.InPostCutsceneWindow && c.IsCutsceneSpawnedClone)
+                return true;
+
+            if (c.InPostCutsceneWindow && c.SameModelAsMissionVehicle && c.IsAircraft &&
+                c.DistanceToMissionVehicle < c.DuplicateRadius && !c.HasRemotePlayerSeated)
+                return true;
+
+            if (c.PeerNearOrMoving || c.HasAnyOccupant)
+                return false;
+
+            bool exactOverlap = c.DistanceToMissionVehicle < 1.5f;
+            return (c.SameModelAsMissionVehicle && c.DistanceToMissionVehicle < c.DuplicateRadius) || exactOverlap;
+        }
+
+        public static bool ShouldPartnerDropStrayLocalVehicle(PartnerLocalVehicleCheck c)
+        {
+            if (c == null) return false;
+            if (!c.CleanWorldEnabled || c.PartnerPlayingCutscene) return false;
+            if (c.PartnerInsideVehicle || c.IsWingmanVehicle) return false;
+            if (c.IsHostOriginated || c.IsProtectedVehicle || c.IsPartnerLastVehicle) return false;
+            return true;
+        }
+    }
+}
