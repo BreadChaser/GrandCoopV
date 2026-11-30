@@ -38,6 +38,21 @@ namespace StoryCoopSync
         private const int EVT_HOST_SWAP = 0x5343000F;
         private const int EVT_FLASHLIGHT_SYNC = 0x53430014;
         private const int EVT_CLIENT_HOTRELOAD = 0x53430016;
+        private const int EVT_SNAPSHOT_CHUNK = 0x53430017;
+
+        private sealed class PendingSnapshotUpload
+        {
+            public string Tag = "";
+            public string Role = "";
+            public string SafeUser = "";
+            public int TotalChunks = 0;
+            public string[] Chunks = Array.Empty<string>();
+            public int ReceivedChunks = 0;
+            public string StateText = "";
+            public DateTime CreatedAt = DateTime.UtcNow;
+        }
+        private readonly Dictionary<string, PendingSnapshotUpload> _pendingSnapshots = new Dictionary<string, PendingSnapshotUpload>();
+        private readonly object _snapshotLock = new object();
 
         private const int HOTRELOAD_CHUNK_SIZE = 24 * 1024;
         private const int HOTRELOAD_POLL_MS = 2000;
@@ -84,6 +99,7 @@ namespace StoryCoopSync
             API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSync);
             API.RegisterCustomEventHandler(EVT_HOST_SWAP, OnHostSwap);
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSync);
+            API.RegisterCustomEventHandler(EVT_SNAPSHOT_CHUNK, OnSnapshotChunk);
 
             InitClientHotReloadWatcher();
 
@@ -1096,6 +1112,134 @@ namespace StoryCoopSync
             if (targets.Count > 0)
             {
                 API.SendCustomEvent(targets, EVT_COOP_CMD, e.Args);
+            }
+        }
+
+        private static string SanitizeFileToken(string raw, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+            var sb = new System.Text.StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length && sb.Length < 40; i++)
+            {
+                char ch = raw[i];
+                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+                {
+                    sb.Append(ch);
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : fallback;
+        }
+
+        private void OnSnapshotChunk(CustomEventReceivedArgs e)
+        {
+            if (e.Client == null || e.Args == null || e.Args.Length < 6) return;
+
+            string tag = SanitizeFileToken(e.Args[0] as string ?? "", DateTime.UtcNow.ToString("yyyyMMdd_HHmmss"));
+            string role = IsHostClient(e.Client) ? "HOST" : "BUDDY";
+            string safeUser = SanitizeFileToken(e.Client.Username ?? "player", "player");
+            int seqIdx = Convert.ToInt32(e.Args[1]);
+            int totalChunks = Convert.ToInt32(e.Args[2]);
+            string chunkB64 = e.Args[3] as string ?? "";
+            string stateText = e.Args[4] as string ?? "";
+            bool hasImage = Convert.ToBoolean(e.Args[5]);
+
+            if (totalChunks < 0 || totalChunks > 40) return;
+            if (hasImage && (seqIdx < 0 || seqIdx >= totalChunks)) return;
+
+            string snapDir = Path.Combine(AppContext.BaseDirectory, "snapshots");
+            try { Directory.CreateDirectory(snapDir); } catch { return; }
+
+            if (!hasImage || totalChunks == 0)
+            {
+                try
+                {
+                    string txtPath = Path.Combine(snapDir, $"{tag}_{role}_{safeUser}.txt");
+                    File.WriteAllText(txtPath, stateText ?? "");
+                    Logger?.Info($"[StoryCoopSync] Saved sync snapshot state '{Path.GetFileName(txtPath)}' (no image)");
+                }
+                catch { }
+                return;
+            }
+
+            string uploadKey = $"{tag}|{safeUser}|{role}";
+            byte[] completedBytes = null;
+            string completedState = "";
+
+            lock (_snapshotLock)
+            {
+                // Prune stale incomplete uploads older than 30s
+                if (_pendingSnapshots.Count > 16)
+                {
+                    var stale = new List<string>();
+                    foreach (var kv in _pendingSnapshots)
+                    {
+                        if ((DateTime.UtcNow - kv.Value.CreatedAt).TotalSeconds > 30) stale.Add(kv.Key);
+                    }
+                    foreach (var k in stale) _pendingSnapshots.Remove(k);
+                }
+
+                if (!_pendingSnapshots.TryGetValue(uploadKey, out var up) || up.TotalChunks != totalChunks)
+                {
+                    up = new PendingSnapshotUpload
+                    {
+                        Tag = tag,
+                        Role = role,
+                        SafeUser = safeUser,
+                        TotalChunks = totalChunks,
+                        Chunks = new string[totalChunks],
+                        ReceivedChunks = 0,
+                        StateText = "",
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _pendingSnapshots[uploadKey] = up;
+                }
+
+                if (seqIdx == 0 && !string.IsNullOrEmpty(stateText))
+                {
+                    up.StateText = stateText;
+                }
+
+                if (up.Chunks[seqIdx] == null)
+                {
+                    up.Chunks[seqIdx] = chunkB64;
+                    up.ReceivedChunks++;
+                }
+
+                if (up.ReceivedChunks >= up.TotalChunks)
+                {
+                    _pendingSnapshots.Remove(uploadKey);
+                    try
+                    {
+                        string joined = string.Concat(up.Chunks);
+                        if (joined.Length <= 720 * 1024) // ~540 KB decoded max
+                        {
+                            completedBytes = Convert.FromBase64String(joined);
+                            completedState = up.StateText;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (completedBytes != null && completedBytes.Length > 0)
+            {
+                try
+                {
+                    string baseName = $"{tag}_{role}_{safeUser}";
+                    string imgPath = Path.Combine(snapDir, baseName + ".jpg");
+                    string txtPath = Path.Combine(snapDir, baseName + ".txt");
+                    File.WriteAllBytes(imgPath, completedBytes);
+                    if (!string.IsNullOrEmpty(completedState))
+                    {
+                        File.WriteAllText(txtPath, completedState);
+                    }
+                    Logger?.Info($"[StoryCoopSync] Saved sync snapshot '{baseName}.jpg' ({completedBytes.Length / 1024} KB)");
+                }
+                catch (Exception ex)
+                {
+                    Logger?.Warning($"[StoryCoopSync] Failed writing snapshot: {ex.Message}");
+                }
             }
         }
     }

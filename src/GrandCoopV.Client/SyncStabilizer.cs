@@ -1,10 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 using GTA;
 using GTA.Math;
 using GTA.Native;
+using GTA.UI;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
@@ -13,6 +21,7 @@ namespace StoryCoopSync
     public partial class StoryCoopSyncClient
     {
         private const int EVT_FLASHLIGHT_SYNC = 0x53430014;
+        private const int EVT_SNAPSHOT_CHUNK = 0x53430017;
 
         // Cached reflection handles for RageCoop.Client runtime stabilization
         private FieldInfo _mainTickedField = null;
@@ -1032,6 +1041,400 @@ namespace StoryCoopSync
                 st.LastDict = dict;
                 st.LastClip = clip;
             }
+        }
+
+        // ============================================================
+        // OPT-IN SYNCHRONIZED VISUAL COMPARISON SNAPSHOTS (F9 / F7)
+        // Captures ONLY the focused GTA V game window (grcWindow) + entity sync state
+        // when triggered by the player or when the player explicitly opted in via F7.
+        // ============================================================
+        private bool _allowDebugSnapshots = false;
+        private bool _shownSnapOptInHint = false;
+        private DateTime _lastSnapshotAt = DateTime.MinValue;
+
+        private sealed class HostPendingSnap
+        {
+            public int Total;
+            public string[] Chunks;
+            public int Received;
+            public string StateText;
+            public DateTime CreatedAt;
+        }
+        private readonly Dictionary<string, HostPendingSnap> _hostPendingSnaps = new Dictionary<string, HostPendingSnap>();
+        private readonly object _hostSnapLock = new object();
+
+        private static string GetLocalSnapshotsDir()
+        {
+            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "RageCoop", "Data", "Snapshots");
+            try
+            {
+                if (!Directory.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts")))
+                {
+                    dir = Path.Combine(Path.GetTempPath(), "GrandCoopV_Snapshots");
+                }
+                Directory.CreateDirectory(dir);
+            }
+            catch { }
+            return dir;
+        }
+
+        private static string SanitizeSnapToken(string raw, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+            StringBuilder sb = new StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length && sb.Length < 36; i++)
+            {
+                char ch = raw[i];
+                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+                {
+                    sb.Append(ch);
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : fallback;
+        }
+
+        private void HandleSnapChunkOnHost(string tag, int senderId, string role, int seqIdx, int totalChunks, string chunkB64, string stateText, bool hasImage)
+        {
+            if (!_isHost || !_running) return;
+            string safeTag = SanitizeSnapToken(tag, "snap");
+            string safeRole = SanitizeSnapToken(role, "BUDDY");
+            string safeName = "p" + Math.Abs(senderId);
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null && players.ContainsKey(senderId) && players[senderId] != null && !string.IsNullOrEmpty(players[senderId].Username))
+                {
+                    safeName = SanitizeSnapToken(players[senderId].Username, safeName);
+                }
+            }
+            catch { }
+
+            string snapDir = GetLocalSnapshotsDir();
+            if (!hasImage || totalChunks <= 0)
+            {
+                try
+                {
+                    File.WriteAllText(Path.Combine(snapDir, safeTag + "_" + safeRole + "_" + safeName + ".txt"), stateText ?? "");
+                    SendDiag("SNAP_SAVED", safeTag + "_" + safeRole + "_" + safeName + " (state_only)", 0.2);
+                }
+                catch { }
+                return;
+            }
+            if (totalChunks > 40 || seqIdx < 0 || seqIdx >= totalChunks) return;
+
+            byte[] doneBytes = null;
+            string doneState = "";
+            string key = safeTag + "|" + safeRole + "|" + safeName;
+            lock (_hostSnapLock)
+            {
+                HostPendingSnap up;
+                if (!_hostPendingSnaps.TryGetValue(key, out up) || up.Total != totalChunks)
+                {
+                    up = new HostPendingSnap
+                    {
+                        Total = totalChunks,
+                        Chunks = new string[totalChunks],
+                        Received = 0,
+                        StateText = "",
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _hostPendingSnaps[key] = up;
+                }
+                if (seqIdx == 0 && !string.IsNullOrEmpty(stateText)) up.StateText = stateText;
+                if (up.Chunks[seqIdx] == null)
+                {
+                    up.Chunks[seqIdx] = chunkB64 ?? "";
+                    up.Received++;
+                }
+                if (up.Received >= up.Total)
+                {
+                    _hostPendingSnaps.Remove(key);
+                    try
+                    {
+                        string joined = string.Concat(up.Chunks);
+                        if (joined.Length <= 720 * 1024)
+                        {
+                            doneBytes = Convert.FromBase64String(joined);
+                            doneState = up.StateText;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (doneBytes != null && doneBytes.Length > 0)
+            {
+                try
+                {
+                    string baseName = safeTag + "_" + safeRole + "_" + safeName;
+                    File.WriteAllBytes(Path.Combine(snapDir, baseName + ".jpg"), doneBytes);
+                    if (!string.IsNullOrEmpty(doneState))
+                    {
+                        File.WriteAllText(Path.Combine(snapDir, baseName + ".txt"), doneState);
+                    }
+                    SendDiag("SNAP_SAVED", baseName + ".jpg (" + (doneBytes.Length / 1024) + "KB)", 0.2);
+                }
+                catch { }
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SnapRect { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SnapPoint { public int X, Y; }
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr hWnd, out SnapRect lpRect);
+
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr hWnd, ref SnapPoint lpPoint);
+
+        private void RequestSyncedDebugSnapshotPair()
+        {
+            if (!_running || !API.IsOnServer) return;
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastSnapshotAt).TotalSeconds < 2.0) return;
+
+            string tag = now.ToString("yyyyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture);
+            API.SendCustomEvent(EVT_COOP_CMD, "CAPTURE_SYNC_SNAP", tag);
+            CaptureAndUploadGtaWindowSnapshot(tag);
+        }
+
+        private void HandleRemoteDebugSnapshotRequest(string tag)
+        {
+            if (!_running || !API.IsOnServer || string.IsNullOrEmpty(tag)) return;
+            if (!_allowDebugSnapshots)
+            {
+                if (!_shownSnapOptInHint)
+                {
+                    _shownSnapOptInHint = true;
+                    Notification.PostTicker("~y~Sync Snapshot:~w~ Squad requested F9 comparison. Enable ~b~Allow Debug Sync Snapshots~w~ in F7 -> Settings to opt in.", false);
+                }
+                return;
+            }
+            CaptureAndUploadGtaWindowSnapshot(tag);
+        }
+
+        private string BuildSyncStateSnapshotDump(string tag)
+        {
+            StringBuilder sb = new StringBuilder(1024);
+            try
+            {
+                Ped me = Game.Player.Character;
+                sb.AppendLine("tag=" + tag + " role=" + (_isHost ? "HOST" : "BUDDY") + " utc=" + DateTime.UtcNow.ToString("O"));
+                sb.AppendLine("mission=" + (Game.IsMissionActive ? 1 : 0) +
+                              " csAct=" + (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ? 1 : 0) +
+                              " csPlay=" + (Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) ? 1 : 0) +
+                              " buddyCs=" + (_buddyPlayingCutscene ? 1 : 0) +
+                              " ctrl=" + (Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle) ? 1 : 0) +
+                              " fadedOut=" + (Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) ? 1 : 0));
+
+                if (me != null && me.Exists())
+                {
+                    Vector3 p = me.Position;
+                    sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                        "me: pos=({0:F1},{1:F1},{2:F1}) hdg={3:F0} m=0x{4:X} hp={5} inVeh={6} cov={7} hAbove={8:F1}\n",
+                        p.X, p.Y, p.Z, me.Heading, me.Model.Hash, me.Health,
+                        me.IsInVehicle() ? 1 : 0,
+                        Function.Call<bool>(Hash.IS_PED_IN_COVER, me.Handle, false) ? 1 : 0,
+                        Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle));
+
+                    // Remote players
+                    Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                    if (players != null)
+                    {
+                        foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                        {
+                            if (kv.Key == API.LocalPlayerID) continue;
+                            RageCoop.Client.Player pl = kv.Value;
+                            if (pl == null) continue;
+                            Ped rp = (pl.Character != null) ? pl.Character.MainPed : null;
+                            if (rp != null && rp.Exists())
+                            {
+                                Vector3 rpos = rp.Position;
+                                sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                                    "peer[{0}]: d={1:F1}m pos=({2:F1},{3:F1},{4:F1}) m=0x{5:X} inVeh={6} vis={7}\n",
+                                    kv.Key, p.DistanceTo(rpos), rpos.X, rpos.Y, rpos.Z, rp.Model.Hash,
+                                    rp.IsInVehicle() ? 1 : 0, rp.IsVisible ? 1 : 0);
+                            }
+                        }
+                    }
+
+                    // Nearby vehicles (up to 16 closest within 60m)
+                    Vehicle[] vehs = World.GetNearbyVehicles(me.Position, 60f);
+                    sb.AppendLine("nearbyVehs60m=" + (vehs != null ? vehs.Length : 0));
+                    if (vehs != null)
+                    {
+                        for (int i = 0; i < vehs.Length && i < 16; i++)
+                        {
+                            Vehicle v = vehs[i];
+                            if (v == null || !v.Exists()) continue;
+                            bool rem = IsRemoteSyncedVehicle(v.Handle);
+                            int sid = GetVehicleSyncIdForRadio(v);
+                            bool miss = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle);
+                            sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                                "  veh[{0}]: m=0x{1:X} rem={2} sid={3} miss={4} d={5:F1}m hp={6} eng={7:F0} vis={8}\n",
+                                i, v.Model.Hash, rem ? 1 : 0, sid, miss ? 1 : 0,
+                                p.DistanceTo(v.Position), v.Health, v.EngineHealth, v.IsVisible ? 1 : 0);
+                        }
+                    }
+                }
+            }
+            catch { }
+            return sb.ToString();
+        }
+
+        private static ImageCodecInfo GetJpegEncoder()
+        {
+            ImageCodecInfo[] codecs = ImageCodecInfo.GetImageEncoders();
+            for (int i = 0; i < codecs.Length; i++)
+            {
+                if (codecs[i].FormatID == ImageFormat.Jpeg.Guid) return codecs[i];
+            }
+            return null;
+        }
+
+        private void CaptureAndUploadGtaWindowSnapshot(string tag)
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastSnapshotAt).TotalSeconds < 1.5) return;
+            _lastSnapshotAt = now;
+
+            string stateText = BuildSyncStateSnapshotDump(tag);
+            Notification.PostTicker("~b~Sync Snapshot:~w~ Capturing GTA V frame & sync state...", false);
+
+            Bitmap captured = null;
+            try
+            {
+                IntPtr hwnd = FindWindow("grcWindow", null);
+                IntPtr fg = GetForegroundWindow();
+                if (hwnd != IntPtr.Zero && hwnd == fg)
+                {
+                    SnapRect rc;
+                    SnapPoint pt = new SnapPoint { X = 0, Y = 0 };
+                    if (GetClientRect(hwnd, out rc) && ClientToScreen(hwnd, ref pt))
+                    {
+                        int w = rc.Right - rc.Left;
+                        int h = rc.Bottom - rc.Top;
+                        if (w >= 320 && h >= 200 && w <= 7680 && h <= 4320)
+                        {
+                            captured = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+                            using (Graphics g = Graphics.FromImage(captured))
+                            {
+                                g.CopyFromScreen(pt.X, pt.Y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    stateText += "note=gtav_window_not_focused\n";
+                }
+            }
+            catch (Exception ex)
+            {
+                stateText += "note=capture_err_" + ex.GetType().Name + "\n";
+                if (captured != null) { try { captured.Dispose(); } catch { } captured = null; }
+            }
+
+            // Encode downscaled JPEG & upload on background thread so GTA V never drops a frame!
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (captured == null)
+                    {
+                        API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, 0, 0, "", stateText, false);
+                        return;
+                    }
+
+                    byte[] jpegBytes = null;
+                    try
+                    {
+                        const int maxW = 960;
+                        int tw = captured.Width > maxW ? maxW : captured.Width;
+                        int th = Math.Max(180, (int)Math.Round(captured.Height * ((double)tw / captured.Width)));
+                        using (Bitmap scaled = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
+                        {
+                            using (Graphics g = Graphics.FromImage(scaled))
+                            {
+                                g.InterpolationMode = InterpolationMode.Bilinear;
+                                g.DrawImage(captured, 0, 0, tw, th);
+                            }
+                            using (MemoryStream ms = new MemoryStream())
+                            {
+                                ImageCodecInfo enc = GetJpegEncoder();
+                                if (enc != null)
+                                {
+                                    using (EncoderParameters ep = new EncoderParameters(1))
+                                    {
+                                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 70L);
+                                        scaled.Save(ms, enc, ep);
+                                    }
+                                }
+                                else
+                                {
+                                    scaled.Save(ms, ImageFormat.Jpeg);
+                                }
+                                jpegBytes = ms.ToArray();
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        try { captured.Dispose(); } catch { }
+                    }
+
+                    string roleLabel = _isHost ? "HOST" : "BUDDY";
+                    if (_isHost)
+                    {
+                        try
+                        {
+                            string snapDir = GetLocalSnapshotsDir();
+                            string baseName = SanitizeSnapToken(tag, "snap") + "_HOST_local";
+                            if (jpegBytes != null && jpegBytes.Length > 0)
+                            {
+                                File.WriteAllBytes(Path.Combine(snapDir, baseName + ".jpg"), jpegBytes);
+                            }
+                            File.WriteAllText(Path.Combine(snapDir, baseName + ".txt"), stateText ?? "");
+                            SendDiag("SNAP_SAVED", baseName + ".jpg (" + (jpegBytes != null ? jpegBytes.Length / 1024 : 0) + "KB)", 0.2);
+                        }
+                        catch { }
+                    }
+
+                    if (jpegBytes == null || jpegBytes.Length == 0)
+                    {
+                        API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, 0, 0, "", stateText, false);
+                        if (!_isHost) API.SendCustomEvent(EVT_COOP_CMD, "SNAP_CHUNK", tag, API.LocalPlayerID, roleLabel, 0, 0, "", stateText, false);
+                        return;
+                    }
+
+                    string b64 = Convert.ToBase64String(jpegBytes);
+                    const int chunkChars = 18000;
+                    int totalChunks = (b64.Length + chunkChars - 1) / chunkChars;
+                    for (int idx = 0; idx < totalChunks; idx++)
+                    {
+                        int off = idx * chunkChars;
+                        int len = Math.Min(chunkChars, b64.Length - off);
+                        string part = b64.Substring(off, len);
+                        API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, idx, totalChunks, part, idx == 0 ? stateText : "", true);
+                        if (!_isHost)
+                        {
+                            API.SendCustomEvent(EVT_COOP_CMD, "SNAP_CHUNK", tag, API.LocalPlayerID, roleLabel, idx, totalChunks, part, idx == 0 ? stateText : "", true);
+                        }
+                        if (totalChunks > 1) Thread.Sleep(20);
+                    }
+                }
+                catch { }
+            });
         }
     }
 }

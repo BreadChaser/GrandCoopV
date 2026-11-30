@@ -2769,20 +2769,38 @@ namespace StoryCoopSync
         private void GuardHostAgainstDuplicateRemoteVehicles()
         {
             if (!_isHost || !_running || _vehsByIdField == null) return;
+            // NEVER mutate or delete entities during cutscenes, character switches, or map-unload fades (e.g. North Yankton -> LS)!
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) ||
+                Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS) ||
+                Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) ||
+                Function.Call<bool>(Hash.IS_SCREEN_FADING_OUT))
+                return;
+
             try
             {
                 Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
                 if (dv == null || dv.Count == 0) return;
 
                 Ped me = Game.Player.Character;
-                Vehicle myVeh = (me != null && me.Exists() && me.IsInVehicle()) ? me.CurrentVehicle : null;
+                if (me == null || !me.Exists()) return;
+                Vehicle myVeh = me.IsInVehicle() ? me.CurrentVehicle : null;
                 int myVehHandle = (myVeh != null && myVeh.Exists()) ? myVeh.Handle : 0;
 
-                // Keep every remote player ped pinned in COOP_BUDDY every 200ms and interrupt any ally friendly-fire fast!
-                int buddyGroupHash = _buddyGroup.Hash;
-                int myGroup = me.RelationshipGroup.Hash;
-                int mySquadGroup = Function.Call<int>(Hash.GET_PLAYER_GROUP, Game.Player.Handle);
-                SetMutualRel(0, myGroup, buddyGroupHash);
+                // Fetch Host's local mission/ally vehicles ONCE per tick (zero per-vehicle world scans!)
+                Vehicle[] allNearby = World.GetNearbyVehicles(me.Position, 160f);
+                if (allNearby == null || allNearby.Length == 0) return;
+                List<Vehicle> hostMissionVehs = new List<Vehicle>();
+                for (int k = 0; k < allNearby.Length; k++)
+                {
+                    Vehicle lv = allNearby[k];
+                    if (lv == null || !lv.Exists()) continue;
+                    if (IsRemoteSyncedVehicle(lv.Handle)) continue;
+                    bool localIsMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle) ||
+                                          (myVehHandle != 0 && lv.Handle == myVehHandle) ||
+                                          _boostedAllyVehHandles.Contains(lv.Handle);
+                    if (localIsMission) hostMissionVehs.Add(lv);
+                }
+                if (hostMissionVehs.Count == 0) return;
 
                 HashSet<int> remotePlayerHandles = new HashSet<int>();
                 Dictionary<int, RageCoop.Client.Player> players = API.Players;
@@ -2794,42 +2812,7 @@ namespace StoryCoopSync
                         RageCoop.Client.Player pl = kv.Value;
                         if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
                         {
-                            Ped rp = pl.Character.MainPed;
-                            remotePlayerHandles.Add(rp.Handle);
-                            if (rp.RelationshipGroup.Hash != buddyGroupHash)
-                            {
-                                rp.RelationshipGroup = _buddyGroup;
-                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, rp.Handle, buddyGroupHash);
-                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, rp.Handle, buddyGroupHash);
-                            }
-                        }
-                    }
-                }
-
-                // Fast 200ms teammate friendly-fire guard (catches Prologue Trevor/Brad & squad AI instantly!)
-                if (remotePlayerHandles.Count > 0)
-                {
-                    Ped[] nearPeds = World.GetNearbyPeds(me, 85f);
-                    for (int i = 0; i < nearPeds.Length; i++)
-                    {
-                        Ped p = nearPeds[i];
-                        if (p == null || !p.Exists() || p.IsDead || p == me || remotePlayerHandles.Contains(p.Handle)) continue;
-                        int pGrp = p.RelationshipGroup.Hash;
-                        bool inSquad = Function.Call<bool>(Hash.IS_PED_IN_GROUP, p.Handle) &&
-                                       Function.Call<int>(Hash.GET_PED_GROUP_INDEX, p.Handle) == mySquadGroup;
-                        int relMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
-                        bool isAlly = (pGrp == myGroup) || inSquad || ProtectedStoryAllyModels.Contains(p.Model.Hash) || (relMe >= 0 && relMe <= 2);
-                        if (!isAlly) continue;
-
-                        SetMutualRel(0, pGrp, buddyGroupHash);
-                        Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
-                        if (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle))
-                        {
-                            p.Task.ClearAll();
-                            Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
-                            SendDiag("ALLY_FF_STOP", string.Format(CultureInfo.InvariantCulture,
-                                "fast m=0x{0:X} grp=0x{1:X} relMe={2} squad={3}",
-                                p.Model.Hash, pGrp, relMe, inSquad ? 1 : 0), 1.5);
+                            remotePlayerHandles.Add(pl.Character.MainPed.Handle);
                         }
                     }
                 }
@@ -2863,37 +2846,29 @@ namespace StoryCoopSync
                         }
                     }
 
-                    float scanRadius = GetVehicleNoColRadius(rv);
-                    Vehicle[] nearbyLocal = World.GetNearbyVehicles(rv.Position, scanRadius);
-                    if (nearbyLocal == null) continue;
+                    float rvNoCol = GetVehicleNoColRadius(rv);
+                    float rvDup = GetVehicleDuplicateRadius(rv);
 
-                    for (int i = 0; i < nearbyLocal.Length; i++)
+                    for (int i = 0; i < hostMissionVehs.Count; i++)
                     {
-                        Vehicle lv = nearbyLocal[i];
+                        Vehicle lv = hostMissionVehs[i];
                         if (lv == null || !lv.Exists() || lv.Handle == rv.Handle) continue;
-                        if (IsRemoteSyncedVehicle(lv.Handle)) continue;
 
-                        bool localIsMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle) ||
-                                              (myVehHandle != 0 && lv.Handle == myVehHandle) ||
-                                              _boostedAllyVehHandles.Contains(lv.Handle);
-                        if (!localIsMission) continue; // Only shield Host mission/ally vehicles — NEVER normal traffic!
-
-                        float noColRad = Math.Max(scanRadius, GetVehicleNoColRadius(lv));
-                        float dupRad = Math.Max(GetVehicleDuplicateRadius(rv), GetVehicleDuplicateRadius(lv));
+                        float noColRad = Math.Max(rvNoCol, GetVehicleNoColRadius(lv));
                         float dist = rv.Position.DistanceTo(lv.Position);
+                        if (dist >= noColRad) continue;
+
+                        float dupRad = Math.Max(rvDup, GetVehicleDuplicateRadius(lv));
                         bool sameModel = (rv.Model.Hash == lv.Model.Hash);
 
-                        if (dist < noColRad)
-                        {
-                            // Bidirectional zero-collision on frame 0: makes it physically impossible for a remote/duplicate
-                            // vehicle or aircraft to clip, smash, or detonate Ron's plane or any Host mission vehicle!
-                            Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
-                            Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, rv.Handle, false);
-                            _dupNoColPairsCount++;
-                            SendDiag("DUP_NOCOL", string.Format(CultureInfo.InvariantCulture,
-                                "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
-                                sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, hasRemotePlayer ? 1 : 0, isWingman ? 1 : 0), 4.0);
-                        }
+                        // Bidirectional zero-collision on frame 0: makes it physically impossible for a remote/duplicate
+                        // vehicle or aircraft to clip, smash, or detonate Ron's plane or any Host mission vehicle!
+                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
+                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, rv.Handle, false);
+                        _dupNoColPairsCount++;
+                        SendDiag("DUP_NOCOL", string.Format(CultureInfo.InvariantCulture,
+                            "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
+                            sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, hasRemotePlayer ? 1 : 0, isWingman ? 1 : 0), 4.0);
 
                         // Delete ANY unoccupied duplicate clone overlapping a Host mission vehicle (same model within dupRad,
                         // OR ANY model clipping within 3.0m like a cutscene RancherXL on top of a mission car!)
@@ -2932,6 +2907,11 @@ namespace StoryCoopSync
         private void ProtectHostAllyMissionVehicles()
         {
             if (!_isHost || !_running) return;
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) ||
+                Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS) ||
+                Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) ||
+                Function.Call<bool>(Hash.IS_SCREEN_FADING_OUT))
+                return;
             if (!Game.IsMissionActive)
             {
                 if (_boostedAllyVehHandles.Count > 0) _boostedAllyVehHandles.Clear();
@@ -3574,6 +3554,10 @@ namespace StoryCoopSync
             if (e.KeyCode == Keys.F8)
             {
                 RequestCoopRideOrJoinHost();
+            }
+            else if (e.KeyCode == Keys.F9)
+            {
+                RequestSyncedDebugSnapshotPair();
             }
             else if (e.KeyCode == Keys.F10)
             {

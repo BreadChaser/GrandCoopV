@@ -31,6 +31,7 @@ namespace StoryCoopSync
         private NativeCheckboxItem _chkOutfitSync = null;
         private NativeCheckboxItem _chkBuddyHud = null;
         private NativeCheckboxItem _chkAutoFollowSwitch = null;
+        private NativeCheckboxItem _chkAllowSnapshots = null;
         private bool _syncingCheckboxes = false;
 
         private bool _menuOpen
@@ -197,6 +198,14 @@ namespace StoryCoopSync
             itemResync.Activated += (s, e) => RunMenuAction(ForceResyncNow);
             _recoveryMenu.Add(itemResync);
 
+            NativeItem itemSnap = new NativeItem(
+                "Capture Sync Comparison Snapshot",
+                "Captures your GTA V frame + entity sync dump (and opted-in peers' frames) to compare visual desync.",
+                "F9"
+            );
+            itemSnap.Activated += (s, e) => RunMenuAction(RequestSyncedDebugSnapshotPair);
+            _recoveryMenu.Add(itemSnap);
+
             NativeItem itemRetry = new NativeItem(
                 "Kill Self (Retry / Skip Mission)",
                 "Triggers GTA V's Mission Failed screen — after 3 fails press Space to skip a buggy stage.",
@@ -274,6 +283,19 @@ namespace StoryCoopSync
                 Notification.PostTicker("~y~Grand Coop V:~w~ Auto-Follow Host Switches = " + (_autoFollowHostSwitches ? "~g~ON" : "~r~OFF"), false);
             };
             _settingsMenu.Add(_chkAutoFollowSwitch);
+
+            _chkAllowSnapshots = new NativeCheckboxItem(
+                "Allow Debug Sync Snapshots (Opt-In)",
+                "Opt-in: lets squad F9 capture your GTA V game window + sync state for side-by-side bug comparison (always shows a toast).",
+                _allowDebugSnapshots
+            );
+            _chkAllowSnapshots.CheckboxChanged += (s, e) =>
+            {
+                if (_syncingCheckboxes) return;
+                _allowDebugSnapshots = _chkAllowSnapshots.Checked;
+                Notification.PostTicker("~y~Grand Coop V:~w~ Debug Sync Snapshots = " + (_allowDebugSnapshots ? "~g~ON" : "~r~OFF"), false);
+            };
+            _settingsMenu.Add(_chkAllowSnapshots);
 
             _menuPool.Add(_mainMenu);
             _menuPool.Add(_squadMenu);
@@ -620,6 +642,23 @@ namespace StoryCoopSync
                 {
                     int syncId = Convert.ToInt32(e.Args[1]);
                     HandleKillDupVehCommand(syncId);
+                }
+                else if (cmd == "CAPTURE_SYNC_SNAP" && e.Args.Length >= 2)
+                {
+                    string tag = e.Args[1] as string ?? "";
+                    HandleRemoteDebugSnapshotRequest(tag);
+                }
+                else if (cmd == "SNAP_CHUNK" && e.Args.Length >= 9)
+                {
+                    string tag = e.Args[1] as string ?? "";
+                    int senderId = Convert.ToInt32(e.Args[2]);
+                    string role = e.Args[3] as string ?? "BUDDY";
+                    int seqIdx = Convert.ToInt32(e.Args[4]);
+                    int totalChunks = Convert.ToInt32(e.Args[5]);
+                    string part = e.Args[6] as string ?? "";
+                    string stateText = e.Args[7] as string ?? "";
+                    bool hasImg = Convert.ToBoolean(e.Args[8]);
+                    HandleSnapChunkOnHost(tag, senderId, role, seqIdx, totalChunks, part, stateText, hasImg);
                 }
             });
         }
