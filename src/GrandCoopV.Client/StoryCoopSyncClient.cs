@@ -282,6 +282,7 @@ namespace StoryCoopSync
         }
 
         internal static StoryCoopSyncClient ActiveInstance;
+        internal static int SyncedCoopCash = -1;
 
         internal static Ped ResolveRemotePlayerPed(int playerId)
         {
@@ -2272,11 +2273,26 @@ namespace StoryCoopSync
                     _lastAppliedHostWanted = hostWanted;
                 }
 
-                // 2. Sync Money
-                if (hostMoney >= 0 && hostMoney != _lastAppliedHostMoney)
+                // 2. Sync Money (also update SyncedCoopCash + SP stats because GTA V returns Game.Player.Money == 0 on Freemode models!)
+                if (hostMoney >= 0)
                 {
-                    Game.Player.Money = hostMoney;
-                    _lastAppliedHostMoney = hostMoney;
+                    if (hostMoney != _lastAppliedHostMoney)
+                    {
+                        SyncedCoopCash = hostMoney;
+                        Game.Player.Money = hostMoney;
+                        try
+                        {
+                            Function.Call(Hash.STAT_SET_INT, Function.Call<int>(Hash.GET_HASH_KEY, "SP0_TOTAL_CASH"), hostMoney, true);
+                            Function.Call(Hash.STAT_SET_INT, Function.Call<int>(Hash.GET_HASH_KEY, "SP1_TOTAL_CASH"), hostMoney, true);
+                            Function.Call(Hash.STAT_SET_INT, Function.Call<int>(Hash.GET_HASH_KEY, "SP2_TOTAL_CASH"), hostMoney, true);
+                        }
+                        catch { }
+                        _lastAppliedHostMoney = hostMoney;
+                    }
+                    else if (SyncedCoopCash < 0)
+                    {
+                        SyncedCoopCash = hostMoney;
+                    }
                 }
 
                 // 3. Sync Armor upward
@@ -3340,6 +3356,7 @@ namespace StoryCoopSync
 
             int wanted = Game.Player.WantedLevel;
             int money = Game.Player.Money;
+            SyncedCoopCash = money;
             int armor = me.Armor;
             int weaponHash = (int)me.Weapons.Current.Hash;
             int ammo = me.Weapons.Current.Ammo;
@@ -3793,7 +3810,9 @@ namespace StoryCoopSync
 
                             float d = hasNetPos ? sp.MainPed.Position.DistanceTo(netPos) : 0f;
 
-                            if (ownerId == playerId && (isPlayerPed || !hasNetPos || d < 25f))
+                            // STRICT: ONLY match actual player SyncedPeds (IsPlayer == true)!
+                            // On Buddy, EVERY ambient Host NPC has OwnerID == HostID, so matching !isPlayerPed returned random civilians!
+                            if (isPlayerPed && ownerId == playerId)
                             {
                                 if (d < bestOwnerDist)
                                 {
@@ -3808,15 +3827,20 @@ namespace StoryCoopSync
                             }
                         }
 
-                        if (bestByOwner != null && (!hasNetPos || bestOwnerDist < 40f)) return bestByOwner;
+                        if (bestByOwner != null && (!hasNetPos || bestOwnerDist < 45f)) return bestByOwner;
                         if (bestByPos != null) return bestByPos;
                     }
                 }
 
-                // 3. Fallback to pl.Character.MainPed ONLY if it is genuinely near pl.Position (reject recycled NPCs!)
+                // 3. Fallback to pl.Character.MainPed ONLY if pl.Character is genuinely a player ped near pl.Position!
                 if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
                 {
-                    if (!hasNetPos || pl.Character.MainPed.Position.DistanceTo(netPos) < 35f)
+                    bool charIsPlayer = true;
+                    if (_spIsPlayerProp != null)
+                    {
+                        try { charIsPlayer = (bool)_spIsPlayerProp.GetValue(pl.Character, null); } catch { }
+                    }
+                    if (charIsPlayer && (!hasNetPos || pl.Character.MainPed.Position.DistanceTo(netPos) < 35f))
                     {
                         return pl.Character.MainPed;
                     }

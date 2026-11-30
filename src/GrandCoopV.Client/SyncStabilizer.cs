@@ -44,7 +44,26 @@ namespace StoryCoopSync
         private PropertyInfo _spIsPlayerProp = null;
         private PropertyInfo _spOwnerIdProp = null;
         private PropertyInfo _spPlayerProp = null;
+        private PropertyInfo _spIsRagdollProp = null;
+        private PropertyInfo _spCurrentVehProp = null;
+        private PropertyInfo _spSeatProp = null;
+        private PropertyInfo _spIsParaFreeFallProp = null;
+        private PropertyInfo _spIsParaOpenProp = null;
+        private PropertyInfo _spIsOnLadderProp = null;
         private PropertyInfo _plPedIdProp = null;
+
+        // Explicit bike/bicycle/quad seat sync (fixes RageCoop GetPedSpeed() returning 0 on bicycles/bikes -> LeaveVehicle WarpOut!)
+        private sealed class RemoteBikeSeatState
+        {
+            public bool OnBike;
+            public int VehSyncId;
+            public int Seat;
+            public DateTime UpdatedAt;
+        }
+        private DateTime _lastLocalBikeCheck = DateTime.MinValue;
+        private DateTime _lastLocalBikeSend = DateTime.MinValue;
+        private string _lastLocalBikeSig = "";
+        private readonly Dictionary<int, RemoteBikeSeatState> _remoteBikeSeats = new Dictionary<int, RemoteBikeSeatState>();
 
         // Shared non-null empty dictionary to fix RageCoop's Compare(null, null) == false weapon-respawn loop
         private static readonly Dictionary<uint, bool> _emptyWeaponComponents = new Dictionary<uint, bool>();
@@ -149,6 +168,12 @@ namespace StoryCoopSync
                 _spIsPlayerProp = spType.GetProperty("IsPlayer", instFlags) ?? seType.GetProperty("IsPlayer", instFlags);
                 _spOwnerIdProp = spType.GetProperty("OwnerID", instFlags) ?? seType.GetProperty("OwnerID", instFlags);
                 _spPlayerProp = spType.GetProperty("Player", instFlags) ?? spType.GetProperty("Owner", instFlags) ?? seType.GetProperty("Owner", instFlags);
+                _spIsRagdollProp = spType.GetProperty("IsRagdoll", instFlags);
+                _spCurrentVehProp = spType.GetProperty("CurrentVehicle", instFlags);
+                _spSeatProp = spType.GetProperty("Seat", instFlags);
+                _spIsParaFreeFallProp = spType.GetProperty("IsInParachuteFreeFall", instFlags);
+                _spIsParaOpenProp = spType.GetProperty("IsParachuteOpen", instFlags);
+                _spIsOnLadderProp = spType.GetProperty("IsOnLadder", instFlags);
 
                 Type plType = typeof(RageCoop.Client.Player);
                 _plPedIdProp = plType.GetProperty("PedID", instFlags);
@@ -165,6 +190,8 @@ namespace StoryCoopSync
             _lastLocalWeaponSig = "";
             _remoteCoverStates.Clear();
             _lastLocalCoverSig = "";
+            _remoteBikeSeats.Clear();
+            _lastLocalBikeSig = "";
         }
 
         private ulong GetRageCoopTicked()
@@ -216,6 +243,7 @@ namespace StoryCoopSync
 
             StabilizeRemoteVehicles();
             StabilizeRemotePedWeapons();
+            TickBikeSeatAndPedAnimStabilizer();
             TickLocalAndRemoteFlashlight();
             TickLocalAndRemoteCover();
         }
@@ -688,10 +716,263 @@ namespace StoryCoopSync
                             else
                             {
                                 Prop liveWepObj = p.Weapons.CurrentWeaponObject;
-                                if (liveWepObj != null && liveWepObj.Exists())
+                                if (liveWepObj != null && liveWepObj.Exists() && liveWepObj.IsVisible)
                                 {
                                     _spWeaponObjField.SetValue(sp, liveWepObj);
                                     _stabPedWeaponFixes++;
+                                }
+                                else
+                                {
+                                    // Prevent CheckCurrentWeapon from calling Weapons.RemoveAll() + re-equip spasm
+                                    // when in vehicle or when weapon prop visibility flickers!
+                                    _spWeaponObjField.SetValue(sp, p);
+                                    _stabPedWeaponFixes++;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // ============================================================
+        // BIKE/BICYCLE SEAT SYNC + REMOTE PED ANIMATION STABILIZER
+        // Fixes: (1) RageCoop GetPedSpeed() returning 0 on bicycles/bikes -> LeaveVehicle(WarpOut),
+        // (2) bike knock-off from velocity calibration, (3) SmoothTransition 5*dist on-foot velocity/ragdoll freakouts!
+        // ============================================================
+        private void HandleBikeSeatSyncReceived(int senderId, int vehSyncId, int seatIdx, bool onBike)
+        {
+            if (!_running || senderId == API.LocalPlayerID) return;
+            RemoteBikeSeatState st;
+            if (!_remoteBikeSeats.TryGetValue(senderId, out st))
+            {
+                st = new RemoteBikeSeatState();
+                _remoteBikeSeats[senderId] = st;
+            }
+            st.OnBike = onBike;
+            st.VehSyncId = vehSyncId;
+            st.Seat = seatIdx;
+            st.UpdatedAt = DateTime.UtcNow;
+        }
+
+        private int GetSyncedVehicleId(int vehHandle)
+        {
+            if (vehHandle == 0 || _vehsByIdField == null) return 0;
+            try
+            {
+                Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                if (dv == null) return 0;
+                foreach (KeyValuePair<int, SyncedVehicle> kv in dv)
+                {
+                    SyncedVehicle sv = kv.Value;
+                    if (sv != null && sv.MainVehicle != null && sv.MainVehicle.Exists() && sv.MainVehicle.Handle == vehHandle)
+                    {
+                        return kv.Key;
+                    }
+                }
+            }
+            catch { }
+            return 0;
+        }
+
+        private void TickBikeSeatAndPedAnimStabilizer()
+        {
+            DateTime now = DateTime.UtcNow;
+
+            // 1. Broadcast local bike/bicycle/quad seat state (fixes RageCoop IsSittingInVehicle() == false on bicycles!)
+            if ((now - _lastLocalBikeCheck).TotalMilliseconds >= 120.0)
+            {
+                _lastLocalBikeCheck = now;
+                try
+                {
+                    Ped me = Game.Player.Character;
+                    bool onBike = false;
+                    int vehSyncId = 0;
+                    int seatIdx = -1;
+                    if (me != null && me.Exists() && !me.IsDead && me.IsInVehicle())
+                    {
+                        Vehicle v = me.CurrentVehicle;
+                        if (v != null && v.Exists() && (v.Model.IsBicycle || v.Model.IsBike || v.ClassType == VehicleClass.Cycles || v.ClassType == VehicleClass.Motorcycles))
+                        {
+                            vehSyncId = GetSyncedVehicleId(v.Handle);
+                            if (vehSyncId != 0)
+                            {
+                                onBike = true;
+                                seatIdx = (int)me.SeatIndex;
+                            }
+                        }
+                    }
+
+                    string sig = (onBike ? "1" : "0") + "|" + vehSyncId + "|" + seatIdx;
+                    bool changed = sig != _lastLocalBikeSig;
+                    bool heartbeat = onBike && (now - _lastLocalBikeSend).TotalSeconds >= 1.5;
+                    if (changed || heartbeat)
+                    {
+                        _lastLocalBikeSig = sig;
+                        _lastLocalBikeSend = now;
+                        API.SendCustomEvent(EVT_COOP_CMD, "BIKE_SEAT_SYNC", API.LocalPlayerID, vehSyncId, seatIdx, onBike);
+                    }
+                }
+                catch { }
+            }
+
+            if (_pedsByIdField == null) return;
+            Dictionary<int, SyncedPed> dp = null;
+            try { dp = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>; }
+            catch { return; }
+            if (dp == null || dp.Count == 0) return;
+
+            Dictionary<int, SyncedVehicle> dv = null;
+            if (_vehsByIdField != null)
+            {
+                try { dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>; }
+                catch { }
+            }
+
+            List<SyncedPed> peds;
+            try { peds = new List<SyncedPed>(dp.Values); }
+            catch { return; }
+
+            for (int i = 0; i < peds.Count; i++)
+            {
+                SyncedPed sp = peds[i];
+                if (sp == null || sp.IsLocal || sp.MainPed == null || !sp.MainPed.Exists()) continue;
+
+                bool isPlayerPed = false;
+                if (_spIsPlayerProp != null)
+                {
+                    try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch { }
+                }
+                if (!isPlayerPed) continue;
+
+                Ped p = sp.MainPed;
+                int ownerId = 0;
+                if (_spOwnerIdProp != null)
+                {
+                    try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch { }
+                }
+                if (ownerId == 0 && _spPlayerProp != null)
+                {
+                    try
+                    {
+                        RageCoop.Client.Player spPl = _spPlayerProp.GetValue(sp, null) as RageCoop.Client.Player;
+                        if (spPl != null) ownerId = spPl.ID;
+                    }
+                    catch { }
+                }
+
+                try
+                {
+                    // Never allow local physics velocity calibration to knock a remote player off bikes/quads or trigger evasive dives
+                    Function.Call(Hash.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE, p.Handle, 1);
+                    Function.Call(Hash.SET_PED_CAN_EVASIVE_DIVE, p.Handle, false);
+
+                    // 2. Enforce bike/bicycle seat lock so RageCoop never warps them off the bike when IsSittingInVehicle() flickers!
+                    RemoteBikeSeatState bst;
+                    if (ownerId != 0 && _remoteBikeSeats.TryGetValue(ownerId, out bst) &&
+                        bst.OnBike && bst.VehSyncId != 0 && (now - bst.UpdatedAt).TotalSeconds < 4.5 &&
+                        dv != null)
+                    {
+                        SyncedVehicle sv;
+                        if (dv.TryGetValue(bst.VehSyncId, out sv) && sv != null && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                        {
+                            Vehicle bike = sv.MainVehicle;
+                            if (_spSpeedProp != null)
+                            {
+                                try { _spSpeedProp.SetValue(sp, (byte)4, null); } catch { }
+                            }
+                            if (_spCurrentVehProp != null)
+                            {
+                                try { _spCurrentVehProp.SetValue(sp, sv, null); } catch { }
+                            }
+                            if (_spSeatProp != null)
+                            {
+                                try { _spSeatProp.SetValue(sp, (VehicleSeat)bst.Seat, null); } catch { }
+                            }
+                            if (!p.IsDead && (!p.IsInVehicle() || p.CurrentVehicle == null || p.CurrentVehicle.Handle != bike.Handle))
+                            {
+                                Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, bike.Handle, bst.Seat);
+                            }
+                        }
+                    }
+
+                    // 3. Stabilize on-foot remote player animations (stop local false ragdolls & RageCoop 5*dist velocity freakouts!)
+                    bool syncRagdoll = false;
+                    if (_spIsRagdollProp != null)
+                    {
+                        try { syncRagdoll = (bool)_spIsRagdollProp.GetValue(sp, null); } catch { }
+                    }
+
+                    if (!p.IsDead && !syncRagdoll)
+                    {
+                        Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, false);
+                        if (p.IsRagdoll)
+                        {
+                            p.CancelRagdoll();
+                        }
+                    }
+                    else
+                    {
+                        Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, true);
+                    }
+
+                    bool isParaOrLadder = false;
+                    if (_spIsParaFreeFallProp != null)
+                    {
+                        try { if ((bool)_spIsParaFreeFallProp.GetValue(sp, null)) isParaOrLadder = true; } catch { }
+                    }
+                    if (!isParaOrLadder && _spIsParaOpenProp != null)
+                    {
+                        try { if ((bool)_spIsParaOpenProp.GetValue(sp, null)) isParaOrLadder = true; } catch { }
+                    }
+                    if (!isParaOrLadder && _spIsOnLadderProp != null)
+                    {
+                        try { if ((bool)_spIsOnLadderProp.GetValue(sp, null)) isParaOrLadder = true; } catch { }
+                    }
+
+                    if (!p.IsDead && !p.IsInVehicle() && !syncRagdoll && !isParaOrLadder &&
+                        _svPosProp != null && _svVelProp != null)
+                    {
+                        Vector3 syncPos = (Vector3)_svPosProp.GetValue(sp, null);
+                        Vector3 syncVel = (Vector3)_svVelProp.GetValue(sp, null);
+                        byte syncSpeed = 0;
+                        if (_spSpeedProp != null)
+                        {
+                            try { syncSpeed = Convert.ToByte(_spSpeedProp.GetValue(sp, null)); } catch { }
+                        }
+
+                        if (syncPos.LengthSquared() > 1f)
+                        {
+                            Vector3 curPos = p.Position;
+                            Vector3 curVel = p.Velocity;
+                            float dist = curPos.DistanceTo(syncPos);
+
+                            // Standing still: eliminate micro-jitter/skating
+                            if (syncSpeed == 0 && syncVel.Length() < 0.2f && dist < 0.55f && curVel.Length() > 0.15f)
+                            {
+                                p.Velocity = Vector3.Zero;
+                            }
+                            // Moving on flat ground: clamp RageCoop's 5*dist velocity explosion that triggers stumble/fall freakouts!
+                            else if (Math.Abs(syncVel.Z) < 3.5f && dist < 8.0f)
+                            {
+                                float syncHoriz = new Vector2(syncVel.X, syncVel.Y).Length();
+                                float curHoriz = new Vector2(curVel.X, curVel.Y).Length();
+                                float maxHoriz = Math.Max(syncHoriz + 2.5f, 8.2f);
+                                if (curHoriz > maxHoriz || Math.Abs(curVel.Z) > 3.2f)
+                                {
+                                    Vector3 corr = (syncPos - curPos) * 2.2f;
+                                    float corrHoriz = new Vector2(corr.X, corr.Y).Length();
+                                    if (corrHoriz > 4.0f)
+                                    {
+                                        float s = 4.0f / corrHoriz;
+                                        corr.X *= s;
+                                        corr.Y *= s;
+                                    }
+                                    float vx = syncVel.X + corr.X;
+                                    float vy = syncVel.Y + corr.Y;
+                                    float vz = Math.Max(-2.0f, Math.Min(2.0f, syncVel.Z));
+                                    p.Velocity = new Vector3(vx, vy, vz);
                                 }
                             }
                         }
@@ -1260,8 +1541,9 @@ namespace StoryCoopSync
                 {
                     Vector3 p = me.Position;
                     sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
-                        "me: pos=({0:F1},{1:F1},{2:F1}) hdg={3:F0} m=0x{4:X} hp={5} inVeh={6} cov={7} hAbove={8:F1}\n",
+                        "me: pos=({0:F1},{1:F1},{2:F1}) hdg={3:F0} m=0x{4:X} hp={5} cash={6}/{7} inVeh={8} cov={9} hAbove={10:F1}\n",
                         p.X, p.Y, p.Z, me.Heading, me.Model.Hash, me.Health,
+                        Game.Player.Money, SyncedCoopCash,
                         me.IsInVehicle() ? 1 : 0,
                         Function.Call<bool>(Hash.IS_PED_IN_COVER, me.Handle, false) ? 1 : 0,
                         Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle));

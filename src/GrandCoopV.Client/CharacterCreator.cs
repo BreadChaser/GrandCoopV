@@ -1043,12 +1043,26 @@ namespace StoryCoopSync
         private bool TrySpendShopCash(int price)
         {
             if (price <= 0) return true;
-            if (Game.Player.Money >= price)
+            // On GTA Online Freemode models (mp_m_freemode_01 / mp_f_freemode_01), GTA V Story Mode's
+            // Game.Player.Money ALWAYS returns 0! Read our synced Co-op Wallet (mirrored from Host) too!
+            int localMoney = 0;
+            try { localMoney = Game.Player.Money; } catch { }
+            int coopMoney = StoryCoopSyncClient.SyncedCoopCash;
+            int available = Math.Max(localMoney, coopMoney);
+
+            if (available >= price)
             {
-                Game.Player.Money -= price;
+                if (localMoney >= price)
+                {
+                    try { Game.Player.Money = localMoney - price; } catch { }
+                }
+                if (coopMoney >= price)
+                {
+                    StoryCoopSyncClient.SyncedCoopCash = coopMoney - price;
+                }
                 return true;
             }
-            Notification.PostTicker("~r~Not enough cash!~w~ Need ~g~$" + price, false);
+            Notification.PostTicker("~r~Not enough cash!~w~ Have ~g~$" + Math.Max(0, available) + "~w~ / Need ~g~$" + price, false);
             return false;
         }
 

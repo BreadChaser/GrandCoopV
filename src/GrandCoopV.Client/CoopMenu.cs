@@ -639,6 +639,14 @@ namespace StoryCoopSync
                     float hdg = Convert.ToSingle(e.Args[6]);
                     HandleCoverSyncReceived(senderId, inCov, hiCov, faceL, aimCov, hdg);
                 }
+                else if (cmd == "BIKE_SEAT_SYNC" && e.Args.Length >= 5)
+                {
+                    int senderId = Convert.ToInt32(e.Args[1]);
+                    int vehSyncId = Convert.ToInt32(e.Args[2]);
+                    int seatIdx = Convert.ToInt32(e.Args[3]);
+                    bool onBike = Convert.ToBoolean(e.Args[4]);
+                    HandleBikeSeatSyncReceived(senderId, vehSyncId, seatIdx, onBike);
+                }
                 else if (cmd == "KILL_DUP_VEH" && e.Args.Length >= 2)
                 {
                     int syncId = Convert.ToInt32(e.Args[1]);
