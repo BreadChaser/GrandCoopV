@@ -2015,13 +2015,21 @@ namespace StoryCoopSync
         {
             try
             {
+                Ped resolved = StoryCoopSyncClient.ResolveRemotePlayerPed(playerId);
+                if (resolved != null && resolved.Exists())
+                {
+                    return resolved;
+                }
                 Dictionary<int, RageCoop.Client.Player> players = API.Players;
                 if (players != null && players.ContainsKey(playerId))
                 {
                     RageCoop.Client.Player pl = players[playerId];
                     if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
                     {
-                        return pl.Character.MainPed;
+                        if (pl.Position.LengthSquared() <= 1f || pl.Character.MainPed.Position.DistanceTo(pl.Position) < 35f)
+                        {
+                            return pl.Character.MainPed;
+                        }
                     }
                 }
             }

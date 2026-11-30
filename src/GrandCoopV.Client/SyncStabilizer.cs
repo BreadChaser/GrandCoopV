@@ -41,6 +41,10 @@ namespace StoryCoopSync
         private PropertyInfo _spWeaponCompProp = null;
         private PropertyInfo _spCurWeaponHashProp = null;
         private PropertyInfo _spSpeedProp = null;
+        private PropertyInfo _spIsPlayerProp = null;
+        private PropertyInfo _spOwnerIdProp = null;
+        private PropertyInfo _spPlayerProp = null;
+        private PropertyInfo _plPedIdProp = null;
 
         // Shared non-null empty dictionary to fix RageCoop's Compare(null, null) == false weapon-respawn loop
         private static readonly Dictionary<uint, bool> _emptyWeaponComponents = new Dictionary<uint, bool>();
@@ -142,6 +146,12 @@ namespace StoryCoopSync
                 _spWeaponCompProp = spType.GetProperty("WeaponComponents", instFlags);
                 _spCurWeaponHashProp = spType.GetProperty("CurrentWeaponHash", instFlags);
                 _spSpeedProp = spType.GetProperty("Speed", instFlags);
+                _spIsPlayerProp = spType.GetProperty("IsPlayer", instFlags) ?? seType.GetProperty("IsPlayer", instFlags);
+                _spOwnerIdProp = spType.GetProperty("OwnerID", instFlags) ?? seType.GetProperty("OwnerID", instFlags);
+                _spPlayerProp = spType.GetProperty("Player", instFlags) ?? spType.GetProperty("Owner", instFlags) ?? seType.GetProperty("Owner", instFlags);
+
+                Type plType = typeof(RageCoop.Client.Player);
+                _plPedIdProp = plType.GetProperty("PedID", instFlags);
             }
             catch { }
         }
@@ -261,10 +271,15 @@ namespace StoryCoopSync
                     {
                         if (kv.Key == API.LocalPlayerID) continue;
                         RageCoop.Client.Player pl = kv.Value;
-                        if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                        Ped rped = GetRemotePlayerPed(kv.Key);
+                        if (rped != null && rped.Exists())
                         {
-                            remotePlayerHandles.Add(pl.Character.MainPed.Handle);
-                            remotePlayerPositions.Add(pl.Character.MainPed.Position);
+                            remotePlayerHandles.Add(rped.Handle);
+                            remotePlayerPositions.Add(rped.Position);
+                        }
+                        else if (pl != null && pl.Position.LengthSquared() > 1f)
+                        {
+                            remotePlayerPositions.Add(pl.Position);
                         }
                     }
                 }
@@ -1009,7 +1024,7 @@ namespace StoryCoopSync
                 if (v is bool) return (bool)v;
             }
             catch { }
-            return false;
+            return true;
         }
 
         private static void SavePersistedAllowSnapshots(bool allow)
@@ -1222,7 +1237,7 @@ namespace StoryCoopSync
                             if (kv.Key == API.LocalPlayerID) continue;
                             RageCoop.Client.Player pl = kv.Value;
                             if (pl == null) continue;
-                            Ped rp = (pl.Character != null) ? pl.Character.MainPed : null;
+                            Ped rp = GetRemotePlayerPed(kv.Key);
                             if (rp != null && rp.Exists())
                             {
                                 Vector3 rpos = rp.Position;

@@ -1008,9 +1008,8 @@ namespace StoryCoopSync
                 foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
                 {
                     if (kv.Key == API.LocalPlayerID) continue;
-                    RageCoop.Client.Player pl = kv.Value;
-                    if (pl == null || pl.Character == null || pl.Character.MainPed == null || !pl.Character.MainPed.Exists()) continue;
-                    Ped rp = pl.Character.MainPed;
+                    Ped rp = GetRemotePlayerPed(kv.Key);
+                    if (rp == null || !rp.Exists()) continue;
                     if (rp.IsInVehicle() && rp.CurrentVehicle != null && rp.CurrentVehicle.Exists() &&
                         rp.CurrentVehicle.Handle == v.Handle)
                     {

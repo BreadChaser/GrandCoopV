@@ -247,6 +247,7 @@ namespace StoryCoopSync
             InitSyncStabilizerReflection();
 
             API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
+            ActiveInstance = this;
             API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostStateReceived);
             API.RegisterCustomEventHandler(EVT_BUDDY_WANTED, OnBuddyWantedReceived);
             API.RegisterCustomEventHandler(EVT_DIALOGUE_START, OnDialogueStartReceived);
@@ -278,8 +279,21 @@ namespace StoryCoopSync
             });
         }
 
+        internal static StoryCoopSyncClient ActiveInstance;
+
+        internal static Ped ResolveRemotePlayerPed(int playerId)
+        {
+            StoryCoopSyncClient inst = ActiveInstance;
+            if (inst != null && inst._running && !inst.IsSuperseded())
+            {
+                return inst.GetRemotePlayerPed(playerId);
+            }
+            return null;
+        }
+
         public override void OnStop()
         {
+            if (ActiveInstance == this) ActiveInstance = null;
             _running = false;
             try
             {
@@ -2454,8 +2468,7 @@ namespace StoryCoopSync
                     {
                         if (kv.Key == API.LocalPlayerID) continue;
                         RageCoop.Client.Player pl = kv.Value;
-                        if (pl == null || pl.Character == null) continue;
-                        Ped pPed = pl.Character.MainPed;
+                        Ped pPed = GetRemotePlayerPed(kv.Key);
                         if (pPed != null && pPed.Exists())
                         {
                             remotePlayerHandles.Add(pPed.Handle);
@@ -2811,10 +2824,11 @@ namespace StoryCoopSync
                     {
                         if (kv.Key == API.LocalPlayerID) continue;
                         RageCoop.Client.Player pl = kv.Value;
-                        if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                        Ped rp = GetRemotePlayerPed(kv.Key);
+                        if (rp != null && rp.Exists())
                         {
-                            remotePlayerHandles.Add(pl.Character.MainPed.Handle);
-                            remotePlayerPositions.Add(pl.Character.MainPed.Position);
+                            remotePlayerHandles.Add(rp.Handle);
+                            remotePlayerPositions.Add(rp.Position);
                         }
                         else if (pl != null && pl.Position.LengthSquared() > 1f)
                         {
@@ -2975,9 +2989,9 @@ namespace StoryCoopSync
                     {
                         if (kv.Key == API.LocalPlayerID) continue;
                         RageCoop.Client.Player pl = kv.Value;
-                        if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                        Ped rp = GetRemotePlayerPed(kv.Key);
+                        if (rp != null && rp.Exists())
                         {
-                            Ped rp = pl.Character.MainPed;
                             remotePlayerHandles.Add(rp.Handle);
                             if (rp.RelationshipGroup.Hash != buddyGroupHash)
                             {
@@ -3539,36 +3553,113 @@ namespace StoryCoopSync
 
                 if (_currentHostPlayerId != 0 && _currentHostPlayerId != API.LocalPlayerID && players.ContainsKey(_currentHostPlayerId))
                 {
-                    RageCoop.Client.Player hostPl = players[_currentHostPlayerId];
-                    if (hostPl != null && hostPl.Character != null && hostPl.Character.MainPed != null && hostPl.Character.MainPed.Exists())
-                    {
-                        return hostPl.Character.MainPed;
-                    }
+                    Ped hp = GetRemotePlayerPed(_currentHostPlayerId);
+                    if (hp != null && hp.Exists()) return hp;
                 }
 
                 foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
                 {
                     if (kv.Key == API.LocalPlayerID) continue;
-                    RageCoop.Client.Player pl = kv.Value;
-                    if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
-                    {
-                        return pl.Character.MainPed;
-                    }
+                    Ped hp = GetRemotePlayerPed(kv.Key);
+                    if (hp != null && hp.Exists()) return hp;
                 }
             }
             catch { }
             return null;
         }
 
+        // Bulletproof live remote-player Ped resolver:
+        // RageCoop's pl.Character.MainPed can go NULL or point to a recycled random NPC handle after respawns/cutscenes/model swaps!
+        // Always prefer EntityPool.PedsByID[pl.PedID] or live SyncedPed (IsPlayer / OwnerID) verified against pl.Position!
         private Ped GetRemotePlayerPed(int playerId)
         {
             try
             {
+                if (playerId == 0 || playerId == API.LocalPlayerID) return null;
                 Dictionary<int, RageCoop.Client.Player> players = API.Players;
-                if (players != null && players.ContainsKey(playerId))
+                RageCoop.Client.Player pl = (players != null && players.ContainsKey(playerId)) ? players[playerId] : null;
+                Vector3 netPos = (pl != null) ? pl.Position : Vector3.Zero;
+                bool hasNetPos = netPos.LengthSquared() > 1f;
+
+                if (_pedsByIdField != null)
                 {
-                    RageCoop.Client.Player pl = players[playerId];
-                    if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                    Dictionary<int, SyncedPed> dp = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
+                    if (dp != null && dp.Count > 0)
+                    {
+                        // 1. Direct lookup via Player.PedID (exact live SyncedPed!)
+                        if (pl != null && _plPedIdProp != null)
+                        {
+                            try
+                            {
+                                int pedId = Convert.ToInt32(_plPedIdProp.GetValue(pl, null));
+                                SyncedPed directSp;
+                                if (pedId != 0 && dp.TryGetValue(pedId, out directSp) && directSp != null && !directSp.IsLocal &&
+                                    directSp.MainPed != null && directSp.MainPed.Exists())
+                                {
+                                    if (!hasNetPos || directSp.MainPed.Position.DistanceTo(netPos) < 40f)
+                                        return directSp.MainPed;
+                                }
+                            }
+                            catch { }
+                        }
+
+                        // 2. Scan live SyncedPeds in EntityPool for IsPlayer / matching OwnerID / closest to netPos
+                        Ped bestByOwner = null;
+                        float bestOwnerDist = float.MaxValue;
+                        Ped bestByPos = null;
+                        float bestPosDist = 14f;
+
+                        foreach (SyncedPed sp in new List<SyncedPed>(dp.Values))
+                        {
+                            if (sp == null || sp.IsLocal || sp.MainPed == null || !sp.MainPed.Exists()) continue;
+
+                            bool isPlayerPed = false;
+                            if (_spIsPlayerProp != null)
+                            {
+                                try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch { }
+                            }
+
+                            int ownerId = 0;
+                            if (_spOwnerIdProp != null)
+                            {
+                                try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch { }
+                            }
+                            if (ownerId == 0 && _spPlayerProp != null)
+                            {
+                                try
+                                {
+                                    RageCoop.Client.Player spPl = _spPlayerProp.GetValue(sp, null) as RageCoop.Client.Player;
+                                    if (spPl != null) ownerId = spPl.ID;
+                                }
+                                catch { }
+                            }
+
+                            float d = hasNetPos ? sp.MainPed.Position.DistanceTo(netPos) : 0f;
+
+                            if (ownerId == playerId && (isPlayerPed || !hasNetPos || d < 25f))
+                            {
+                                if (d < bestOwnerDist)
+                                {
+                                    bestOwnerDist = d;
+                                    bestByOwner = sp.MainPed;
+                                }
+                            }
+                            else if (isPlayerPed && hasNetPos && d < bestPosDist)
+                            {
+                                bestPosDist = d;
+                                bestByPos = sp.MainPed;
+                            }
+                        }
+
+                        if (bestByOwner != null && (!hasNetPos || bestOwnerDist < 40f)) return bestByOwner;
+                        if (bestByPos != null) return bestByPos;
+                    }
+                }
+
+                // 3. Fallback to pl.Character.MainPed ONLY if it is genuinely near pl.Position (reject recycled NPCs!)
+                if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                {
+                    if (!hasNetPos || pl.Character.MainPed.Position.DistanceTo(netPos) < 35f)
                     {
                         return pl.Character.MainPed;
                     }
@@ -3679,9 +3770,9 @@ namespace StoryCoopSync
 
                     if (chosen != null)
                     {
-                        if (chosen.Character != null && chosen.Character.MainPed != null && chosen.Character.MainPed.Exists())
+                        Ped b = GetRemotePlayerPed(chosen.ID);
+                        if (b != null && b.Exists())
                         {
-                            Ped b = chosen.Character.MainPed;
                             Vector3 livePos = chosen.Position.Length() > 1f ? chosen.Position : b.Position;
                             // Only consider target's vehicle if it is genuinely at their LIVE position (prevents random stale car!)
                             if (b.IsInVehicle() && b.CurrentVehicle != null && b.CurrentVehicle.Exists() &&
