@@ -88,7 +88,7 @@ function Find-LocalResourcesDir {
         (Join-Path $RepoRoot "dist\Resources")
     )
     foreach ($cand in $candidates) {
-        if (Test-Path -LiteralPath (Join-Path $cand "Server\GrandCoopV\GrandCoopV.Server.dll")) {
+        if (Test-Path -LiteralPath (Join-Path $cand "Server\GrandCoopV\GrandCoopV.dll")) {
             return $cand
         }
     }
@@ -264,7 +264,7 @@ $clientDll = Get-ChildItem -LiteralPath (Join-Path $ServerDir "Resources\Client\
 $checks = @(
     @{ Label = "RageCoop.Server.exe";                                        Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "RageCoop.Server.exe")) },
     @{ Label = "Settings.xml (AnnounceSelf=false, KickGodMode=false)";       Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Settings.xml")) },
-    @{ Label = "Resources\Server\GrandCoopV\GrandCoopV.Server.dll";          Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Resources\Server\GrandCoopV\GrandCoopV.Server.dll")) },
+    @{ Label = "Resources\Server\GrandCoopV\GrandCoopV.dll";                 Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Resources\Server\GrandCoopV\GrandCoopV.dll")) },
     @{ Label = "Resources\Server\data\GrandCoopV\StoryCoopConfig.json";      Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Resources\Server\data\GrandCoopV\StoryCoopConfig.json")) },
     @{ Label = "Resources\Client\GrandCoopV\GrandCoopV_Client_*.dll";        Ok = ($null -ne $clientDll) }
 )

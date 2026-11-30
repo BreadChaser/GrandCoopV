@@ -39,7 +39,7 @@ else
 fi
 
 # Keep only the clean runtime assemblies in the server resource folder
-find "$OUT_SRV" -maxdepth 1 -type f ! -name "GrandCoopV.Server.dll" ! -name "GrandCoopV.Core.dll" ! -name "GrandCoopV.Protocol.dll" -delete
+find "$OUT_SRV" -maxdepth 1 -type f ! -name "GrandCoopV.dll" ! -name "GrandCoopV.Core.dll" ! -name "GrandCoopV.Protocol.dll" -delete
 
 echo "==> Building GrandCoopV.Client (.NET Framework 4.8 via dotnet SDK)..."
 LEMON_DIR="$(dirname "$LEMONUI_DLL")"
@@ -85,7 +85,7 @@ if bad:
     print("FAIL: unexpected debug/deps files in zip:", bad)
     sys.exit(1)
 expected_dlls = {
-    "Resources/Server/GrandCoopV/GrandCoopV.Server.dll",
+    "Resources/Server/GrandCoopV/GrandCoopV.dll",
     "Resources/Server/GrandCoopV/GrandCoopV.Core.dll",
     "Resources/Server/GrandCoopV/GrandCoopV.Protocol.dll",
     f"Resources/Client/GrandCoopV/GrandCoopV_Client_{suffix}.dll",

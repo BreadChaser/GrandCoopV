@@ -108,7 +108,7 @@ find_local_resources() {
         "$SCRIPT_DIR/Resources" \
         "$REPO_ROOT/dist/Resources"
     do
-        if [[ -f "$cand/Server/GrandCoopV/GrandCoopV.Server.dll" ]]; then
+        if [[ -f "$cand/Server/GrandCoopV/GrandCoopV.dll" ]]; then
             printf '%s\n' "$cand"
             return 0
         fi
@@ -360,7 +360,7 @@ else
 fi
 
 check_file "Settings.xml (AnnounceSelf=false, KickGodMode=false)" "$SERVER_DIR/Settings.xml"
-check_file "Resources/Server/GrandCoopV/GrandCoopV.Server.dll" "$SERVER_DIR/Resources/Server/GrandCoopV/GrandCoopV.Server.dll"
+check_file "Resources/Server/GrandCoopV/GrandCoopV.dll" "$SERVER_DIR/Resources/Server/GrandCoopV/GrandCoopV.dll"
 check_file "Resources/Server/data/GrandCoopV/StoryCoopConfig.json" "$SERVER_DIR/Resources/Server/data/GrandCoopV/StoryCoopConfig.json"
 
 if compgen -G "$SERVER_DIR/Resources/Client/GrandCoopV/GrandCoopV_Client_*.dll" >/dev/null; then

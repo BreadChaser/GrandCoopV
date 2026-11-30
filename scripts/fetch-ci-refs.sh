@@ -6,7 +6,7 @@ set -euo pipefail
 # without committing third-party binaries to git.
 
 OUT_DIR="${1:-$(pwd)/.ci-refs}"
-mkdir -p "$OUT_DIR/server" "$OUT_DIR/gtav/scripts/RageCoop" "$OUT_DIR/lemon"
+mkdir -p "$OUT_DIR/server" "$OUT_DIR/server-bin" "$OUT_DIR/gtav/scripts/RageCoop" "$OUT_DIR/lemon"
 
 python3 - "$OUT_DIR" <<'PYEOF'
 import hashlib, os, struct, sys, urllib.request, zipfile, zlib
@@ -95,7 +95,11 @@ def extract_dotnet_singlefile(bundle_bytes, targets, dest_dir):
 
 srv_zip = download_verified("rc_server")
 with zipfile.ZipFile(srv_zip) as zf:
-    extract_dotnet_singlefile(zf.read("RageCoop.Server"), {"RageCoop.Server.dll", "RageCoop.Core.dll"}, os.path.join(out_dir, "server"))
+    srv_bin_bytes = zf.read("RageCoop.Server")
+    extract_dotnet_singlefile(srv_bin_bytes, {"RageCoop.Server.dll", "RageCoop.Core.dll"}, os.path.join(out_dir, "server"))
+    srv_bin_path = os.path.join(out_dir, "server-bin", "RageCoop.Server")
+    open(srv_bin_path, "wb").write(srv_bin_bytes)
+    os.chmod(srv_bin_path, 0o755)
 
 cli_zip = download_verified("rc_client")
 with zipfile.ZipFile(cli_zip) as zf:

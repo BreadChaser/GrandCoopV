@@ -169,7 +169,7 @@ official GitHub releases directly — no third-party binaries bundled.
 1. Download the latest release zip from
    [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
 2. Extract `Resources/` directly into your RAGECOOP-V server folder so you have:
-   - `Resources/Server/GrandCoopV/GrandCoopV.Server.dll` (plus `GrandCoopV.Core.dll` and `GrandCoopV.Protocol.dll`)
+   - `Resources/Server/GrandCoopV/GrandCoopV.dll` (plus `GrandCoopV.Core.dll` and `GrandCoopV.Protocol.dll`)
    - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_4.dll`
 3. Copy [`server-template/Settings.xml`](server-template/Settings.xml) into your
    server folder (or verify `<AnnounceSelf>false</AnnounceSelf>`,

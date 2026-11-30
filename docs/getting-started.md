@@ -186,7 +186,7 @@ After the script finishes, skip to
    └── Resources/
        ├── Server/
        │   ├── GrandCoopV/
-       │   │   ├── GrandCoopV.Server.dll
+       │   │   ├── GrandCoopV.dll
        │   │   ├── GrandCoopV.Core.dll
        │   │   └── GrandCoopV.Protocol.dll
        │   └── data/

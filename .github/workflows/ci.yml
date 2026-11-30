@@ -35,6 +35,9 @@ jobs:
           bash ./build.sh
           sha256sum dist/GrandCoopV-*.zip dist/Resources/Server/GrandCoopV/*.dll dist/Resources/Client/GrandCoopV/*.dll
 
+      - name: Run headless RageCoop.Server smoke & legacy-migration test
+        run: bash scripts/smoke-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server"
+
       - name: Build GrandCoopV.Client DevTools (.NET Framework 4.8)
         run: |
           dotnet build src/GrandCoopV.Client/GrandCoopV.Client.csproj -c Release \
