@@ -59,6 +59,57 @@ namespace StoryCoopSync
             new SafehouseZone(1693.0f, 3760.0f, 34.7f, 24f),     // Sandy Shores
             new SafehouseZone(-330.0f, 6084.0f, 31.5f, 24f),     // Paleto Bay
             new SafehouseZone(2567.0f, 294.0f, 108.7f, 24f),     // Tataviam Mountains
+            // Los Santos Customs & Beeker's Garage
+            new SafehouseZone(-356.0f, -134.0f, 39.0f, 30f),     // LSC Burton
+            new SafehouseZone(731.0f, -1088.0f, 22.2f, 30f),     // LSC La Mesa
+            new SafehouseZone(-1155.0f, -2007.0f, 13.2f, 30f),   // LSC LSIA
+            new SafehouseZone(1175.0f, 2640.0f, 37.8f, 30f),     // LSC Route 68
+            new SafehouseZone(110.0f, 6626.0f, 31.8f, 30f),      // Beeker's Garage Paleto Bay
+            // Clothing Stores (Ponsonbys, Suburban, Binco / Discount)
+            new SafehouseZone(-710.0f, -153.0f, 37.4f, 22f),     // Ponsonbys Rockford Hills
+            new SafehouseZone(-163.0f, -303.0f, 39.7f, 22f),     // Ponsonbys Burton
+            new SafehouseZone(-1450.0f, -237.0f, 49.8f, 22f),    // Ponsonbys Morningwood
+            new SafehouseZone(125.0f, -223.0f, 54.6f, 22f),      // Suburban Hawick
+            new SafehouseZone(-1193.0f, -768.0f, 17.3f, 22f),    // Suburban Del Perro
+            new SafehouseZone(614.0f, 2762.0f, 42.1f, 22f),      // Suburban Harmony
+            new SafehouseZone(-3170.0f, 1044.0f, 20.9f, 22f),    // Suburban Chumash
+            new SafehouseZone(75.0f, -1392.0f, 29.4f, 22f),      // Discount Strawberry
+            new SafehouseZone(425.0f, -806.0f, 29.5f, 22f),      // Binco Textile City
+            new SafehouseZone(-822.0f, -1073.0f, 11.3f, 22f),    // Binco Vespucci
+            new SafehouseZone(1693.0f, 4822.0f, 42.1f, 22f),     // Discount Grapeseed
+            new SafehouseZone(1196.0f, 2710.0f, 38.2f, 22f),     // Discount Route 68
+            new SafehouseZone(-1101.0f, 2710.0f, 19.1f, 22f),    // Discount Zancudo
+            new SafehouseZone(4.0f, 6512.0f, 31.9f, 22f),        // Discount Paleto Bay
+            // Barber Shops & Tattoo Parlors
+            new SafehouseZone(-814.0f, -184.0f, 37.6f, 20f),     // Bob Mulet Rockford
+            new SafehouseZone(136.0f, -1708.0f, 29.3f, 20f),     // Herr Kutz Davis
+            new SafehouseZone(-1282.0f, -1117.0f, 7.0f, 20f),    // Beachcombover Vespucci
+            new SafehouseZone(1931.0f, 3729.0f, 32.8f, 20f),     // O'Sheas Sandy Shores
+            new SafehouseZone(1212.0f, -472.0f, 66.2f, 20f),     // Herr Kutz Mirror Park
+            new SafehouseZone(-33.0f, -152.0f, 57.1f, 20f),      // Herr Kutz Hawick
+            new SafehouseZone(-278.0f, 6228.0f, 31.7f, 20f),     // Herr Kutz Paleto Bay
+            new SafehouseZone(1322.0f, -1652.0f, 52.3f, 20f),    // Tattoo El Burro
+            new SafehouseZone(-1154.0f, -1425.0f, 5.0f, 20f),    // Tattoo Vespucci
+            new SafehouseZone(322.0f, 180.0f, 103.6f, 20f),      // Tattoo Vinewood
+            new SafehouseZone(-3170.0f, 1075.0f, 20.8f, 20f),    // Tattoo Chumash
+            new SafehouseZone(1864.0f, 3747.0f, 33.0f, 20f),     // Tattoo Sandy Shores
+            new SafehouseZone(-293.0f, 6200.0f, 31.5f, 20f),     // Tattoo Paleto Bay
+            // 24/7, LTD & Rob's Liquor Convenience Stores
+            new SafehouseZone(25.0f, -1347.0f, 29.5f, 20f),      // 24/7 Strawberry
+            new SafehouseZone(-48.0f, -1757.0f, 29.4f, 20f),     // LTD Davis
+            new SafehouseZone(-707.0f, -914.0f, 19.2f, 20f),     // LTD Little Seoul
+            new SafehouseZone(-1222.0f, -907.0f, 12.3f, 20f),    // Rob's Liquor Vespucci
+            new SafehouseZone(-1487.0f, -379.0f, 40.2f, 20f),    // Rob's Liquor Morningwood
+            new SafehouseZone(1135.0f, -982.0f, 46.4f, 20f),     // Rob's Liquor El Burro
+            new SafehouseZone(374.0f, 326.0f, 103.6f, 20f),      // 24/7 Clinton Ave
+            new SafehouseZone(1163.0f, -323.0f, 69.2f, 20f),     // LTD Mirror Park
+            new SafehouseZone(2557.0f, 382.0f, 108.6f, 20f),     // 24/7 Palomino Fwy
+            new SafehouseZone(-3039.0f, 585.0f, 7.9f, 20f),      // 24/7 Inseno Rd
+            new SafehouseZone(-3242.0f, 1001.0f, 12.8f, 20f),    // 24/7 Barbareno Rd
+            new SafehouseZone(547.0f, 2671.0f, 42.2f, 20f),      // 24/7 Harmony
+            new SafehouseZone(1961.0f, 3740.0f, 32.3f, 20f),     // 24/7 Sandy Shores
+            new SafehouseZone(1698.0f, 4924.0f, 42.1f, 20f),     // LTD Grapeseed
+            new SafehouseZone(1729.0f, 6414.0f, 35.0f, 20f),     // 24/7 Mount Chiliad
         };
 
         private sealed class LocalUnlockedDoor

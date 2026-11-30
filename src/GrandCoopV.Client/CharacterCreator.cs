@@ -68,6 +68,7 @@ namespace StoryCoopSync
         };
 
         private static WeaponHash[] _allWeaponsCache = null;
+        private static uint[] _allWeaponComponentsCache = null;
 
         /// <summary>
         /// Public hook so CoopMenu.cs (or any other script) can open the F6 Character Studio in one line.
@@ -264,7 +265,89 @@ namespace StoryCoopSync
         {
             public uint Hash;
             public int Ammo;
+            public int Tint;
+            public List<uint> Components;
         }
+
+        private struct ShopInteractZone
+        {
+            public float X, Y, Z;
+            public float EnterRadius;
+            public float ExitRadius;
+            public ShopInteractZone(float x, float y, float z, float enterR, float exitR)
+            {
+                X = x; Y = y; Z = z; EnterRadius = enterR; ExitRadius = exitR;
+            }
+        }
+
+        // All GTA V Story Mode shops & world activities whose native scripts require Michael/Franklin/Trevor.
+        // Freemode Partners auto-morph seamlessly to Story Ped inside these zones and restore their Online look on exit
+        // (preserving all bought weapons, attachments, tints, armor, and car mods!).
+        private static readonly ShopInteractZone[] AutoShopZones = new ShopInteractZone[]
+        {
+            // All 11 Ammu-Nations
+            new ShopInteractZone(22.0f, -1107.0f, 29.8f, 18f, 25f),
+            new ShopInteractZone(810.0f, -2157.0f, 29.6f, 18f, 25f),
+            new ShopInteractZone(252.0f, -50.0f, 69.9f, 15f, 21f),
+            new ShopInteractZone(842.0f, -1033.0f, 28.2f, 15f, 21f),
+            new ShopInteractZone(-662.0f, -935.0f, 21.8f, 15f, 21f),
+            new ShopInteractZone(-1306.0f, -394.0f, 36.7f, 15f, 21f),
+            new ShopInteractZone(-3172.0f, 1088.0f, 20.8f, 15f, 21f),
+            new ShopInteractZone(-1117.0f, 2698.0f, 18.6f, 15f, 21f),
+            new ShopInteractZone(1693.0f, 3760.0f, 34.7f, 15f, 21f),
+            new ShopInteractZone(-330.0f, 6084.0f, 31.5f, 15f, 21f),
+            new ShopInteractZone(2567.0f, 294.0f, 108.7f, 15f, 21f),
+            // Los Santos Customs & Beeker's Garage (wide radius so garage doors open as you pull up)
+            new ShopInteractZone(-356.0f, -134.0f, 39.0f, 24f, 34f),
+            new ShopInteractZone(731.0f, -1088.0f, 22.2f, 24f, 34f),
+            new ShopInteractZone(-1155.0f, -2007.0f, 13.2f, 24f, 34f),
+            new ShopInteractZone(1175.0f, 2640.0f, 37.8f, 24f, 34f),
+            new ShopInteractZone(110.0f, 6626.0f, 31.8f, 24f, 34f),
+            // 24/7, LTD & Rob's Liquor
+            new ShopInteractZone(25.0f, -1347.0f, 29.5f, 12f, 18f),
+            new ShopInteractZone(-48.0f, -1757.0f, 29.4f, 12f, 18f),
+            new ShopInteractZone(-707.0f, -914.0f, 19.2f, 12f, 18f),
+            new ShopInteractZone(-1222.0f, -907.0f, 12.3f, 12f, 18f),
+            new ShopInteractZone(-1487.0f, -379.0f, 40.2f, 12f, 18f),
+            new ShopInteractZone(1135.0f, -982.0f, 46.4f, 12f, 18f),
+            new ShopInteractZone(374.0f, 326.0f, 103.6f, 12f, 18f),
+            new ShopInteractZone(1163.0f, -323.0f, 69.2f, 12f, 18f),
+            new ShopInteractZone(2557.0f, 382.0f, 108.6f, 12f, 18f),
+            new ShopInteractZone(-3039.0f, 585.0f, 7.9f, 12f, 18f),
+            new ShopInteractZone(-3242.0f, 1001.0f, 12.8f, 12f, 18f),
+            new ShopInteractZone(547.0f, 2671.0f, 42.2f, 12f, 18f),
+            new ShopInteractZone(1961.0f, 3740.0f, 32.3f, 12f, 18f),
+            new ShopInteractZone(1698.0f, 4924.0f, 42.1f, 12f, 18f),
+            new ShopInteractZone(1729.0f, 6414.0f, 35.0f, 12f, 18f),
+            // Car Washes, Cinemas, Vanilla Unicorn, Cable Car, Golf
+            new ShopInteractZone(26.0f, -1392.0f, 29.3f, 16f, 24f),    // Car Wash Strawberry
+            new ShopInteractZone(-699.0f, -933.0f, 19.0f, 16f, 24f),   // Car Wash Little Seoul
+            new ShopInteractZone(393.0f, -711.0f, 29.3f, 12f, 18f),    // Ten Cent Theater
+            new ShopInteractZone(300.0f, 200.0f, 104.4f, 12f, 18f),    // Oriental / Doppler Theater
+            new ShopInteractZone(-1423.0f, -214.0f, 46.5f, 12f, 18f),  // Tivoli Cinema
+            new ShopInteractZone(128.0f, -1298.0f, 29.2f, 16f, 24f),   // Vanilla Unicorn
+            new ShopInteractZone(-741.0f, 5595.0f, 41.7f, 14f, 22f),   // Cable Car Paleto
+            new ShopInteractZone(446.0f, 5572.0f, 781.2f, 14f, 22f),   // Cable Car Chiliad
+            new ShopInteractZone(-1368.0f, 56.0f, 54.0f, 14f, 22f),    // Golf Club Entrance
+        };
+
+        private static readonly string[] ActiveShopScriptNames = new string[]
+        {
+            "gunclub_shop",
+            "carmod_shop",
+            "clothes_shop_sp",
+            "hairdo_shop_sp",
+            "tattoo_shop",
+            "carwash1",
+            "carwash2",
+            "act_cinema",
+            "stripclub",
+            "cablecar"
+        };
+
+        private bool _tempShopStoryMode = false;
+        private DateTime _lastShopZoneCheck = DateTime.MinValue;
+        private DateTime _lastShopToastAt = DateTime.MinValue;
 
         // Script lifecycle & networking state
         private bool _running = false;
@@ -452,6 +535,11 @@ namespace StoryCoopSync
                     Notification.PostTicker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
                     return;
                 }
+                if (_tempShopStoryMode)
+                {
+                    _tempShopStoryMode = false;
+                    _pendingLocalApply = true;
+                }
                 EnsureStudioMenusInitialized();
                 RememberCurrentStoryPed();
                 SyncStudioUiFromProfile();
@@ -623,7 +711,7 @@ namespace StoryCoopSync
 
         private void UpdateSharedFreemodeFlags()
         {
-            bool localActive = !_isHostRole && _profile != null && _profile.Enabled;
+            bool localActive = !_isHostRole && !_tempShopStoryMode && _profile != null && _profile.Enabled;
             IsLocalFreemodeActive = localActive;
             try
             {
@@ -734,11 +822,20 @@ namespace StoryCoopSync
             if (me != null && me.Exists())
             {
                 bool deadNow = me.IsDead || !Game.Player.IsAlive;
-                if (_wasDead && !deadNow && !_isHostRole && _profile.Enabled)
+                if (_wasDead && !deadNow && !_isHostRole && !_tempShopStoryMode && _profile.Enabled)
                 {
                     _pendingLocalApply = true;
                 }
                 _wasDead = deadNow;
+            }
+
+            // Auto-morph Freemode Partners into Story Ped inside SP shops (Ammu-Nation, LSC, 24/7, etc.)
+            // and seamlessly restore Online character + all bought weapons/attachments on exit!
+            if (!_isHostRole && _roleKnown && _profileLoadedFromServer && _profile != null && _profile.Enabled &&
+                (now - _lastShopZoneCheck).TotalMilliseconds >= 500.0)
+            {
+                _lastShopZoneCheck = now;
+                TickAutoShopMode(now);
             }
 
             // Handle deferred / non-blocking model request & swap
@@ -752,7 +849,7 @@ namespace StoryCoopSync
             }
 
             // Periodic local overlay/hair maintenance (every 2.5s when already on Freemode ped as Partner)
-            if (!_isHostRole && _profile.Enabled && !_pendingLocalApply && (now - _lastLocalMaintainTick).TotalMilliseconds >= 2500.0)
+            if (!_isHostRole && !_tempShopStoryMode && _profile.Enabled && !_pendingLocalApply && (now - _lastLocalMaintainTick).TotalMilliseconds >= 2500.0)
             {
                 _lastLocalMaintainTick = now;
                 MaintainLocalFreemodeAppearance();
@@ -783,13 +880,85 @@ namespace StoryCoopSync
             return true;
         }
 
+        private bool IsAnyShopScriptRunning()
+        {
+            try
+            {
+                if (!Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle))
+                    return true;
+                for (int i = 0; i < ActiveShopScriptNames.Length; i++)
+                {
+                    int hash = Function.Call<int>(Hash.GET_HASH_KEY, ActiveShopScriptNames[i]);
+                    if (Function.Call<int>(Hash.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, hash) > 0)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private void TickAutoShopMode(DateTime now)
+        {
+            if (_studioPool != null && _studioPool.AreAnyVisible) return;
+            if (!IsSafeToSwapModel()) return;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+            GTA.Math.Vector3 pos = me.Position;
+
+            if (!_tempShopStoryMode)
+            {
+                if (me.IsInCombat) return;
+                for (int i = 0; i < AutoShopZones.Length; i++)
+                {
+                    ShopInteractZone z = AutoShopZones[i];
+                    float dx = pos.X - z.X;
+                    float dy = pos.Y - z.Y;
+                    float dz = pos.Z - z.Z;
+                    if (dx * dx + dy * dy + dz * dz <= z.EnterRadius * z.EnterRadius)
+                    {
+                        _tempShopStoryMode = true;
+                        _pendingLocalApply = true;
+                        _pendingSyncAfterApply = false;
+                        UpdateSharedFreemodeFlags();
+                        if ((now - _lastShopToastAt).TotalSeconds >= 10.0)
+                        {
+                            _lastShopToastAt = now;
+                            Notification.PostTicker("~y~Shop Access:~w~ Enabled Story Ped for shop interaction (Online look returns on exit).", false);
+                        }
+                        return;
+                    }
+                }
+            }
+            else
+            {
+                // Stay in Story Ped while inside any shop exit zone OR while a shop menu/cutscene is running
+                if (IsAnyShopScriptRunning()) return;
+                for (int i = 0; i < AutoShopZones.Length; i++)
+                {
+                    ShopInteractZone z = AutoShopZones[i];
+                    float dx = pos.X - z.X;
+                    float dy = pos.Y - z.Y;
+                    float dz = pos.Z - z.Z;
+                    if (dx * dx + dy * dy + dz * dz <= z.ExitRadius * z.ExitRadius)
+                        return;
+                }
+
+                // Cleanly exited shop -> restore custom GTA Online character with all newly bought weapons & attachments!
+                _tempShopStoryMode = false;
+                _pendingLocalApply = true;
+                _pendingSyncAfterApply = true;
+                UpdateSharedFreemodeFlags();
+            }
+        }
+
         private void TickPendingLocalApply(DateTime now)
         {
             if (!_pendingLocalApply) return;
             if (!IsSafeToSwapModel()) return;
 
             Ped me = Game.Player.Character;
-            int targetHash = _isHostRole ? GetStoryTargetModelHash() : _profile.TargetModelHash;
+            int targetHash = (_isHostRole || _tempShopStoryMode) ? GetStoryTargetModelHash() : _profile.TargetModelHash;
 
             // If we're already on the target model, just apply appearance immediately (no swap needed!)
             if (me.Model.Hash == targetHash)
@@ -915,12 +1084,23 @@ namespace StoryCoopSync
             Function.Call(Hash.SET_ENTITY_HEALTH, newPed.Handle, targetHealth, 0);
             Function.Call(Hash.SET_PED_ARMOUR, newPed.Handle, Clamp(savedArmor, 0, 100));
 
-            // Restore weapons & ammo
+            // Restore weapons, ammo, tints & attachments (suppressors, scopes, flashlights, extended mags, grips)
             for (int i = 0; i < savedWeapons.Count; i++)
             {
                 SavedWeapon sw = savedWeapons[i];
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, newPed.Handle, sw.Hash, sw.Ammo, false, false);
                 Function.Call(Hash.SET_PED_AMMO, newPed.Handle, sw.Hash, sw.Ammo);
+                if (sw.Tint > 0)
+                {
+                    Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, newPed.Handle, sw.Hash, sw.Tint);
+                }
+                if (sw.Components != null)
+                {
+                    for (int c = 0; c < sw.Components.Count; c++)
+                    {
+                        Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, newPed.Handle, sw.Hash, sw.Components[c]);
+                    }
+                }
             }
             if (selectedWeapon != 0 && Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, newPed.Handle, selectedWeapon, false))
             {
@@ -952,6 +1132,26 @@ namespace StoryCoopSync
                 _allWeaponsCache = filtered.ToArray();
             }
 
+            if (_allWeaponComponentsCache == null)
+            {
+                try
+                {
+                    Array compVals = Enum.GetValues(typeof(WeaponComponentHash));
+                    List<uint> comps = new List<uint>(compVals.Length);
+                    for (int i = 0; i < compVals.Length; i++)
+                    {
+                        uint ch = unchecked((uint)(WeaponComponentHash)compVals.GetValue(i));
+                        if (ch == 0 || ch == unchecked((uint)WeaponComponentHash.Invalid)) continue;
+                        comps.Add(ch);
+                    }
+                    _allWeaponComponentsCache = comps.ToArray();
+                }
+                catch
+                {
+                    _allWeaponComponentsCache = new uint[0];
+                }
+            }
+
             int h = ped.Handle;
             for (int i = 0; i < _allWeaponsCache.Length; i++)
             {
@@ -959,9 +1159,23 @@ namespace StoryCoopSync
                 if (Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, h, wh, false))
                 {
                     int ammo = Function.Call<int>(Hash.GET_AMMO_IN_PED_WEAPON, h, wh);
+                    int tint = Function.Call<int>(Hash.GET_PED_WEAPON_TINT_INDEX, h, wh);
+                    List<uint> ownedComps = null;
+                    for (int c = 0; c < _allWeaponComponentsCache.Length; c++)
+                    {
+                        uint ch = _allWeaponComponentsCache[c];
+                        if (Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON_COMPONENT, h, wh, ch))
+                        {
+                            if (ownedComps == null) ownedComps = new List<uint>(4);
+                            ownedComps.Add(ch);
+                        }
+                    }
+
                     SavedWeapon sw;
                     sw.Hash = wh;
                     sw.Ammo = Math.Max(0, ammo);
+                    sw.Tint = tint;
+                    sw.Components = ownedComps;
                     list.Add(sw);
                 }
             }
