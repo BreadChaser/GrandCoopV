@@ -185,9 +185,14 @@ After the script finishes, skip to
    ├── Settings.xml
    └── Resources/
        ├── Server/
-       │   └── GrandCoopV/
-       │       ├── GrandCoopV.Server.dll
-       │       └── StoryCoopConfig.json   (from server-template/ or created on first run)
+       │   ├── GrandCoopV/
+       │   │   ├── GrandCoopV.Server.dll
+       │   │   ├── GrandCoopV.Core.dll
+       │   │   └── GrandCoopV.Protocol.dll
+       │   └── data/
+       │       └── GrandCoopV/
+       │           ├── StoryCoopConfig.json   (from server-template/ or created on first run)
+       │           └── profiles/              (saved Partner appearance profiles)
        └── Client/
            └── GrandCoopV/
                └── GrandCoopV_Client_v1_0_4.dll
@@ -234,8 +239,19 @@ Start `RageCoop.Server`. In the console output you should see:
 
 ```text
 Loaded 2 script(s)
-[StoryCoopSync] ... Server active
+[GrandCoopV] Server v1.0.4 (proto 54) active | DataDir='.../Resources/Server/data/GrandCoopV' ...
 ```
+
+### Upgrading from `StoryCoopSync` or `v1.0.3-beta`
+
+If your server previously ran the legacy `StoryCoopSync` resource or `v1.0.3-beta`:
+
+1. Stop `RageCoop.Server`.
+2. Remove the old resource directories so two co-op mods do not run side by side:
+   - Delete `Resources/Server/StoryCoopSync/` (after verifying your config/profiles migrated on first start, or back up `StoryCoopConfig.json` and `profiles/` first).
+   - Delete `Resources/Client/StoryCoopSync/` and any cached `Resources/Temp/Client/StoryCoopSync.res`.
+3. Remove any legacy `snapshots/` directory in the server root left over from `v1.0.3-beta` default-on debug captures.
+4. Extract the new `GrandCoopV` release `Resources/` into the server folder and start `RageCoop.Server`. Existing `StoryCoopConfig.json` and `profiles/*.json` files are automatically migrated into `Resources/Server/data/GrandCoopV/`.
 
 ---
 
@@ -291,4 +307,4 @@ If something doesn't load, check these four log files in order:
   restart the server.
 - **Wrong player got assigned Host:** Either open **`F7`** and click **Claim
   Host Role (Use My Save)** / **Pass Host To Next Player**, or set
-  `HostUsername` in `Resources/Server/GrandCoopV/StoryCoopConfig.json`.
+  `HostUsername` in `Resources/Server/data/GrandCoopV/StoryCoopConfig.json`.

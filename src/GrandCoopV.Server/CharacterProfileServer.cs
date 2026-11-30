@@ -63,28 +63,9 @@ namespace StoryCoopSync
 
         private void MigrateLegacyProfilesIfPresent()
         {
-            if (string.Equals(_paths.LegacyProfilesDir, _paths.ProfilesDir, StringComparison.OrdinalIgnoreCase))
-                return;
-            if (!Directory.Exists(_paths.LegacyProfilesDir))
-                return;
-
-            string[] legacyFiles = Directory.GetFiles(_paths.LegacyProfilesDir, "*.json");
-            int migrated = 0;
-            for (int i = 0; i < legacyFiles.Length; i++)
-            {
-                string src = legacyFiles[i];
-                string dst = Path.Combine(_paths.ProfilesDir, Path.GetFileName(src));
-                if (File.Exists(dst)) continue;
-                try
-                {
-                    File.Copy(src, dst, overwrite: false);
-                    migrated++;
-                }
-                catch (Exception ex)
-                {
-                    Logger?.Warning($"[CharProfileServer] Skipped migrating legacy profile '{src}': {ex.Message}");
-                }
-            }
+            int migrated = ServerDataMigration.MigrateLegacyProfiles(
+                _paths,
+                warn => Logger?.Warning("[CharProfileServer] " + warn));
             if (migrated > 0)
             {
                 Logger?.Info($"[CharProfileServer] Migrated {migrated} legacy profile(s) into '{_paths.ProfilesDir}'");

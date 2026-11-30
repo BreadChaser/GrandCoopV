@@ -106,14 +106,21 @@ All screenshots were taken in-game.
 - **One-button ride along (`F8`)**: unlocks and hops into an open seat
   in the Host's vehicle; if the vehicle is full, the Host spawns a stationary,
   synced Wingman ride with clearance checks that seats you automatically
-- **Optional live client hot-reload (dev flag)**: when `AutoHotReloadClient` is
-  explicitly enabled in `StoryCoopConfig.json`, updating the configured client
-  DLL pushes a validated live reload to connected players without restarting the
-  server (off by default in release configs)
-- **Quick travel**: teleport to the Host, summon all Partners, or warp straight
-  to the Host's active objective from `F7`
+- **Optional live client hot-reload (dev builds only)**: compiled only with
+  `-p:DefineConstants=GRANDCOOP_DEVTOOLS` and gated behind
+  `AutoHotReloadClient` in `StoryCoopConfig.json` (absent from release client
+  DLLs and off by default)
+- **Quick travel**: teleport to the Host (`F11`), summon all Partners
+  (Host-only), or warp straight to the Host's active objective from `F7`
 
 ## Install
+
+> [!NOTE]
+> **Release status:** The `main` branch targets **v1.0.4** (in development).
+> The currently published GitHub release zip (`v1.0.3-beta`) predates
+> `PartnerSaveGuard`, the `Resources/Server/data/GrandCoopV/` layout, and the
+> dev-flag gating of debug snapshots and hot-reload. Build from source on `main`
+> or wait for the `v1.0.4` release tag for the v1.0.4 behaviour documented below.
 
 > [!IMPORTANT]
 > **Server-side install only — clients do NOT install Grand Coop V.**
@@ -171,9 +178,11 @@ official GitHub releases directly — no third-party binaries bundled.
    cutscenes).
 4. Start (or restart) `RageCoop.Server`. The console should report
    `Loaded 2 script(s)` (`StoryCoopSyncServer` and `CharacterProfileServer`).
-5. On first run, `Resources/Server/GrandCoopV/StoryCoopConfig.json` is created
-   automatically (or copy
+5. On first run, `Resources/Server/data/GrandCoopV/StoryCoopConfig.json` is
+   created automatically (or copy
    [`server-template/StoryCoopConfig.json`](server-template/StoryCoopConfig.json)).
+   Upgrading from `StoryCoopSync` or `v1.0.3-beta`? See the
+   [Upgrade checklist](docs/getting-started.md#upgrading-from-storycoopsync-or-v103-beta).
 
 **Players joining (nothing from Grand Coop V to install)**
 
@@ -185,7 +194,7 @@ connect, and the server sends Grand Coop V automatically.
 
 ## Configuration
 
-`Resources/Server/GrandCoopV/StoryCoopConfig.json` is generated on first launch:
+`Resources/Server/data/GrandCoopV/StoryCoopConfig.json` is generated on first launch:
 
 | Key | Default | What it does |
 |---|---|---|
@@ -193,14 +202,14 @@ connect, and the server sends Grand Coop V automatically.
 | `PreferLocalhostHost` | `true` | Prefer a client connecting from `127.0.0.1` when choosing the initial Host. |
 | `AutoAssignFirstHost` | `true` | Assign the first player who joins as Host, and promote the next player if the Host leaves. |
 | `AllowLiveHostSwap` | `true` | Allow players to claim or pass the Host role live from the `F7` menu. |
-| `AutoHotReloadClient` | `false` | Optional developer feature: watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_4.dll`) and push validated live reloads without restarting `RageCoop.Server`. |
+| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_4.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
 | `ClientDllName` | `""` | Explicit client DLL filename for hot-reload. Leave empty to use the canonical versioned client DLL. |
-| `EnableDebugSnapshots` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): store bounded side-by-side sync diagnostics under `<DataFolder>/debug-snapshots/` (max 40 files). |
+| `EnableDebugSnapshots` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): store bounded side-by-side sync diagnostics under `Resources/Server/data/GrandCoopV/debug-snapshots/` (max 40 files). |
 | `DebugTelemetry` | `false` | Print verbose `[TELEM:*]` sync logs to the server console for troubleshooting. |
 
-Saved player character profiles are stored atomically in the resource's data folder
-(`Resources/Server/GrandCoopV/profiles/<slug>_<hash>.json`), with automatic
-one-time migration from legacy `StoryCoopSync/profiles/` folders.
+Saved player character appearance profiles are stored atomically in the resource's data folder
+(`Resources/Server/data/GrandCoopV/profiles/<slug>_<hash>.json`), with automatic
+one-time migration from legacy `StoryCoopSync/` config and profile folders.
 
 ## Controls
 
@@ -212,7 +221,7 @@ one-time migration from legacy `StoryCoopSync/profiles/` folders.
 | `F9` | RAGECOOP-V's built-in connection menu |
 | `Shift+F10` | Kill self to trigger Mission Failed / checkpoint retry if soft-locked |
 | `F11` | Teleport to the Host / connected buddy |
-| `F12` | Emergency unfreeze / restore player control |
+| `Shift+F11` | Emergency unfreeze / restore player control |
 | `Arrow keys` / `Enter` / `Backspace` | Navigate menus, confirm, or go back |
 | `Mouse` | Point, scroll, left-click to select, right-click to go back |
 
@@ -265,26 +274,30 @@ Protagonist automatically and restores your saved Online character whenever you
 switch back to Partner.
 
 **Will this overwrite my Story Mode saves?**
-Grand Coop V never writes Story Mode cash stats (`SP0/1/2_TOTAL_CASH`) for
-Partners — co-op shop cash is tracked purely in memory, and `PartnerSaveGuard`
-snapshots each Partner's original protagonist model, cash, and weapons on join
-and restores them on disconnect or Host swap. Because GTA V's built-in autosave
-can still run if a session crashes unexpectedly, keeping a manual backup save
-slot is still recommended.
+In v1.0.4 (`main`), Grand Coop V never writes Story Mode cash stats
+(`SP0/1/2_TOTAL_CASH`) for Partners. Partners share a single server-tracked
+co-op wallet anchored to the Host's Story Mode balance, so purchases deduct
+once across all Partners without touching any Partner's Story Mode save.
+`PartnerSaveGuard` snapshots every owned weapon (including DLC weapons, tints,
+and attachments) on join and applies a diff-only restore on disconnect or Host
+swap without wiping pre-existing weapons. Because GTA V's built-in autosave can
+still run if a session crashes unexpectedly, keeping a manual backup save slot
+is still recommended.
 
 **Can we switch whose save file we're playing on without restarting the server?**
 Yes. Open `F7` and pick **Claim Host Role (Use My Save)** as a Partner, or
 **Pass Host To Next Player** as the Host.
 
 **Where are my GTA Online character outfits saved?**
-On the server in the resource's data folder (`Resources/Server/GrandCoopV/profiles/<slug>_<hash>.json`).
+On the server in the resource's data folder (`Resources/Server/data/GrandCoopV/profiles/<slug>_<hash>.json`).
 Whenever you reconnect with the same RAGECOOP-V username, your character loads
 automatically and syncs to everyone else.
 
 ## Architecture and verification
 
 - Code map and layer rules: [docs/architecture.md](docs/architecture.md)
-- Recorded 2-player live playtest verification: [docs/verification/v1.0.4.md](docs/verification/v1.0.4.md)
+- v1.0.4 verification record (automated checks & pending live items): [docs/verification/v1.0.4.md](docs/verification/v1.0.4.md)
+- Prior 2-player live playtest record (`v1.0.3` / `v53`): [docs/verification/v1.0.3-live.md](docs/verification/v1.0.3-live.md)
 - Automated test & invariant check script: `bash scripts/check.sh`
 
 ## Building from source

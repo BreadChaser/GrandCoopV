@@ -119,6 +119,11 @@ namespace StoryCoopSync
 
             try
             {
+                if (ServerDataMigration.MigrateConfigIfNeeded(_paths, out string migratedFrom))
+                {
+                    Logger?.Info($"[GrandCoopV] Migrated legacy config from '{migratedFrom}' -> '{_paths.ConfigPath}'");
+                }
+
                 if (File.Exists(_paths.ConfigPath))
                 {
                     string raw = File.ReadAllText(_paths.ConfigPath);

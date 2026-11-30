@@ -23,6 +23,10 @@ if grep -rnE "Convert\.To[A-Za-z0-9_]+\(e\.Args" src/; then
   echo "FAIL: unchecked Convert.To*(e.Args...) found in src/"
   exit 1
 fi
+if grep -rn "Resources/Server/GrandCoopV/StoryCoopConfig" README.md docs/ tools/; then
+  echo "FAIL: stale non-data config path found in docs or setup scripts"
+  exit 1
+fi
 
 echo "==> Checking server/core/protocol empty catch blocks..."
 SERVER_EMPTY_CATCH="$(grep -rnE 'catch\s*\{\s*\}' src/GrandCoopV.Server/ src/GrandCoopV.Protocol/ src/GrandCoopV.Core/ || true)"

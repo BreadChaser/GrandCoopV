@@ -243,7 +243,7 @@ try {
         -Label "Settings.xml"
 
     Write-ConfigIfConfirmed `
-        -DestPath (Join-Path $ServerDir "Resources\Server\GrandCoopV\StoryCoopConfig.json") `
+        -DestPath (Join-Path $ServerDir "Resources\Server\data\GrandCoopV\StoryCoopConfig.json") `
         -TemplateFile $tplStoryCfg `
         -FallbackContent $DefaultStoryCoopConfigJson `
         -Label "StoryCoopConfig.json"
@@ -265,7 +265,7 @@ $checks = @(
     @{ Label = "RageCoop.Server.exe";                                        Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "RageCoop.Server.exe")) },
     @{ Label = "Settings.xml (AnnounceSelf=false, KickGodMode=false)";       Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Settings.xml")) },
     @{ Label = "Resources\Server\GrandCoopV\GrandCoopV.Server.dll";          Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Resources\Server\GrandCoopV\GrandCoopV.Server.dll")) },
-    @{ Label = "Resources\Server\GrandCoopV\StoryCoopConfig.json";           Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Resources\Server\GrandCoopV\StoryCoopConfig.json")) },
+    @{ Label = "Resources\Server\data\GrandCoopV\StoryCoopConfig.json";      Ok = (Test-Path -LiteralPath (Join-Path $ServerDir "Resources\Server\data\GrandCoopV\StoryCoopConfig.json")) },
     @{ Label = "Resources\Client\GrandCoopV\GrandCoopV_Client_*.dll";        Ok = ($null -ne $clientDll) }
 )
 

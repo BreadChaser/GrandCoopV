@@ -330,7 +330,7 @@ install_config_file \
     "Settings.xml"
 
 install_config_file \
-    "$SERVER_DIR/Resources/Server/GrandCoopV/StoryCoopConfig.json" \
+    "$SERVER_DIR/Resources/Server/data/GrandCoopV/StoryCoopConfig.json" \
     "$REPO_ROOT/server-template/StoryCoopConfig.json" \
     write_default_story_config \
     "StoryCoopConfig.json"
@@ -361,7 +361,7 @@ fi
 
 check_file "Settings.xml (AnnounceSelf=false, KickGodMode=false)" "$SERVER_DIR/Settings.xml"
 check_file "Resources/Server/GrandCoopV/GrandCoopV.Server.dll" "$SERVER_DIR/Resources/Server/GrandCoopV/GrandCoopV.Server.dll"
-check_file "Resources/Server/GrandCoopV/StoryCoopConfig.json" "$SERVER_DIR/Resources/Server/GrandCoopV/StoryCoopConfig.json"
+check_file "Resources/Server/data/GrandCoopV/StoryCoopConfig.json" "$SERVER_DIR/Resources/Server/data/GrandCoopV/StoryCoopConfig.json"
 
 if compgen -G "$SERVER_DIR/Resources/Client/GrandCoopV/GrandCoopV_Client_*.dll" >/dev/null; then
     printf '  [OK]      Resources/Client/GrandCoopV/GrandCoopV_Client_*.dll\n'

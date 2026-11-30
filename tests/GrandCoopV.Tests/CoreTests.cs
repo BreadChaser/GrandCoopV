@@ -86,12 +86,47 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void ServerPaths_RootedAtDataFolderIndependentOfCwd()
+        public void ServerPaths_RootedAtDataFolderAndMigratesRealRageCoopLayout()
         {
-            var paths = new ServerPaths("/opt/ragecoop", "GrandCoopV", "/srv/data/GrandCoopV");
-            Assert.Equal(Path.GetFullPath("/srv/data/GrandCoopV/profiles"), paths.ProfilesDir);
-            Assert.Equal(Path.GetFullPath("/srv/data/GrandCoopV/StoryCoopConfig.json"), paths.ConfigPath);
-            Assert.Equal(Path.GetFullPath("/opt/ragecoop/Resources/Client/GrandCoopV"), paths.ClientResourceDir);
+            string tmpRoot = Path.Combine(Path.GetTempPath(), "grandcoopv-layout-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string dataFolder = Path.Combine(tmpRoot, "Resources", "Server", "data", "GrandCoopV");
+                string legacyDir = Path.Combine(tmpRoot, "Resources", "Server", "StoryCoopSync");
+                string legacyProfiles = Path.Combine(legacyDir, "profiles");
+                Directory.CreateDirectory(legacyProfiles);
+                Directory.CreateDirectory(Path.Combine(dataFolder, "profiles"));
+
+                // Seed a legacy config + legacy profile + duplicate slug-only profile inside data/profiles
+                File.WriteAllText(Path.Combine(legacyDir, "StoryCoopConfig.json"), "{\"HostUsername\":\"PlayerOne\"}");
+                File.WriteAllText(Path.Combine(legacyProfiles, "player_alpha.json"), "{\"Username\":\"Player_Alpha\",\"Profile\":\"v=2;en=1\"}");
+                File.WriteAllText(Path.Combine(dataFolder, "profiles", "player_beta.json"), "{\"Username\":\"Player_Beta\",\"Profile\":\"v=2;en=1\"}");
+
+                // Both explicit DataFolder and default fallback resolve to Resources/Server/data/GrandCoopV
+                var explicitPaths = new ServerPaths(tmpRoot, "GrandCoopV", dataFolder);
+                var defaultPaths = new ServerPaths(tmpRoot, "GrandCoopV", null);
+                Assert.Equal(explicitPaths.DataDir, defaultPaths.DataDir);
+                Assert.Equal(Path.GetFullPath(Path.Combine(dataFolder, "StoryCoopConfig.json")), explicitPaths.ConfigPath);
+                Assert.Equal(Path.GetFullPath(Path.Combine(dataFolder, "profiles")), explicitPaths.ProfilesDir);
+
+                Assert.True(ServerDataMigration.MigrateConfigIfNeeded(explicitPaths, out string migratedFrom));
+                Assert.Contains("StoryCoopSync", migratedFrom);
+                Assert.Contains("PlayerOne", File.ReadAllText(explicitPaths.ConfigPath));
+
+                int migratedProfiles = ServerDataMigration.MigrateLegacyProfiles(explicitPaths);
+                Assert.Equal(2, migratedProfiles);
+
+                string expectedAlpha = Path.Combine(explicitPaths.ProfilesDir, ProfileStorage.BuildProfileFileName("Player_Alpha"));
+                string expectedBeta = Path.Combine(explicitPaths.ProfilesDir, ProfileStorage.BuildProfileFileName("Player_Beta"));
+                Assert.True(File.Exists(expectedAlpha));
+                Assert.True(File.Exists(expectedBeta));
+                // Legacy slug-only duplicate inside data/profiles is removed after consolidation
+                Assert.False(File.Exists(Path.Combine(explicitPaths.ProfilesDir, "player_beta.json")));
+            }
+            finally
+            {
+                if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true);
+            }
         }
 
         [Fact]
