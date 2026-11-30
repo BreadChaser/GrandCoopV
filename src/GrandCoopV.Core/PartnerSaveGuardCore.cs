@@ -331,6 +331,7 @@ namespace GrandCoopV.Core
     public interface IPartnerSaveBackend
     {
         PartnerSaveIdentity GetCurrentIdentity();
+        int ReadStoryPlayTimeForModel(int storyModelHash);
         PartnerSaveSnapshot CaptureCurrentState();
         bool RestoreOriginalModelIfNeeded(int targetModelHash);
         bool ApplyRestorePlan(PartnerSaveSnapshot baseline, WeaponRestorePlan plan);
@@ -451,12 +452,17 @@ namespace GrandCoopV.Core
             if (!IsPartnerActive || _hasUnrecoveredBaselineFile || backend == null) return false;
 
             PartnerSaveIdentity current = backend.GetCurrentIdentity();
-            if (current.PlayTimeSeconds > 0)
+            int playTime = current.PlayTimeSeconds;
+            if (playTime <= 0 && ActiveSnapshot.OriginalModelHash != 0)
+            {
+                playTime = backend.ReadStoryPlayTimeForModel(ActiveSnapshot.OriginalModelHash);
+            }
+            if (playTime > 0)
             {
                 int prev = Math.Max(ActiveSnapshot.SavePlayTimeSeconds, ActiveSnapshot.LastHeartbeatPlayTimeSeconds);
                 if (ActiveSnapshot.SavePlayTimeSeconds <= 0)
-                    ActiveSnapshot.SavePlayTimeSeconds = current.PlayTimeSeconds;
-                ActiveSnapshot.LastHeartbeatPlayTimeSeconds = Math.Max(prev, current.PlayTimeSeconds);
+                    ActiveSnapshot.SavePlayTimeSeconds = playTime;
+                ActiveSnapshot.LastHeartbeatPlayTimeSeconds = Math.Max(prev, playTime);
             }
             ActiveSnapshot.LastHeartbeatUtc = nowUtc.ToUniversalTime();
             TrySavePersistedBaseline(ActiveSnapshot);

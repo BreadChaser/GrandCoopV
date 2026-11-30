@@ -32,6 +32,11 @@ namespace GrandCoopV.Client
             }
         }
 
+        public int ReadStoryPlayTimeForModel(int storyModelHash)
+        {
+            return ReadStoryPlayTimeSeconds(storyModelHash);
+        }
+
         private static int ReadStoryPlayTimeSeconds(int modelHash)
         {
             string statName = "SP0_TOTAL_PLAYING_TIME";
