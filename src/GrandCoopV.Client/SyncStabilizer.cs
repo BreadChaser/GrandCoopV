@@ -417,6 +417,44 @@ namespace StoryCoopSync
                     catch { }
                 }
 
+                // 1b. REMOTE HEALTH / FALSE-FIRE GUARD:
+                //     On Buddy, a !sv.IsLocal vehicle is owned by Host (e.g., Host's plane or mission car).
+                //     Local bush/bump physics desync can drain v.Health to 0 and ignite flames/black smoke on Buddy's
+                //     screen even while Host's vehicle is 100% healthy (engHp=1800, hp=2449)!
+                //     Keep alive remote vehicles fire/bump-safe locally; if Host wrecks it (eng <= -3000), release proofs.
+                if (!_isHost)
+                {
+                    try
+                    {
+                        bool ownerAlive = !v.IsDead && v.EngineHealth > 100f;
+                        if (ownerAlive)
+                        {
+                            if (localPlayerInside || v.IsPlane || v.IsHelicopter)
+                            {
+                                Function.Call(Hash.SET_ENTITY_PROOFS, v.Handle, false, true, true, true, true, false, false, false);
+                            }
+                            if (v.Health < 500)
+                            {
+                                if (v.MaxHealth < 1000) v.MaxHealth = 1000;
+                                v.Health = 1000;
+                            }
+                            if (v.PetrolTankHealth > 0f && v.PetrolTankHealth < 800f)
+                            {
+                                v.PetrolTankHealth = 1000f;
+                            }
+                            if (v.IsOnFire)
+                            {
+                                Function.Call(Hash.STOP_ENTITY_FIRE, v.Handle);
+                            }
+                        }
+                        else if (v.EngineHealth <= -3000f)
+                        {
+                            Function.Call(Hash.SET_ENTITY_PROOFS, v.Handle, false, false, false, false, false, false, false, false);
+                        }
+                    }
+                    catch { }
+                }
+
                 // 2. ANTI-DESPAWN HIGH-FPS OUT-OF-SYNC PROTECTION:
                 //    Upstream RageCoop checks (Main.Ticked - LastSynced > 200), which is only ~1.3s at 144 FPS!
                 //    Keep live remote vehicles alive for up to 6.0s wall-clock (or while any player is inside).

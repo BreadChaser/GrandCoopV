@@ -457,6 +457,15 @@ namespace StoryCoopSync
                 v.BodyHealth = Math.Max(100f, bodyHp);
                 // Never let synced engine HP dip into GTA V's spontaneous-fire band (-300..100) unless truly wrecked
                 v.EngineHealth = (engHp <= -3000f) ? engHp : Math.Max(150f, engHp);
+                if (engHp > 100f)
+                {
+                    if (v.Health < 500)
+                    {
+                        if (v.MaxHealth < 1000) v.MaxHealth = 1000;
+                        v.Health = 1000;
+                    }
+                    if (v.IsOnFire) Function.Call(Hash.STOP_ENTITY_FIRE, v.Handle);
+                }
                 v.DirtLevel = dirt;
 
                 // Missing/broken doors
