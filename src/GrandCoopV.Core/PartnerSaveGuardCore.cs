@@ -44,7 +44,9 @@ namespace GrandCoopV.Core
         public int OriginalModelHash { get; set; }
         public int OriginalMoney { get; set; }
         public int SavePlayTimeSeconds { get; set; }
+        public int LastHeartbeatPlayTimeSeconds { get; set; }
         public DateTime CapturedUtc { get; set; }
+        public DateTime LastHeartbeatUtc { get; set; }
         public List<SavedWeaponEntry> OriginalWeapons { get; set; } = new List<SavedWeaponEntry>();
     }
 
@@ -87,6 +89,10 @@ namespace GrandCoopV.Core
             body.Append("saveId=").Append(snap.SavePlayTimeSeconds.ToString(CultureInfo.InvariantCulture)).Append('\n');
             DateTime utc = snap.CapturedUtc == default ? DateTime.UtcNow : snap.CapturedUtc.ToUniversalTime();
             body.Append("utc=").Append(utc.ToString("O", CultureInfo.InvariantCulture)).Append('\n');
+            int hbSaveId = snap.LastHeartbeatPlayTimeSeconds > 0 ? snap.LastHeartbeatPlayTimeSeconds : snap.SavePlayTimeSeconds;
+            DateTime hbUtc = snap.LastHeartbeatUtc == default ? utc : snap.LastHeartbeatUtc.ToUniversalTime();
+            body.Append("hbSaveId=").Append(hbSaveId.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            body.Append("hbUtc=").Append(hbUtc.ToString("O", CultureInfo.InvariantCulture)).Append('\n');
             if (snap.OriginalWeapons != null)
             {
                 for (int i = 0; i < snap.OriginalWeapons.Count; i++)
@@ -176,6 +182,18 @@ namespace GrandCoopV.Core
                     snap.CapturedUtc = dt.ToUniversalTime();
                     hasUtc = true;
                 }
+                else if (line.StartsWith("hbSaveId=", StringComparison.Ordinal))
+                {
+                    if (!int.TryParse(line.Substring(9), NumberStyles.Integer, CultureInfo.InvariantCulture, out int hbsid) || hbsid < 0)
+                        return null;
+                    snap.LastHeartbeatPlayTimeSeconds = hbsid;
+                }
+                else if (line.StartsWith("hbUtc=", StringComparison.Ordinal))
+                {
+                    if (!DateTime.TryParse(line.Substring(6), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime hbdt))
+                        return null;
+                    snap.LastHeartbeatUtc = hbdt.ToUniversalTime();
+                }
                 else if (line.StartsWith("w=", StringComparison.Ordinal))
                 {
                     if (!TryParseWeaponLine(line.Substring(2), out SavedWeaponEntry entry))
@@ -195,6 +213,8 @@ namespace GrandCoopV.Core
             if (!string.Equals(computedSha, expectedSha, StringComparison.OrdinalIgnoreCase))
                 return null;
 
+            if (snap.LastHeartbeatPlayTimeSeconds <= 0) snap.LastHeartbeatPlayTimeSeconds = snap.SavePlayTimeSeconds;
+            if (snap.LastHeartbeatUtc == default) snap.LastHeartbeatUtc = snap.CapturedUtc;
             return snap;
         }
 
@@ -328,6 +348,7 @@ namespace GrandCoopV.Core
         private readonly Action<string> _onWarning;
         private PartnerSaveSnapshot _pendingRetrySnapshot;
         private int _retryAttemptsRemaining;
+        private bool _hasUnrecoveredBaselineFile;
 
         public PartnerSaveGuard(string baselineFilePath = null, Action<string> onWarning = null)
         {
@@ -337,7 +358,7 @@ namespace GrandCoopV.Core
 
         public PartnerSaveSnapshot ActiveSnapshot { get; private set; }
         public bool IsPartnerActive => ActiveSnapshot != null;
-        public bool HasPendingRestoreRetry => _pendingRetrySnapshot != null && _retryAttemptsRemaining > 0;
+        public bool HasPendingRestoreRetry => !IsPartnerActive && _pendingRetrySnapshot != null && _retryAttemptsRemaining > 0;
         public int CoopWalletCash { get; private set; } = -1;
 
         // Evaluates any leftover crash-recovery baseline immediately on startup / role assignment.
@@ -356,57 +377,90 @@ namespace GrandCoopV.Core
                 return BaselineRecoveryOutcome.DiscardedCorrupt;
             }
 
-            TimeSpan age = nowUtc.ToUniversalTime() - persisted.CapturedUtc;
+            DateTime refUtc = persisted.LastHeartbeatUtc == default ? persisted.CapturedUtc : persisted.LastHeartbeatUtc;
+            TimeSpan age = nowUtc.ToUniversalTime() - refUtc;
             if (age < TimeSpan.FromMinutes(-5) || age > MaxCrashBaselineAge)
             {
-                TryDeletePersistedBaseline();
+                TryDeletePersistedBaselineIfMatches(persisted.CapturedUtc);
                 userNotice = "Ignored old crash-recovery snapshot (save progress kept).";
                 return BaselineRecoveryOutcome.DiscardedStaleOrMismatch;
             }
 
             PartnerSaveIdentity current = backend.GetCurrentIdentity();
-            bool modelMatches = current.ModelHash == persisted.OriginalModelHash;
-            bool playTimeMatches = current.PlayTimeSeconds == 0 || persisted.SavePlayTimeSeconds == 0 ||
-                                   Math.Abs(current.PlayTimeSeconds - persisted.SavePlayTimeSeconds) <= MaxPlayTimeDriftSeconds;
-
-            if (!current.IsFreemodeModel && (!modelMatches || !playTimeMatches))
+            if (!current.IsFreemodeModel)
             {
-                TryDeletePersistedBaseline();
-                userNotice = "Ignored crash snapshot from a different story save (current save kept).";
-                return BaselineRecoveryOutcome.DiscardedStaleOrMismatch;
+                bool modelMatches = current.ModelHash == persisted.OriginalModelHash;
+                bool playTimeMatches = IsPlayTimeInSessionRange(current.PlayTimeSeconds, persisted);
+                if (!modelMatches || !playTimeMatches)
+                {
+                    TryDeletePersistedBaselineIfMatches(persisted.CapturedUtc);
+                    userNotice = "Ignored crash snapshot from a different story save (current save kept).";
+                    return BaselineRecoveryOutcome.DiscardedStaleOrMismatch;
+                }
             }
 
             if (ExecuteRestore(backend, persisted))
             {
-                TryDeletePersistedBaseline();
+                TryDeletePersistedBaselineIfMatches(persisted.CapturedUtc);
+                _hasUnrecoveredBaselineFile = false;
                 userNotice = "Restored story weapons and character from previous crash.";
                 return BaselineRecoveryOutcome.RestoredNow;
             }
 
             _pendingRetrySnapshot = persisted;
             _retryAttemptsRemaining = MaxRestoreRetries;
+            _hasUnrecoveredBaselineFile = true;
             userNotice = "Could not finish restoring previous session yet — retrying automatically.";
             return BaselineRecoveryOutcome.RestoreFailedWillRetry;
         }
 
-        public void EnterPartnerSession(IPartnerSaveBackend backend, DateTime? nowUtc = null)
+        public void EnterPartnerSession(IPartnerSaveBackend backend, DateTime? nowUtc = null, bool allowHotReloadCarry = false)
         {
             if (ActiveSnapshot != null || backend == null) return;
 
-            // Dev hot-reload continuity: if a fresh baseline from this exact session exists (<10m, matching saveId/Freemode),
-            // preserve it so hot-reload does not overwrite the original story baseline.
+            // Never let pending retries from an earlier failed restore fire mid-session
+            _pendingRetrySnapshot = null;
+            _retryAttemptsRemaining = 0;
+
             DateTime now = (nowUtc ?? DateTime.UtcNow).ToUniversalTime();
-            PartnerSaveSnapshot hotReloadCarry = TryLoadRecentHotReloadBaseline(backend, now);
-            if (hotReloadCarry != null)
+            if (allowHotReloadCarry && !_hasUnrecoveredBaselineFile)
             {
-                ActiveSnapshot = hotReloadCarry;
-                return;
+                PartnerSaveSnapshot hotReloadCarry = TryLoadRecentHotReloadBaseline(backend, now);
+                if (hotReloadCarry != null)
+                {
+                    ActiveSnapshot = hotReloadCarry;
+                    return;
+                }
             }
 
             PartnerSaveSnapshot fresh = backend.CaptureCurrentState();
             fresh.CapturedUtc = now;
+            fresh.LastHeartbeatUtc = now;
+            fresh.LastHeartbeatPlayTimeSeconds = fresh.SavePlayTimeSeconds;
             ActiveSnapshot = fresh;
-            TrySavePersistedBaseline(fresh);
+
+            // Preserve any unrecovered backup file on disk instead of overwriting it
+            if (!_hasUnrecoveredBaselineFile)
+            {
+                TrySavePersistedBaseline(fresh);
+            }
+        }
+
+        public bool RecordSessionHeartbeat(IPartnerSaveBackend backend, DateTime nowUtc)
+        {
+            if (!IsPartnerActive || _hasUnrecoveredBaselineFile || backend == null) return false;
+
+            PartnerSaveIdentity current = backend.GetCurrentIdentity();
+            if (current.PlayTimeSeconds > 0)
+            {
+                int prev = Math.Max(ActiveSnapshot.SavePlayTimeSeconds, ActiveSnapshot.LastHeartbeatPlayTimeSeconds);
+                if (ActiveSnapshot.SavePlayTimeSeconds <= 0)
+                    ActiveSnapshot.SavePlayTimeSeconds = current.PlayTimeSeconds;
+                ActiveSnapshot.LastHeartbeatPlayTimeSeconds = Math.Max(prev, current.PlayTimeSeconds);
+            }
+            ActiveSnapshot.LastHeartbeatUtc = nowUtc.ToUniversalTime();
+            TrySavePersistedBaseline(ActiveSnapshot);
+            return true;
         }
 
         public void UpdateAuthoritativeWalletBalance(int balance)
@@ -432,7 +486,7 @@ namespace GrandCoopV.Core
 
             if (ExecuteRestore(backend, snap))
             {
-                TryDeletePersistedBaseline();
+                TryDeletePersistedBaselineIfMatches(snap.CapturedUtc);
                 _pendingRetrySnapshot = null;
                 _retryAttemptsRemaining = 0;
                 return true;
@@ -441,6 +495,7 @@ namespace GrandCoopV.Core
             // Keep baseline on disk and queue automatic retries instead of silently losing it
             _pendingRetrySnapshot = snap;
             _retryAttemptsRemaining = MaxRestoreRetries;
+            _hasUnrecoveredBaselineFile = true;
             failureNotice = "Story character/weapon restore did not complete — keeping backup and retrying.";
             return false;
         }
@@ -448,15 +503,17 @@ namespace GrandCoopV.Core
         public bool TryRetryPendingRestore(IPartnerSaveBackend backend, out string notice)
         {
             notice = null;
-            if (_pendingRetrySnapshot == null || _retryAttemptsRemaining <= 0 || backend == null)
+            if (IsPartnerActive || _pendingRetrySnapshot == null || _retryAttemptsRemaining <= 0 || backend == null)
                 return false;
 
             _retryAttemptsRemaining--;
-            if (ExecuteRestore(backend, _pendingRetrySnapshot))
+            PartnerSaveSnapshot target = _pendingRetrySnapshot;
+            if (ExecuteRestore(backend, target))
             {
-                TryDeletePersistedBaseline();
+                TryDeletePersistedBaselineIfMatches(target.CapturedUtc);
                 _pendingRetrySnapshot = null;
                 _retryAttemptsRemaining = 0;
+                _hasUnrecoveredBaselineFile = false;
                 notice = "Completed delayed restore of story character and weapons.";
                 return true;
             }
@@ -467,6 +524,18 @@ namespace GrandCoopV.Core
                 _pendingRetrySnapshot = null;
             }
             return false;
+        }
+
+        private static bool IsPlayTimeInSessionRange(int currentPlayTimeSeconds, PartnerSaveSnapshot persisted)
+        {
+            if (currentPlayTimeSeconds <= 0 || persisted == null || persisted.SavePlayTimeSeconds <= 0)
+                return false;
+            int minSaveId = Math.Min(persisted.SavePlayTimeSeconds,
+                persisted.LastHeartbeatPlayTimeSeconds > 0 ? persisted.LastHeartbeatPlayTimeSeconds : persisted.SavePlayTimeSeconds);
+            int maxSaveId = Math.Max(persisted.SavePlayTimeSeconds,
+                persisted.LastHeartbeatPlayTimeSeconds > 0 ? persisted.LastHeartbeatPlayTimeSeconds : persisted.SavePlayTimeSeconds);
+            return currentPlayTimeSeconds >= (minSaveId - MaxPlayTimeDriftSeconds) &&
+                   currentPlayTimeSeconds <= (maxSaveId + MaxPlayTimeDriftSeconds);
         }
 
         private bool ExecuteRestore(IPartnerSaveBackend backend, PartnerSaveSnapshot snap)
@@ -494,11 +563,21 @@ namespace GrandCoopV.Core
             if (string.IsNullOrWhiteSpace(_baselineFilePath) || !File.Exists(_baselineFilePath)) return null;
             PartnerSaveSnapshot persisted = TryLoadPersistedBaseline();
             if (persisted == null) return null;
-            if (nowUtc - persisted.CapturedUtc > TimeSpan.FromMinutes(10)) return null;
+            DateTime refUtc = persisted.LastHeartbeatUtc == default ? persisted.CapturedUtc : persisted.LastHeartbeatUtc;
+            if (nowUtc - refUtc > TimeSpan.FromMinutes(10)) return null;
             PartnerSaveIdentity id = backend.GetCurrentIdentity();
-            bool sameSave = id.PlayTimeSeconds == 0 || persisted.SavePlayTimeSeconds == 0 ||
-                            Math.Abs(id.PlayTimeSeconds - persisted.SavePlayTimeSeconds) <= MaxPlayTimeDriftSeconds;
+            bool sameSave = id.IsFreemodeModel || IsPlayTimeInSessionRange(id.PlayTimeSeconds, persisted);
             return (id.IsFreemodeModel || id.ModelHash == persisted.OriginalModelHash) && sameSave ? persisted : null;
+        }
+
+        private void TryDeletePersistedBaselineIfMatches(DateTime expectedCapturedUtc)
+        {
+            if (string.IsNullOrWhiteSpace(_baselineFilePath) || !File.Exists(_baselineFilePath)) return;
+            PartnerSaveSnapshot onDisk = TryLoadPersistedBaseline();
+            if (onDisk == null || onDisk.CapturedUtc == expectedCapturedUtc.ToUniversalTime())
+            {
+                TryDeletePersistedBaseline();
+            }
         }
 
         private PartnerSaveSnapshot TryLoadPersistedBaseline()

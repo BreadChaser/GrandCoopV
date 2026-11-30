@@ -64,10 +64,12 @@ namespace GrandCoopV.Client
             427  // Mission boat
         };
 
+        private readonly RoleSessionController _roleSession = new RoleSessionController();
+        private readonly PartnerSessionController _partnerSession = new PartnerSessionController();
         private bool _running = false;
-        private bool _roleKnown = false;
-        private bool _isHost = false;
-        private int _currentHostPlayerId = 0;
+        private bool _roleKnown => _roleSession.RoleKnown;
+        private bool _isHost => _roleSession.IsHost;
+        private int _currentHostPlayerId => _roleSession.CurrentHostPlayerId;
         private int _syncPedGroupHash = 0;
         private RelationshipGroup _buddyGroup;
 
@@ -86,7 +88,6 @@ namespace GrandCoopV.Client
         private DateTime _lastBuddyWantedSent = DateTime.MinValue;
         private DateTime _lastTelemSend = DateTime.MinValue;
         private DateTime _lastFullSyncBoost = DateTime.MinValue;
-        private DateTime _lastHelloSend = DateTime.MinValue;
         private DateTime _lastMeleeSend = DateTime.MinValue;
         private int _meleeAnimToggle = 0;
         private int _lastVehHandle = 0;
@@ -282,57 +283,16 @@ namespace GrandCoopV.Client
                 API.Events.OnKeyDown += OnKeyDown;
 
                 // Client-initiated handshake so EVT_ROLE can NEVER be missed on fast connect!
-                _lastHelloSend = DateTime.UtcNow;
+                _roleSession.MarkHandshakeSent(DateTime.UtcNow);
                 API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash());
             });
-        }
-
-        private readonly PartnerSaveGuard _partnerSaveGuard = new PartnerSaveGuard(
-            BuildPartnerBaselinePath(),
-            msg => CoopLog.Warning(msg));
-        private readonly GtaPartnerSaveBackend _partnerSaveBackend = new GtaPartnerSaveBackend();
-        private readonly PendingPurchaseTracker _pendingPurchases = new PendingPurchaseTracker(timeoutSeconds: 8);
-        private bool _checkedCrashBaselineOnConnect = false;
-        private DateTime _lastPurchasePruneAt = DateTime.MinValue;
-        private DateTime _lastRestoreRetryAt = DateTime.MinValue;
-
-        private static string BuildPartnerBaselinePath()
-        {
-            try
-            {
-                string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                if (string.IsNullOrWhiteSpace(root)) root = System.IO.Path.GetTempPath();
-                return System.IO.Path.Combine(root, "GrandCoopV", "partner-baseline.dat");
-            }
-            catch (Exception ex)
-            {
-                CoopLog.WarnThrottled("PartnerBaselinePath", ex);
-                return null;
-            }
         }
 
         // Requests server approval before delivering any Partner shop item.
         // Items are granted exclusively inside onApproved after WALLET_SPEND_OK returns.
         private void RequestPartnerShopPurchaseInternal(int price, Action onApproved, Action<string> onDenied)
         {
-            if (price <= 0)
-            {
-                onApproved?.Invoke();
-                return;
-            }
-            if (!_running)
-            {
-                onDenied?.Invoke("Not connected to Grand Coop V session.");
-                return;
-            }
-            int knownBalance = _partnerSaveGuard.CoopWalletCash;
-            if (knownBalance >= 0 && knownBalance < price)
-            {
-                onDenied?.Invoke("Have $" + knownBalance + " / Need $" + price);
-                return;
-            }
-            int reqId = _pendingPurchases.Register(price, onApproved, onDenied, DateTime.UtcNow);
-            API.SendCustomEvent(EVT_COOP_CMD, "WALLET_SPEND", reqId, price);
+            _partnerSession.RequestShopPurchase(_running, price, onApproved, onDenied);
         }
 
         private Ped ResolveRemotePlayerPedForBus(int playerId)
@@ -373,11 +333,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
                 if (!_isHost)
                 {
-                    if (!_partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend, skipRestore: skipRestore, out string failNotice) &&
-                        !string.IsNullOrEmpty(failNotice))
-                    {
-                        Notification.PostTicker("~r~Grand Coop V:~w~ " + failNotice, false);
-                    }
+                    _partnerSession.ExitPartnerSession(skipRestore);
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
@@ -613,24 +569,9 @@ namespace GrandCoopV.Client
             API.QueueAction(() =>
             {
                 if (!_running) return;
-                _currentHostPlayerId = hostPlayerId;
+                if (!_roleSession.TryApplyRole(isHost, hostPlayerId, out bool roleChanged)) return;
 
-                bool wasRoleKnown = _roleKnown;
-                bool roleChanged = wasRoleKnown && (_isHost != isHost);
-                if (wasRoleKnown && !roleChanged) return;
-
-                _roleKnown = true;
-                _isHost = isHost;
-
-                if (!_checkedCrashBaselineOnConnect)
-                {
-                    _checkedCrashBaselineOnConnect = true;
-                    _partnerSaveGuard.RecoverOrDiscardStaleBaseline(_partnerSaveBackend, DateTime.UtcNow, out string recNotice);
-                    if (!string.IsNullOrEmpty(recNotice))
-                    {
-                        Notification.PostTicker("~y~Grand Coop V:~w~ " + recNotice, false);
-                    }
-                }
+                _partnerSession.EvaluateCrashBaselineOnFirstRole(DateTime.UtcNow);
 
                 Ped me = Game.Player.Character;
                 if (me != null && me.Exists())
@@ -653,11 +594,7 @@ namespace GrandCoopV.Client
         private void ApplyHostRoleTransition(Ped me, bool roleChanged)
         {
             // Restore Partner's original story state if swapping from Partner -> Host
-            if (!_partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend, skipRestore: false, out string swapFailNotice) &&
-                !string.IsNullOrEmpty(swapFailNotice))
-            {
-                Notification.PostTicker("~r~Grand Coop V:~w~ " + swapFailNotice, false);
-            }
+            _partnerSession.ExitPartnerSession(skipRestore: false);
 
             // Restore normal GTA V spawn budgets, police dispatch & death/arrest handling (Buddy -> Host swap or initial Host)
             Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
@@ -725,7 +662,7 @@ namespace GrandCoopV.Client
         private void ApplyPartnerRoleTransition(bool roleChanged)
         {
             // Snapshot Partner's original story protagonist, money, and weapons so we restore them cleanly on disconnect
-            _partnerSaveGuard.EnterPartnerSession(_partnerSaveBackend);
+            _partnerSession.EnterPartnerSession(DateTime.UtcNow);
 
             // Clean up any Host-side state (Host -> Buddy swap or initial Buddy)
             RestoreHiddenCutsceneEntities();

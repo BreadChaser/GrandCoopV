@@ -96,9 +96,9 @@ namespace GrandCoopV.Client
                 }
 
                 // 2. Co-op Wallet is driven authoritatively by server WALLET_SYNC; seed once before first server sync if unset
-                if (hostMoney >= 0 && _partnerSaveGuard.CoopWalletCash < 0)
+                if (hostMoney >= 0 && _partnerSession.CoopWalletCash < 0)
                 {
-                    _partnerSaveGuard.UpdateAuthoritativeWalletBalance(hostMoney);
+                    _partnerSession.SyncInitialWalletFromHost(hostMoney);
                     _lastAppliedHostMoney = hostMoney;
                 }
 
@@ -109,8 +109,8 @@ namespace GrandCoopV.Client
                     _lastAppliedHostArmor = hostArmor;
                 }
 
-                // 4. Sync Weapons + Ammo through the single PartnerSaveGuard inventory owner
-                _partnerSaveGuard.GrantSessionWeapon(_partnerSaveBackend, unchecked((uint)hostWeapon), hostAmmo);
+                // 4. Sync Weapons + Ammo through the single PartnerSessionController owner
+                _partnerSession.GrantSessionWeapon(unchecked((uint)hostWeapon), hostAmmo);
 
                 // 5. Cutscene protection fallback (when buddy isn't already playing the synced cutscene)
                 if (hostCutscene)

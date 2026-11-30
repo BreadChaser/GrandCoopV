@@ -71,8 +71,30 @@ echo "==> Bundling setup tools and server-template..."
 cp -r "$ROOT_DIR/tools" "$ROOT_DIR/dist/tools"
 cp -r "$ROOT_DIR/server-template" "$ROOT_DIR/dist/server-template"
 
-echo "==> Packaging dist/GrandCoopV-${CLIENT_VER}.zip..."
-(cd "$ROOT_DIR/dist" && python3 -m zipfile -c "GrandCoopV-${CLIENT_VER}.zip" Resources tools server-template)
+echo "==> Packaging deterministic dist/GrandCoopV-${CLIENT_VER}.zip..."
+python3 - "$ROOT_DIR/dist" "GrandCoopV-${CLIENT_VER}.zip" <<'PYZIP'
+import os, sys, zipfile
+dist_dir, zip_name = sys.argv[1], sys.argv[2]
+zip_path = os.path.join(dist_dir, zip_name)
+entries = []
+for top in ("Resources", "tools", "server-template"):
+    base = os.path.join(dist_dir, top)
+    for root, dirs, files in os.walk(base):
+        dirs.sort()
+        for fn in sorted(files):
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, dist_dir).replace(os.sep, "/")
+            entries.append((rel, full))
+entries.sort(key=lambda x: x[0])
+with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    for rel, full in entries:
+        zi = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        mode = 0o755 if rel.endswith(".sh") else 0o644
+        zi.external_attr = (mode & 0xFFFF) << 16
+        with open(full, "rb") as fh:
+            zf.writestr(zi, fh.read())
+PYZIP
 
 echo "==> Verifying zip manifest..."
 python3 - "$ROOT_DIR/dist/GrandCoopV-${CLIENT_VER}.zip" "$CLIENT_VER" <<'PYEOF'
