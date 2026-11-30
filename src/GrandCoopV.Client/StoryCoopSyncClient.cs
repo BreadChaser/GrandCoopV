@@ -1224,6 +1224,7 @@ namespace StoryCoopSync
             }
             _collisionDisabledCutsceneVehs.Clear();
             _hiddenForCutscene.Clear();
+            CleanupCutsceneStandInPeds();
             try
             {
                 Ped me = Game.Player.Character;
@@ -1248,6 +1249,7 @@ namespace StoryCoopSync
 
                 _pendingCutscene = cname;
                 _pendingCutsceneRequestedAt = DateTime.UtcNow;
+                PreloadCutsceneStandInModels();
                 Function.Call(Hash.REQUEST_CUTSCENE, cname, 8);
             });
         }
@@ -1856,12 +1858,9 @@ namespace StoryCoopSync
                 _buddyPlayingCutscene = true;
                 HideSyncedEntitiesDuringCutscene();
 
-                // Register protagonist actor slots (usage=2 = create & animate cutscene actor)
-                Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, "Michael", 2, unchecked((int)PedHash.Michael), 0);
-                Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, "Franklin", 2, unchecked((int)PedHash.Franklin), 0);
-                Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, "Trevor", 2, unchecked((int)PedHash.Trevor), 0);
-
-                // Apply Host's exact clothes/props onto the protagonist AND register/show cutscene vehicles!
+                // Register dressed Michael/Franklin/Trevor stand-in peds (usage=0, Rockstar-native!)
+                // with Host's exact clothes & props, plus cutscene vehicles!
+                RegisterProtagonistsWithHostOutfitsForCutscene();
                 ApplyHostOutfitToCutsceneProtagonist();
                 RegisterCutsceneVehiclesAndKeepVisible();
 
@@ -2747,13 +2746,13 @@ namespace StoryCoopSync
         // ============================================================
         private static float GetVehicleNoColRadius(Vehicle v)
         {
-            if (v == null || !v.Exists()) return 9.0f;
-            if (v.IsPlane || v.IsHelicopter) return 24.0f;
-            if (v.IsBoat) return 16.0f;
+            if (v == null || !v.Exists()) return 3.8f;
+            if (v.IsPlane || v.IsHelicopter) return 18.0f;
+            if (v.IsBoat) return 10.0f;
             VehicleClass vc = v.ClassType;
             if (vc == VehicleClass.Commercial || vc == VehicleClass.Industrial || vc == VehicleClass.Military || vc == VehicleClass.Utility)
-                return 14.0f;
-            return 9.0f;
+                return 7.5f;
+            return 3.8f;
         }
 
         private static float GetVehicleDuplicateRadius(Vehicle v)

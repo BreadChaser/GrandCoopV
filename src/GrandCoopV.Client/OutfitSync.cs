@@ -57,6 +57,7 @@ namespace StoryCoopSync
         private readonly Dictionary<int, string> _lastHostNearbyProtagSigs = new Dictionary<int, string>();
         private DateTime _lastHostCutsceneOutfitScan = DateTime.MinValue;
         private DateTime _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
+        private readonly List<int> _cutsceneStandInPedHandles = new List<int>();
 
         // Cached remote player props (applied to remote player's SyncedPed so hats/glasses/helmets show!)
         private readonly Dictionary<int, int[]> _remotePropIdx = new Dictionary<int, int[]>();
@@ -518,6 +519,115 @@ namespace StoryCoopSync
                         ApplyPropsToPedHandle(ent, o.PropIdx, o.PropTex);
                         break;
                     }
+                }
+            }
+        }
+
+        private void PreloadCutsceneStandInModels()
+        {
+            foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
+            {
+                if (IsStoryProtagonistModel(kv.Key))
+                {
+                    Function.Call(Hash.REQUEST_MODEL, kv.Key);
+                }
+            }
+        }
+
+        private void CleanupCutsceneStandInPeds()
+        {
+            for (int i = 0; i < _cutsceneStandInPedHandles.Count; i++)
+            {
+                try
+                {
+                    int h = _cutsceneStandInPedHandles[i];
+                    if (h != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, h))
+                    {
+                        Entity ent = Entity.FromHandle(h);
+                        Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, h, true, true);
+                        if (ent != null && ent.Exists()) ent.Delete();
+                    }
+                }
+                catch { }
+            }
+            _cutsceneStandInPedHandles.Clear();
+        }
+
+        // Rockstar-native protagonist registration for Buddy cutscenes:
+        // Spawns a real temporary Michael/Franklin/Trevor Ped dressed in Host's EXACT clothes & props,
+        // and registers THAT real ped with usage=0 (CU_ANIMATE_EXISTING_SCRIPT_ENTITY) — identical to
+        // how Rockstar's own SP mission scripts pass PLAYER_PED_ID() into cutscenes!
+        private void RegisterProtagonistsWithHostOutfitsForCutscene()
+        {
+            CleanupCutsceneStandInPeds();
+
+            int[] models = new int[]
+            {
+                unchecked((int)PedHash.Michael),
+                unchecked((int)PedHash.Franklin),
+                unchecked((int)PedHash.Trevor)
+            };
+            string[] names = new string[] { "Michael", "Franklin", "Trevor" };
+
+            Ped me = Game.Player.Character;
+            GTA.Math.Vector3 spawnBase = (me != null && me.Exists()) ? me.Position : GTA.Math.Vector3.Zero;
+
+            for (int i = 0; i < models.Length; i++)
+            {
+                int mh = models[i];
+                string primaryName = names[i];
+                StoredPedOutfit outfit = null;
+                _cutsceneSlotOutfits.TryGetValue(primaryName, out outfit);
+                if (outfit == null) _hostOutfitsByModel.TryGetValue(mh, out outfit);
+
+                bool registeredReal = false;
+                if (outfit != null)
+                {
+                    try
+                    {
+                        if (!Function.Call<bool>(Hash.HAS_MODEL_LOADED, mh))
+                        {
+                            Function.Call(Hash.REQUEST_MODEL, mh);
+                        }
+                        if (Function.Call<bool>(Hash.HAS_MODEL_LOADED, mh))
+                        {
+                            GTA.Math.Vector3 sp = spawnBase + new GTA.Math.Vector3(i * 1.5f, 0f, -15f);
+                            int handle = Function.Call<int>(Hash.CREATE_PED, 26, mh, sp.X, sp.Y, sp.Z, 0f, false, true);
+                            if (handle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, handle))
+                            {
+                                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, handle, true, true);
+                                Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, handle, true);
+                                Function.Call(Hash.SET_ENTITY_INVINCIBLE, handle, true);
+                                ApplyComponentsToPedHandle(handle, outfit.Draw, outfit.Tex, outfit.Pal);
+                                ApplyPropsToPedHandle(handle, outfit.PropIdx, outfit.PropTex);
+
+                                // Register real dressed ped across primary + alias cutscene slot names!
+                                Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, handle, primaryName, 0, 0, 0);
+                                Function.Call(Hash.SET_CUTSCENE_PED_COMPONENT_VARIATION_FROM_PED, primaryName, handle, 0);
+                                string[] aliases = GetCutsceneSlotAliasesForModel(mh);
+                                if (aliases != null)
+                                {
+                                    for (int a = 1; a < aliases.Length; a++)
+                                    {
+                                        Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, handle, aliases[a], 0, 0, 0);
+                                        Function.Call(Hash.SET_CUTSCENE_PED_COMPONENT_VARIATION_FROM_PED, aliases[a], handle, 0);
+                                    }
+                                }
+
+                                _cutsceneStandInPedHandles.Add(handle);
+                                registeredReal = true;
+                                SendDiag("CS_STANDIN", string.Format(CultureInfo.InvariantCulture,
+                                    "name={0} c3={1}/{2} c4={3}/{4} c11={5}/{6}",
+                                    primaryName, outfit.Draw[3], outfit.Tex[3], outfit.Draw[4], outfit.Tex[4], outfit.Draw[11], outfit.Tex[11]), 2.0);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!registeredReal)
+                {
+                    Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, primaryName, 2, mh, 0);
                 }
             }
         }

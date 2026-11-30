@@ -427,11 +427,10 @@ namespace StoryCoopSync
                     catch { }
                 }
 
-                // 3. ANTI-FLYING & SMOOTH VEHICLE SYNC:
-                //    Upstream SyncedVehicle.DisplayVehicle() just ran in EntityPool.DoSync() and applied:
-                //      val2 = dist * (pred - cur) * (vel.Length < 0.1 ? 10 : 1)  --> up to 810 m/s!
-                //      LocalRotationVelocity = rotVel + degError * 0.2f          --> degrees treated as rad/s!
-                //    Overwrite BOTH right now BEFORE GTA V steps physics for this frame!
+                // 3. SURGICAL ANTI-FLYING GUARD (ONLY INTERVENES ON EXPLOSIVE SPIKES!):
+                //    Leave RageCoop's native driving & car-handoff interpolation 100% untouched during normal driving!
+                //    Only clamp when upstream RageCoop's parked-car 10x dist^2 bug actually launches a vehicle
+                //    (velocity explodes > targetSpeed + 24 m/s, or a stopped vehicle jumps > 5 m/s).
                 if (_svPosProp != null && _svVelProp != null && _svQuatProp != null)
                 {
                     try
@@ -441,83 +440,38 @@ namespace StoryCoopSync
                         {
                             Vector3 syncVel = (Vector3)_svVelProp.GetValue(sv, null);
                             Quaternion syncQuat = (Quaternion)_svQuatProp.GetValue(sv, null);
-                            Vector3 syncRotVel = _svRotVelProp != null ? (Vector3)_svRotVelProp.GetValue(sv, null) : Vector3.Zero;
                             bool isAir = _svIsAircraftField != null && (bool)_svIsAircraftField.GetValue(sv);
 
-                            // Bounded extrapolation (max 150ms so lag spikes never launch vehicles into walls/sky)
-                            float dt = sv.LastSyncedStopWatch != null
-                                ? Math.Min(0.15f, (float)sv.LastSyncedStopWatch.ElapsedMilliseconds * 0.001f)
-                                : 0f;
-                            Vector3 targetPos = syncPos + syncVel * dt;
-                            Vector3 curPos = v.Position;
-                            Vector3 diff = targetPos - curPos;
-                            float dist = diff.Length();
+                            Vector3 curVel = v.Velocity;
+                            float curSpeed = curVel.Length();
                             float targetSpeed = syncVel.Length();
+                            float dist = syncPos.DistanceTo(v.Position);
 
-                            // Track if upstream just set an insane velocity (> targetSpeed + 22 m/s)
-                            if (v.Velocity.Length() > targetSpeed + 22f)
+                            bool parkedExplosion = (targetSpeed < 0.25f && curSpeed > 5.0f && !localPlayerInside);
+                            bool insaneSpike = (curSpeed > targetSpeed + 24.0f && curSpeed > 28.0f);
+
+                            if (parkedExplosion)
                             {
                                 _stabVehVelocityClamps++;
+                                v.Velocity = Vector3.Zero;
+                                if (dist > 3.0f && dist < 45.0f)
+                                {
+                                    v.PositionNoOffset = syncPos;
+                                    v.Quaternion = syncQuat;
+                                }
                             }
-
-                            if (dist > 8.5f)
+                            else if (insaneSpike)
                             {
-                                // Clean snap with zero explosive impulse
-                                v.PositionNoOffset = targetPos;
-                                v.Quaternion = syncQuat;
+                                _stabVehVelocityClamps++;
                                 v.Velocity = ClampVehicleVelocity(syncVel, isAir ? 140f : 75f);
                             }
-                            else if (targetSpeed < 0.25f)
-                            {
-                                // Stopped / parked vehicle — completely eliminates the 10x quadratic launch bug!
-                                if (dist < 0.08f)
-                                {
-                                    v.Velocity = Vector3.Zero;
-                                }
-                                else if (localPlayerInside && dist < 1.8f)
-                                {
-                                    // Smooth gentle settle when local player is passenger (avoids camera snap)
-                                    Vector3 gentle = diff * 3.0f;
-                                    if (gentle.Length() > 4.0f) gentle = Vector3.Normalize(gentle) * 4.0f;
-                                    v.Velocity = gentle;
-                                }
-                                else if (dist < 2.8f)
-                                {
-                                    v.PositionNoOffset = Vector3.Lerp(curPos, targetPos, 0.28f);
-                                    v.Velocity = Vector3.Zero;
-                                }
-                                else
-                                {
-                                    v.PositionNoOffset = targetPos;
-                                    v.Quaternion = syncQuat;
-                                    v.Velocity = Vector3.Zero;
-                                }
-                            }
-                            else
-                            {
-                                // Moving vehicle — damped linear correction instead of quadratic dist^2 explosion
-                                Vector3 corr = diff * 4.2f;
-                                float maxCorr = Math.Min(16f, Math.Max(5.5f, targetSpeed * 0.55f));
-                                float corrLen = corr.Length();
-                                if (corrLen > maxCorr && corrLen > 0.001f)
-                                {
-                                    corr = (corr / corrLen) * maxCorr;
-                                }
-                                // Prevent ground vehicles from EVER launching vertically into the sky!
-                                if (!isAir && Math.Abs(syncVel.Z) < 3.5f)
-                                {
-                                    if (corr.Z > 4.5f) corr.Z = 4.5f;
-                                    else if (corr.Z < -4.5f) corr.Z = -4.5f;
-                                }
-                                Vector3 finalVel = syncVel + corr;
-                                v.Velocity = ClampVehicleVelocity(finalVel, isAir ? 150f : Math.Max(targetSpeed + 18f, 68f));
-                            }
 
-                            // Fix degrees-as-radians rotation velocity explosion: smooth SLERP + clamped angular velocity
-                            Quaternion curQ = v.Quaternion;
-                            float slerpAlpha = (dist > 3.0f || targetSpeed < 0.25f) ? 0.35f : 0.22f;
-                            v.Quaternion = Quaternion.Slerp(curQ, syncQuat, slerpAlpha);
-                            v.LocalRotationVelocity = ClampRotVelocity(syncRotVel, 3.5f);
+                            // Clamp only insane angular spin spikes (leave normal steering & car handoffs untouched!)
+                            Vector3 curAng = v.LocalRotationVelocity;
+                            if (curAng.Length() > 7.5f)
+                            {
+                                v.LocalRotationVelocity = ClampRotVelocity(curAng, 3.5f);
+                            }
                         }
                     }
                     catch { }

@@ -454,8 +454,9 @@ namespace StoryCoopSync
                     return;
                 }
 
-                v.BodyHealth = bodyHp;
-                v.EngineHealth = engHp;
+                v.BodyHealth = Math.Max(100f, bodyHp);
+                // Never let synced engine HP dip into GTA V's spontaneous-fire band (-300..100) unless truly wrecked
+                v.EngineHealth = (engHp <= -3000f) ? engHp : Math.Max(150f, engHp);
                 v.DirtLevel = dirt;
 
                 // Missing/broken doors

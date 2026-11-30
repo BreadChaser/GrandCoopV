@@ -382,8 +382,13 @@ namespace StoryCoopSync
             for (int i = 0; i < _localUnlockedDoors.Count; i++)
             {
                 LocalUnlockedDoor ld = _localUnlockedDoors[i];
-                if (myPos.DistanceToSquared(ld.Pos) > 30f * 30f) continue;
-                if (IsHostExplicitlyLockingDoor(ld.DoorHash, ld.Pos)) continue;
+                float dSq = myPos.DistanceToSquared(ld.Pos);
+                if (dSq > 30f * 30f) continue;
+
+                bool inShopOrSafehouse = IsInsideAnySafehouse(ld.Pos);
+                // Outside shops/safehouses, respect Host-locked doors; INSIDE shops/safehouses (Ammu-Nation, LSC, 24/7, etc.)
+                // ALWAYS keep doors unlocked so Partners can walk straight in even if shop_controller fights it!
+                if (!inShopOrSafehouse && IsHostExplicitlyLockingDoor(ld.DoorHash, ld.Pos)) continue;
 
                 if (ld.DoorHash != 0)
                 {
@@ -392,6 +397,16 @@ namespace StoryCoopSync
                     {
                         Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
                         _doorsUnlockedCount++;
+                    }
+                    // When Partner walks right up to a shop door (< 2.6m), swing it cleanly open so shop_controller can never jam it!
+                    if (inShopOrSafehouse && dSq <= 2.6f * 2.6f)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
+                        float curR = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, ld.DoorHash);
+                        if (Math.Abs(curR) < 0.55f)
+                        {
+                            Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, ld.DoorHash, 0.85f, false, true);
+                        }
                     }
                 }
 
@@ -412,6 +427,18 @@ namespace StoryCoopSync
                 if (ld.PropHandle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ld.PropHandle))
                 {
                     Function.Call(Hash.FREEZE_ENTITY_POSITION, ld.PropHandle, false);
+                    if (inShopOrSafehouse)
+                    {
+                        // Guaranteed pass-through if shop_controller still tries to jam an Ammu-Nation/shop door shut!
+                        if (dSq <= 2.4f * 2.4f)
+                        {
+                            Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, false, false);
+                        }
+                        else if (dSq >= 3.2f * 3.2f)
+                        {
+                            Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, true, true);
+                        }
+                    }
                 }
             }
 
@@ -473,13 +500,12 @@ namespace StoryCoopSync
                     }
                 }
 
-                // Never unlock a door that Host explicitly reported as locked!
-                if (IsHostExplicitlyLockingDoor(bHash, pos)) continue;
-
-                // Only unlock if Host is close enough to have scanned it (and didn't report it locked) OR it's a safehouse/Ammu-Nation
                 bool hostCoversDoor = hostNearby && pos.DistanceToSquared(_lastSeenHostPos) <= 72f * 72f;
                 bool inZone = IsInsideAnySafehouse(pos);
                 if (!hostCoversDoor && !inZone) continue;
+
+                // Never unlock a non-shop door that Host explicitly reported as locked (always unlock shop/safehouse doors!)
+                if (!inZone && IsHostExplicitlyLockingDoor(bHash, pos)) continue;
 
                 bool bLocked = false;
                 float bHeading = 0f;
