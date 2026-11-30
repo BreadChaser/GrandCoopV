@@ -68,6 +68,10 @@ namespace StoryCoopSync
 
         public static List<SavedWeaponEntry> SnapshotPedWeapons(Ped ped)
         {
+#if GRANDCOOP_DEVTOOLS
+            bool measureFirst = ValidComponentsByWeapon.Count == 0;
+            System.Diagnostics.Stopwatch sw = measureFirst ? System.Diagnostics.Stopwatch.StartNew() : null;
+#endif
             var result = new List<SavedWeaponEntry>();
             if (ped == null || !ped.Exists()) return result;
 
@@ -99,6 +103,13 @@ namespace StoryCoopSync
                     Components = comps
                 });
             }
+#if GRANDCOOP_DEVTOOLS
+            if (sw != null)
+            {
+                sw.Stop();
+                CoopLog.Info("First SnapshotPedWeapons captured " + result.Count + " weapons in " + sw.ElapsedMilliseconds + " ms");
+            }
+#endif
             return result;
         }
 

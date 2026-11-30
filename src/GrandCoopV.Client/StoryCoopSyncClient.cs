@@ -292,6 +292,9 @@ namespace StoryCoopSync
             msg => CoopLog.Warning(msg));
         private readonly GtaPartnerSaveBackend _partnerSaveBackend = new GtaPartnerSaveBackend();
         private readonly PendingPurchaseTracker _pendingPurchases = new PendingPurchaseTracker(timeoutSeconds: 8);
+        private bool _checkedCrashBaselineOnConnect = false;
+        private DateTime _lastPurchasePruneAt = DateTime.MinValue;
+        private DateTime _lastRestoreRetryAt = DateTime.MinValue;
 
         private static string BuildPartnerBaselinePath()
         {
@@ -370,7 +373,11 @@ namespace StoryCoopSync
                 Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
                 if (!_isHost)
                 {
-                    _partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend, skipRestore: skipRestore);
+                    if (!_partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend, skipRestore: skipRestore, out string failNotice) &&
+                        !string.IsNullOrEmpty(failNotice))
+                    {
+                        Notification.PostTicker("~r~Grand Coop V:~w~ " + failNotice, false);
+                    }
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
@@ -615,10 +622,19 @@ namespace StoryCoopSync
                 _roleKnown = true;
                 _isHost = isHost;
 
+                if (!_checkedCrashBaselineOnConnect)
+                {
+                    _checkedCrashBaselineOnConnect = true;
+                    _partnerSaveGuard.RecoverOrDiscardStaleBaseline(_partnerSaveBackend, DateTime.UtcNow, out string recNotice);
+                    if (!string.IsNullOrEmpty(recNotice))
+                    {
+                        Notification.PostTicker("~y~Grand Coop V:~w~ " + recNotice, false);
+                    }
+                }
+
                 Ped me = Game.Player.Character;
                 if (me != null && me.Exists())
                 {
-                    // Keep SYNCPED (all synced NPCs & enemies) NEUTRAL so Buddy can shoot EVERY enemy!
                     SetMutualRel(3, me.RelationshipGroup.Hash, _syncPedGroupHash);
                     Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, me.Handle, true, false);
                 }
@@ -626,7 +642,11 @@ namespace StoryCoopSync
                 if (_isHost)
                 {
                     // Restore Partner's original story state if swapping from Partner -> Host
-                    _partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend);
+                    if (!_partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend, skipRestore: false, out string swapFailNotice) &&
+                        !string.IsNullOrEmpty(swapFailNotice))
+                    {
+                        Notification.PostTicker("~r~Grand Coop V:~w~ " + swapFailNotice, false);
+                    }
 
                     // Restore normal GTA V spawn budgets, police dispatch & death/arrest handling (Buddy -> Host swap or initial Host)
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
@@ -2457,6 +2477,22 @@ namespace StoryCoopSync
             TickRemoteMeleeAnim();
 
             DateTime now = DateTime.UtcNow;
+
+            if ((now - _lastPurchasePruneAt).TotalSeconds >= 1.0)
+            {
+                _lastPurchasePruneAt = now;
+                _pendingPurchases.PruneExpired(now);
+            }
+
+            if (_partnerSaveGuard.HasPendingRestoreRetry && (now - _lastRestoreRetryAt).TotalSeconds >= 2.0)
+            {
+                _lastRestoreRetryAt = now;
+                _partnerSaveGuard.TryRetryPendingRestore(_partnerSaveBackend, out string retryNotice);
+                if (!string.IsNullOrEmpty(retryNotice))
+                {
+                    Notification.PostTicker("~y~Grand Coop V:~w~ " + retryNotice, false);
+                }
+            }
 
             // Retry handshake every 2s until server confirms role
             if (!_roleKnown && (now - _lastHelloSend).TotalSeconds >= 2.0)

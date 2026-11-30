@@ -10,14 +10,13 @@ using RageCoop.Server.Scripting;
 
 namespace StoryCoopSync
 {
-    public class CharacterProfileServer : ServerScript
+    public class CharacterProfileServer : ServerScript, IServerSessionTransport, IProfilePersistence
     {
-        private readonly object _lock = new object();
-        private readonly Dictionary<int, string> _activeProfilesByPlayerId = new Dictionary<int, string>();
+        private readonly object _idMapLock = new object();
         private readonly Dictionary<Client, int> _clientToPlayerId = new Dictionary<Client, int>();
-        private readonly SaveRateLimiter _saveRateLimiter = new SaveRateLimiter(maxEventsInWindow: 6, windowSeconds: 5);
 
         private ServerPaths _paths;
+        private CharacterProfileRouter _router;
 
         private sealed class StoredProfileFile
         {
@@ -37,12 +36,20 @@ namespace StoryCoopSync
             try
             {
                 Directory.CreateDirectory(_paths.ProfilesDir);
-                MigrateLegacyProfilesIfPresent();
+                int migrated = ServerDataMigration.MigrateLegacyProfiles(
+                    _paths,
+                    warn => Logger?.Warning("[CharProfileServer] " + warn));
+                if (migrated > 0)
+                {
+                    Logger?.Info($"[CharProfileServer] Migrated {migrated} legacy profile(s) into '{_paths.ProfilesDir}'");
+                }
             }
             catch (Exception ex)
             {
                 Logger?.Error($"[CharProfileServer] Failed to initialize profiles directory '{_paths.ProfilesDir}': {ex.Message}");
             }
+
+            _router = new CharacterProfileRouter(this, this, maxSavesPerWindow: 6, windowSeconds: 5);
 
             API.Events.OnPlayerDisconnected += OnPlayerDisconnected;
             API.RegisterCustomEventHandler(CoopEvents.CharSave, OnCharSave);
@@ -54,242 +61,113 @@ namespace StoryCoopSync
         public override void OnStop()
         {
             API.Events.OnPlayerDisconnected -= OnPlayerDisconnected;
-            lock (_lock)
-            {
-                _activeProfilesByPlayerId.Clear();
-                _clientToPlayerId.Clear();
-            }
+            _router?.Clear();
+            lock (_idMapLock) { _clientToPlayerId.Clear(); }
         }
 
-        private void MigrateLegacyProfilesIfPresent()
+        // ============================================================
+        // IServerSessionTransport implementation
+        // ============================================================
+        public List<ConnectedPeerInfo> SnapshotReadyPeers(int? excludeClientId = null)
         {
-            int migrated = ServerDataMigration.MigrateLegacyProfiles(
-                _paths,
-                warn => Logger?.Warning("[CharProfileServer] " + warn));
-            if (migrated > 0)
-            {
-                Logger?.Info($"[CharProfileServer] Migrated {migrated} legacy profile(s) into '{_paths.ProfilesDir}'");
-            }
-        }
-
-        private int? GetAuthoritativePlayerId(Client client)
-        {
-            if (client == null) return null;
-            try
-            {
-                foreach (var kv in API.GetAllClients())
-                {
-                    if (ReferenceEquals(kv.Value, client))
-                        return kv.Key;
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger?.Warning($"[CharProfileServer] Failed resolving client ID: {ex.Message}");
-            }
-            return null;
-        }
-
-        private void OnPlayerDisconnected(object sender, Client client)
-        {
-            if (client == null) return;
-
-            int removedId = 0;
-            bool hadEntry = false;
-            lock (_lock)
-            {
-                if (_clientToPlayerId.TryGetValue(client, out int playerId))
-                {
-                    removedId = playerId;
-                    hadEntry = true;
-                    _clientToPlayerId.Remove(client);
-                    _activeProfilesByPlayerId.Remove(playerId);
-                    _saveRateLimiter.Remove(playerId);
-                }
-            }
-
-            if (hadEntry)
-            {
-                Logger?.Info($"[CharProfileServer] Cleaned up active profile for disconnected player '{client.Username}' (id={removedId})");
-            }
-        }
-
-        private void OnCharSave(CustomEventReceivedArgs e)
-        {
-            if (e?.Client == null || e.Args == null || e.Args.Length < 1)
-                return;
-
-            string rawPayload = e.Args[0] as string;
-            if (string.IsNullOrWhiteSpace(rawPayload))
-            {
-                Logger?.Warning($"[CharProfileServer] Rejected empty profile save from '{e.Client.Username}'");
-                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", "Profile payload was empty.");
-                return;
-            }
-
-            if (rawPayload.Length > ProfileStorage.MaxProfileLength)
-            {
-                Logger?.Warning($"[CharProfileServer] Rejected oversized profile save ({rawPayload.Length} > {ProfileStorage.MaxProfileLength} chars) from '{e.Client.Username}'");
-                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", $"Profile exceeds {ProfileStorage.MaxProfileLength} character limit.");
-                return;
-            }
-
-            int? authId = GetAuthoritativePlayerId(e.Client);
-            if (!authId.HasValue)
-            {
-                Logger?.Warning($"[CharProfileServer] Rejected profile save from unregistered client '{e.Client.Username}'");
-                return;
-            }
-            int playerId = authId.Value;
-
-            bool allowed;
-            lock (_lock)
-            {
-                allowed = _saveRateLimiter.Allow(playerId, DateTime.UtcNow);
-            }
-            if (!allowed)
-            {
-                Logger?.Warning($"[CharProfileServer] Rate-limited profile save from '{e.Client.Username}' (id={playerId})");
-                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", "Saving too quickly; please wait a moment.");
-                return;
-            }
-
-            string username = e.Client.Username ?? string.Empty;
-            string appearanceOnly = ProfileStorage.ExtractAppearanceOnly(rawPayload);
-            if (!SaveProfileToDisk(username, appearanceOnly))
-            {
-                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", "Server failed to write profile to disk.");
-                return;
-            }
-
-            bool enabled = ProfileStorage.IsProfileEnabled(appearanceOnly);
-
-            lock (_lock)
-            {
-                if (_clientToPlayerId.TryGetValue(e.Client, out int prevId) && prevId != playerId)
-                {
-                    _activeProfilesByPlayerId.Remove(prevId);
-                }
-                _clientToPlayerId[e.Client] = playerId;
-
-                if (enabled)
-                {
-                    _activeProfilesByPlayerId[playerId] = appearanceOnly;
-                }
-                else
-                {
-                    _activeProfilesByPlayerId.Remove(playerId);
-                }
-            }
-
-            List<Client> others = GetOtherReadyClients(e.Client);
-            if (others.Count > 0)
-            {
-                API.SendCustomEvent(others, CoopEvents.CharSync, playerId, appearanceOnly);
-            }
-
-            Logger?.Info($"[CharProfileServer] Saved profile for '{username}' (id={playerId}, enabled={enabled}, chars={appearanceOnly.Length}) -> synced to {others.Count} peer(s)");
-        }
-
-        private void OnCharReq(CustomEventReceivedArgs e)
-        {
-            if (e?.Client == null)
-                return;
-
-            int? authId = GetAuthoritativePlayerId(e.Client);
-            string username = e.Client.Username ?? string.Empty;
-            string savedProfile = LoadProfileFromDisk(username) ?? string.Empty;
-
-            e.Client.SendCustomEvent(CoopEvents.CharLoad, savedProfile);
-
-            bool ownEnabled = !string.IsNullOrEmpty(savedProfile) && ProfileStorage.IsProfileEnabled(savedProfile);
-            string ownAppearance = ProfileStorage.ExtractAppearanceOnly(savedProfile);
-            var peersSnapshot = new List<KeyValuePair<int, string>>();
-
-            lock (_lock)
-            {
-                if (authId.HasValue)
-                {
-                    int playerId = authId.Value;
-                    if (_clientToPlayerId.TryGetValue(e.Client, out int prevId) && prevId != playerId)
-                    {
-                        _activeProfilesByPlayerId.Remove(prevId);
-                    }
-                    _clientToPlayerId[e.Client] = playerId;
-
-                    if (ownEnabled)
-                    {
-                        _activeProfilesByPlayerId[playerId] = ownAppearance;
-                    }
-                    else
-                    {
-                        _activeProfilesByPlayerId.Remove(playerId);
-                    }
-                }
-
-                foreach (var kv in _activeProfilesByPlayerId)
-                {
-                    if ((!authId.HasValue || kv.Key != authId.Value) && !string.IsNullOrEmpty(kv.Value))
-                    {
-                        peersSnapshot.Add(kv);
-                    }
-                }
-            }
-
-            foreach (var kv in peersSnapshot)
-            {
-                e.Client.SendCustomEvent(CoopEvents.CharSync, kv.Key, kv.Value);
-            }
-
-            if (authId.HasValue && ownEnabled)
-            {
-                List<Client> others = GetOtherReadyClients(e.Client);
-                if (others.Count > 0)
-                {
-                    API.SendCustomEvent(others, CoopEvents.CharSync, authId.Value, ownAppearance);
-                }
-            }
-
-            Logger?.Info($"[CharProfileServer] Profile request from '{username}' (id={(authId.HasValue ? authId.Value.ToString() : "unknown")}) -> loaded={!string.IsNullOrEmpty(savedProfile)}, sent {peersSnapshot.Count} peer profile(s)");
-        }
-
-        private List<Client> GetOtherReadyClients(Client exclude)
-        {
-            var others = new List<Client>();
+            var peers = new List<ConnectedPeerInfo>();
             try
             {
                 foreach (var kv in API.GetAllClients())
                 {
                     Client c = kv.Value;
-                    if (c != null && c.IsReady && !ReferenceEquals(c, exclude))
-                    {
-                        others.Add(c);
-                    }
+                    if (c == null || !c.IsReady) continue;
+                    if (excludeClientId.HasValue && kv.Key == excludeClientId.Value) continue;
+                    peers.Add(new ConnectedPeerInfo { Id = kv.Key, Username = c.Username ?? string.Empty });
                 }
             }
             catch (Exception ex)
             {
                 Logger?.Warning($"[CharProfileServer] Failed listing ready clients: {ex.Message}");
             }
-            return others;
+            return peers;
         }
 
-        private string GetProfileFilePath(string username)
+        public void SendToClient(int clientId, int eventId, params object[] args)
         {
-            return Path.Combine(_paths.ProfilesDir, ProfileStorage.BuildProfileFileName(username));
+            Client target = FindClientById(clientId);
+            if (target == null) return;
+            if (args != null && args.Length > 0) target.SendCustomEvent(eventId, args);
+            else target.SendCustomEvent(eventId);
         }
 
-        private bool SaveProfileToDisk(string username, string profileData)
+        public void SendToClients(IReadOnlyList<int> clientIds, int eventId, params object[] args)
+        {
+            if (clientIds == null || clientIds.Count == 0) return;
+            var targets = new List<Client>(clientIds.Count);
+            var lookup = new HashSet<int>(clientIds);
+            foreach (var kv in API.GetAllClients())
+            {
+                if (kv.Value != null && lookup.Contains(kv.Key)) targets.Add(kv.Value);
+            }
+            if (targets.Count == 0) return;
+            if (args != null && args.Length > 0) API.SendCustomEvent(targets, eventId, args);
+            else API.SendCustomEvent(targets, eventId);
+        }
+
+        public void LogInfo(string message) => Logger?.Info(message);
+        public void LogWarning(string message) => Logger?.Warning(message);
+
+        // ============================================================
+        // Event handlers
+        // ============================================================
+        private void OnPlayerDisconnected(object sender, Client client)
+        {
+            if (client == null) return;
+            int playerId = 0;
+            bool found = false;
+            lock (_idMapLock)
+            {
+                if (_clientToPlayerId.TryGetValue(client, out playerId))
+                {
+                    _clientToPlayerId.Remove(client);
+                    found = true;
+                }
+            }
+            if (found) _router?.HandlePlayerDisconnected(playerId, client.Username ?? string.Empty);
+        }
+
+        private void OnCharSave(CustomEventReceivedArgs e)
+        {
+            if (e?.Client == null) return;
+            int? authId = GetAuthoritativePlayerId(e.Client);
+            if (!authId.HasValue)
+            {
+                Logger?.Warning($"[CharProfileServer] Rejected profile save from unregistered client '{e.Client.Username}'");
+                return;
+            }
+            lock (_idMapLock) { _clientToPlayerId[e.Client] = authId.Value; }
+            _router?.HandleCharSave(authId.Value, e.Client.Username ?? string.Empty, e.Args, DateTime.UtcNow);
+        }
+
+        private void OnCharReq(CustomEventReceivedArgs e)
+        {
+            if (e?.Client == null) return;
+            int? authId = GetAuthoritativePlayerId(e.Client);
+            if (!authId.HasValue) return;
+            lock (_idMapLock) { _clientToPlayerId[e.Client] = authId.Value; }
+            _router?.HandleCharReq(authId.Value, e.Client.Username ?? string.Empty);
+        }
+
+        // ============================================================
+        // IProfilePersistence implementation
+        // ============================================================
+        public bool SaveProfile(string username, string appearanceOnly)
         {
             try
             {
-                string path = GetProfileFilePath(username);
+                string path = Path.Combine(_paths.ProfilesDir, ProfileStorage.BuildProfileFileName(username));
                 var payload = new StoredProfileFile
                 {
                     SchemaVersion = ProfileStorage.CurrentSchemaVersion,
                     Username = username ?? string.Empty,
                     UpdatedUtc = DateTime.UtcNow.ToString("O"),
-                    Profile = profileData
+                    Profile = appearanceOnly
                 };
                 string json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
                 ProfileStorage.WriteTextAtomically(path, json);
@@ -302,23 +180,20 @@ namespace StoryCoopSync
             }
         }
 
-        private string LoadProfileFromDisk(string username)
+        public string LoadProfile(string username)
         {
             try
             {
-                string path = GetProfileFilePath(username);
+                string path = Path.Combine(_paths.ProfilesDir, ProfileStorage.BuildProfileFileName(username));
                 if (!File.Exists(path))
                 {
-                    // Seamless fallback to legacy slug-only filename if present
                     string legacyPath = Path.Combine(_paths.ProfilesDir, ProfileStorage.BuildLegacyProfileFileName(username));
-                    if (!File.Exists(legacyPath))
-                        return string.Empty;
+                    if (!File.Exists(legacyPath)) return string.Empty;
                     path = legacyPath;
                 }
 
                 string raw = File.ReadAllText(path, Encoding.UTF8);
-                if (string.IsNullOrWhiteSpace(raw))
-                    return string.Empty;
+                if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
 
                 string trimmed = raw.Trim();
                 if (trimmed.StartsWith("{", StringComparison.Ordinal))
@@ -329,7 +204,6 @@ namespace StoryCoopSync
                     });
                     return parsed?.Profile ?? string.Empty;
                 }
-
                 return trimmed;
             }
             catch (Exception ex)
@@ -337,6 +211,32 @@ namespace StoryCoopSync
                 Logger?.Error($"[CharProfileServer] Failed loading profile for '{username}': {ex.Message}");
                 return string.Empty;
             }
+        }
+
+        private int? GetAuthoritativePlayerId(Client client)
+        {
+            if (client == null) return null;
+            try
+            {
+                foreach (var kv in API.GetAllClients())
+                {
+                    if (ReferenceEquals(kv.Value, client)) return kv.Key;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.Warning($"[CharProfileServer] Failed resolving client ID: {ex.Message}");
+            }
+            return null;
+        }
+
+        private Client FindClientById(int clientId)
+        {
+            foreach (var kv in API.GetAllClients())
+            {
+                if (kv.Key == clientId) return kv.Value;
+            }
+            return null;
         }
     }
 }

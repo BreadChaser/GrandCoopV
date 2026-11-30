@@ -144,6 +144,16 @@ namespace StoryCoopSync
                 if (GetPedByHandle == null) missing.Add("EntityPool.GetPedByHandle");
                 if (GetVehicleByHandle == null) missing.Add("EntityPool.GetVehicleByHandle");
                 if (MainSettingsField == null) missing.Add("Main.Settings");
+                if (MainTickedField == null) missing.Add("Main.Ticked");
+                if (NetSendVehicleMethod == null) missing.Add("Networking.SendVehicle");
+                if (NetSendPedMethod == null) missing.Add("Networking.SendPed");
+                if (SvPosProp == null) missing.Add("SyncedEntity.Position");
+                if (SvVelProp == null) missing.Add("SyncedEntity.Velocity");
+                if (SvFlagsProp == null) missing.Add("SyncedVehicle.Flags");
+                if (SpIsPlayerProp == null) missing.Add("SyncedPed.IsPlayer");
+                if (SpOwnerIdProp == null) missing.Add("SyncedPed.OwnerID");
+                if (SpCurrentVehProp == null) missing.Add("SyncedPed.CurrentVehicle");
+                if (PlPedIdProp == null) missing.Add("Player.PedID");
 
                 if (missing.Count > 0)
                 {

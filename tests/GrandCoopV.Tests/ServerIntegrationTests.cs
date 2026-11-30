@@ -171,5 +171,99 @@ namespace GrandCoopV.Tests
             Assert.Single(mismatchEvents);
             Assert.Equal("PROTOCOL_MISMATCH", (string)mismatchEvents[0].Args[0]);
         }
+
+        [Fact]
+        public void ProtocolGate_MismatchedFirstClientNeverBecomesHost_AndUninitializedWalletReportsWaiting()
+        {
+            var transport = new FakeServerTransport();
+            var router = new ServerSessionRouter(transport, new ServerSessionSettings());
+
+            // Mismatched client connects FIRST (even on localhost!) and fires OnPlayerReady + bad HELLO
+            transport.Connect(1, "StaleClient", isLocalhost: true);
+            router.HandlePlayerReady(transport.Peers[1]);
+            Assert.Null(router.CurrentHostId);
+            Assert.Empty(transport.DrainEvents());
+
+            Assert.False(router.HandleClientHello(transport.Peers[1], new ClientHelloMessage(CoopVersion.ProtocolVersion - 1, "OLD").Encode(), out _));
+            Assert.Null(router.CurrentHostId);
+            var badEvts = transport.DrainEvents();
+            Assert.DoesNotContain(badEvts, e => e.EventId == CoopEvents.Role);
+
+            // Valid client joins second -> becomes Host
+            transport.Connect(2, "GoodHost");
+            Assert.True(router.HandleClientHello(transport.Peers[2], new ClientHelloMessage(CoopVersion.ProtocolVersion, "GOOD").Encode(), out _));
+            Assert.Equal(2, router.CurrentHostId);
+
+            // Valid Partner joins third -> tries purchase BEFORE first HostState arrives -> "Waiting for Host..."
+            transport.Connect(3, "GoodPartner");
+            Assert.True(router.HandleClientHello(transport.Peers[3], new ClientHelloMessage(CoopVersion.ProtocolVersion, "P3").Encode(), out _));
+            transport.DrainEvents();
+
+            router.HandleCoopCmd(3, "GoodPartner", new object[] { "WALLET_SPEND", 77, 500 });
+            var waitEvts = transport.DrainEvents();
+            Assert.Contains(waitEvts, e => e.ClientId == 3 && (string)e.Args[0] == "WALLET_SPEND_DENIED" && (int)e.Args[1] == 77 && ((string)e.Args[3]).Contains("Waiting for Host"));
+
+            // Host sends WALLET_SPEND (e.g. role swapped mid-flight) -> resolves with WALLET_SPEND_DENIED(reqId)
+            router.HandleCoopCmd(2, "GoodHost", new object[] { "WALLET_SPEND", 88, 500 });
+            var hostSpendEvts = transport.DrainEvents();
+            Assert.Contains(hostSpendEvts, e => e.ClientId == 2 && (string)e.Args[0] == "WALLET_SPEND_DENIED" && (int)e.Args[1] == 88);
+        }
+
+        private sealed class FakeProfilePersistence : IProfilePersistence
+        {
+            public readonly Dictionary<string, string> Saved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public bool FailSaves = false;
+
+            public bool SaveProfile(string username, string appearanceOnly)
+            {
+                if (FailSaves) return false;
+                Saved[username] = appearanceOnly;
+                return true;
+            }
+
+            public string LoadProfile(string username) => Saved.TryGetValue(username, out string v) ? v : string.Empty;
+        }
+
+        [Fact]
+        public void CharacterProfileRouter_EnforcesSizeRateLimitAuthoritativeIdAndErrors()
+        {
+            var transport = new FakeServerTransport();
+            var persistence = new FakeProfilePersistence();
+            var router = new CharacterProfileRouter(transport, persistence, maxSavesPerWindow: 2, windowSeconds: 10);
+
+            transport.Connect(10, "Alice");
+            transport.Connect(20, "Bob");
+            DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+
+            // Empty save rejected with PROFILE_SAVE_ERR
+            Assert.False(router.HandleCharSave(10, "Alice", new object[] { "" }, t0));
+            Assert.Contains(transport.DrainEvents(), e => e.ClientId == 10 && (string)e.Args[0] == "PROFILE_SAVE_ERR");
+
+            // Oversized save (>8192) rejected with PROFILE_SAVE_ERR
+            Assert.False(router.HandleCharSave(10, "Alice", new object[] { new string('a', ProfileStorage.MaxProfileLength + 1) }, t0));
+            Assert.Contains(transport.DrainEvents(), e => e.ClientId == 10 && (string)e.Args[0] == "PROFILE_SAVE_ERR");
+
+            // Valid save strips legacy ;wp=... and broadcasts with authoritative sender ID=10 (ignoring any spoofed arg1)
+            Assert.True(router.HandleCharSave(10, "Alice", new object[] { "v=1;en=1;g=0;wp=123:99:0:", 999 }, t0));
+            Assert.Equal("v=1;en=1;g=0", persistence.Saved["Alice"]);
+            var syncEvts = transport.DrainEvents();
+            Assert.Single(syncEvts);
+            Assert.Equal(20, syncEvts[0].ClientId);
+            Assert.True(CharSyncMessage.TryDecode(syncEvts[0].Args, out CharSyncMessage synced));
+            Assert.Equal(10, synced.SenderId);
+            Assert.Equal("v=1;en=1;g=0", synced.ProfileData);
+
+            // Rate limit triggers on 3rd save within 10s
+            Assert.True(router.HandleCharSave(10, "Alice", new object[] { "v=1;en=1;g=1" }, t0.AddSeconds(1)));
+            transport.DrainEvents();
+            Assert.False(router.HandleCharSave(10, "Alice", new object[] { "v=1;en=1;g=0" }, t0.AddSeconds(2)));
+            Assert.Contains(transport.DrainEvents(), e => e.ClientId == 10 && (string)e.Args[0] == "PROFILE_SAVE_ERR");
+
+            // Disconnect cleans up active state
+            router.HandlePlayerDisconnected(10, "Alice");
+            router.HandleCharReq(20, "Bob");
+            var reqEvts = transport.DrainEvents();
+            Assert.DoesNotContain(reqEvts, e => e.EventId == CoopEvents.CharSync);
+        }
     }
 }

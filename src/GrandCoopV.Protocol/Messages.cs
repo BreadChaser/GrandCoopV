@@ -369,9 +369,10 @@ namespace GrandCoopV.Protocol
             SafeArgs.TryGetString(args, 12, out string doors, 4096);
 
             float hx = 0f, hy = 0f, hz = 0f;
-            bool hasHostPos = SafeArgs.TryGetFloat(args, 13, out hx) &&
-                              SafeArgs.TryGetFloat(args, 14, out hy) &&
-                              SafeArgs.TryGetFloat(args, 15, out hz);
+            bool parsedCoords = SafeArgs.TryGetFloat(args, 13, out hx) &&
+                                SafeArgs.TryGetFloat(args, 14, out hy) &&
+                                SafeArgs.TryGetFloat(args, 15, out hz);
+            bool hasHostPos = SafeArgs.TryGetBool(args, 19, out bool explicitHasPos) ? (explicitHasPos && parsedCoords) : parsedCoords;
             int maxWanted = SafeArgs.TryGetInt(args, 16, out int mw, 0, 5) ? mw : 5;
             int hpPct = SafeArgs.TryGetInt(args, 17, out int hp, 0, 100) ? hp : 100;
             SafeArgs.TryGetString(args, 18, out string objHint, 256);
@@ -393,7 +394,8 @@ namespace GrandCoopV.Protocol
             InMission, Armor, InCutscene,
             EncodedBlips, EncodedDoors,
             HostX, HostY, HostZ,
-            MaxWanted, HpPct, ObjHint
+            MaxWanted, HpPct, ObjHint,
+            HasHostPos
         };
     }
 

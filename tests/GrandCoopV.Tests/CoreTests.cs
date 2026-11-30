@@ -207,11 +207,19 @@ namespace GrandCoopV.Tests
         {
             public int ModelHash = unchecked((int)0x9B810FA2);
             public int Money = 4500;
+            public int PlayTimeSeconds = 3600;
+            public bool FailNextModelSwap = false;
             public int RestoreCalls = 0;
             public int ModelSwapCalls = 0;
             public int MoneyWriteCalls = 0;
             public List<uint> RemovedWeapons = new List<uint>();
             public List<SavedWeaponEntry> Weapons = new List<SavedWeaponEntry>();
+
+            public PartnerSaveIdentity GetCurrentIdentity()
+            {
+                bool isFreemode = ModelHash == 0x705E61F2 || ModelHash == unchecked((int)0x9C9EFFD8);
+                return new PartnerSaveIdentity(ModelHash, PlayTimeSeconds, isFreemode);
+            }
 
             public PartnerSaveSnapshot CaptureCurrentState()
             {
@@ -224,6 +232,8 @@ namespace GrandCoopV.Tests
                 {
                     OriginalModelHash = ModelHash,
                     OriginalMoney = Money,
+                    SavePlayTimeSeconds = PlayTimeSeconds,
+                    CapturedUtc = DateTime.UtcNow,
                     OriginalWeapons = copy
                 };
             }
@@ -231,7 +241,12 @@ namespace GrandCoopV.Tests
             // Mirrors real GTA V SET_PLAYER_MODEL: replacing the player ped clears its weapon inventory!
             public bool RestoreOriginalModelIfNeeded(int targetModelHash)
             {
-                if (targetModelHash == 0 || ModelHash == targetModelHash) return false;
+                if (targetModelHash == 0 || ModelHash == targetModelHash) return true;
+                if (FailNextModelSwap)
+                {
+                    FailNextModelSwap = false;
+                    return false;
+                }
                 ModelSwapCalls++;
                 ModelHash = targetModelHash;
                 Weapons.Clear();
@@ -252,7 +267,7 @@ namespace GrandCoopV.Tests
                 Weapons.Add(new SavedWeaponEntry { WeaponHash = weaponHash, Ammo = Math.Max(250, ammo), TintIndex = 0 });
             }
 
-            public void ApplyRestorePlan(PartnerSaveSnapshot baseline, WeaponRestorePlan plan)
+            public bool ApplyRestorePlan(PartnerSaveSnapshot baseline, WeaponRestorePlan plan)
             {
                 RestoreCalls++;
 
@@ -286,6 +301,7 @@ namespace GrandCoopV.Tests
                     MoneyWriteCalls++;
                     Money = baseline.OriginalMoney;
                 }
+                return true;
             }
         }
 
@@ -343,7 +359,7 @@ namespace GrandCoopV.Tests
             // Simulate Freemode Partner with ZERO inventory modifications during session
             backend.ModelHash = 0x705E61F2;
 
-            guard.ExitPartnerSession(backend);
+            Assert.True(guard.ExitPartnerSession(backend, skipRestore: false, out _));
 
             // Model swap clears the ped's weapons; guard MUST re-capture post-swap and restore all 55!
             Assert.Equal(1, backend.ModelSwapCalls);
@@ -383,7 +399,7 @@ namespace GrandCoopV.Tests
             backend.Weapons[10].Ammo = 5;
             backend.Weapons[10].TintIndex = 7;
 
-            guard.ExitPartnerSession(backend);
+            Assert.True(guard.ExitPartnerSession(backend, skipRestore: false, out _));
 
             Assert.Equal(0, backend.ModelSwapCalls);
             Assert.Equal(2, backend.RemovedWeapons.Count);
@@ -395,33 +411,92 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void PartnerSaveGuard_PersistsBaselineAcrossCrashAndDevHotReload()
+        public void PartnerSaveGuard_StaleOrDifferentSaveBaselineIsDiscardedAndNeverRollsBackProgress()
         {
-            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-baseline-" + Guid.NewGuid().ToString("N") + ".dat");
+            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-stale-" + Guid.NewGuid().ToString("N") + ".dat");
             try
             {
+                DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
                 var backend = new RecordingPartnerSaveBackend
                 {
+                    ModelHash = unchecked((int)0x0D7114C9), // Michael
+                    Money = 4500,
+                    PlayTimeSeconds = 3600,
                     Weapons = BuildEndgame55RealWeaponFixture()
                 };
 
                 var guard1 = new PartnerSaveGuard(tmpPath);
-                guard1.EnterPartnerSession(backend);
+                guard1.EnterPartnerSession(backend, t0);
                 Assert.True(File.Exists(tmpPath));
 
-                // Co-op session grants temporary weapon, then dev hot-reload or crash occurs
-                guard1.GrantSessionWeapon(backend, 0x6D544C99u, 20);
-                guard1.ExitPartnerSession(backend, skipRestore: true);
-                Assert.True(File.Exists(tmpPath));
+                // Crash happens -> player later loads Franklin's save with $2M and new SP weapon
+                backend.ModelHash = unchecked((int)0x9B22DBAF); // Franklin
+                backend.Money = 2000000;
+                backend.PlayTimeSeconds = 9000;
+                backend.Weapons.Add(new SavedWeaponEntry { WeaponHash = 0x6D544C99u, Ammo = 10 });
 
-                // New instance recovers the TRUE original 55-weapon baseline (NOT the 56-weapon post-session state!)
                 var guard2 = new PartnerSaveGuard(tmpPath);
-                guard2.EnterPartnerSession(backend);
-                guard2.ExitPartnerSession(backend);
-
-                Assert.Equal(55, backend.Weapons.Count);
-                Assert.DoesNotContain(backend.Weapons, w => w.WeaponHash == 0x6D544C99u);
+                BaselineRecoveryOutcome outcome = guard2.RecoverOrDiscardStaleBaseline(backend, t0.AddMinutes(30), out string notice);
+                Assert.Equal(BaselineRecoveryOutcome.DiscardedStaleOrMismatch, outcome);
+                Assert.NotNull(notice);
                 Assert.False(File.Exists(tmpPath));
+                // Franklin's save is 100% untouched!
+                Assert.Equal(unchecked((int)0x9B22DBAF), backend.ModelHash);
+                Assert.Equal(2000000, backend.Money);
+                Assert.Equal(56, backend.Weapons.Count);
+
+                // Also test aged crash baseline (>4h) on same model -> discarded!
+                guard1 = new PartnerSaveGuard(tmpPath);
+                guard1.EnterPartnerSession(backend, t0);
+                var guard3 = new PartnerSaveGuard(tmpPath);
+                Assert.Equal(BaselineRecoveryOutcome.DiscardedStaleOrMismatch,
+                    guard3.RecoverOrDiscardStaleBaseline(backend, t0.AddHours(6), out _));
+                Assert.False(File.Exists(tmpPath));
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
+        }
+
+        [Fact]
+        public void PartnerSaveGuard_MatchingCrashRestoresImmediately_AndFailedSwapKeepsFileAndRetries()
+        {
+            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-retry-" + Guid.NewGuid().ToString("N") + ".dat");
+            try
+            {
+                DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+                var backend = new RecordingPartnerSaveBackend
+                {
+                    ModelHash = unchecked((int)0x0D7114C9),
+                    Money = 4500,
+                    PlayTimeSeconds = 3600,
+                    Weapons = BuildEndgame55RealWeaponFixture()
+                };
+
+                var guard = new PartnerSaveGuard(tmpPath);
+                guard.EnterPartnerSession(backend, t0);
+                backend.ModelHash = 0x705E61F2; // Freemode
+                guard.GrantSessionWeapon(backend, 0x6D544C99u, 20);
+
+                // Simulate model swap failure on disconnect -> baseline file MUST stay and queue retry!
+                backend.FailNextModelSwap = true;
+                Assert.False(guard.ExitPartnerSession(backend, skipRestore: false, out string failNotice));
+                Assert.NotNull(failNotice);
+                Assert.True(File.Exists(tmpPath));
+                Assert.True(guard.HasPendingRestoreRetry);
+
+                // Next tick retry succeeds -> model & all 55 weapons restored, file deleted!
+                Assert.True(guard.TryRetryPendingRestore(backend, out string retryNotice));
+                Assert.NotNull(retryNotice);
+                Assert.False(File.Exists(tmpPath));
+                Assert.Equal(unchecked((int)0x0D7114C9), backend.ModelHash);
+                Assert.Equal(55, backend.Weapons.Count);
+
+                // Strict parser rejects incomplete, missing-money, wrong-version, and tampered-SHA files
+                Assert.Null(PartnerBaselinePersistence.Deserialize("garbage"));
+                Assert.Null(PartnerBaselinePersistence.Deserialize("v=2\nmodel=123\nsaveId=1\nutc=2026-11-30T10:00:00Z\nsha256=BAD\n"));
+                Assert.Null(PartnerBaselinePersistence.Deserialize("v=1\nmodel=123\nmoney=50\nsaveId=1\nutc=2026-11-30T10:00:00Z\nsha256=BAD\n"));
             }
             finally
             {

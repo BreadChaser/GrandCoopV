@@ -31,6 +31,7 @@ namespace GrandCoopV.Core
         private readonly object _lock = new object();
         private readonly HostElectionEngine _hostElection = new HostElectionEngine();
         private readonly CoopWalletEngine _walletEngine = new CoopWalletEngine();
+        private readonly HashSet<long> _acceptedPeerIds = new HashSet<long>();
         private readonly IServerSessionTransport _transport;
         private readonly ServerSessionSettings _settings;
 
@@ -69,15 +70,16 @@ namespace GrandCoopV.Core
             AutoAssignFirstHost = _settings.AutoAssignFirstHost
         };
 
+        // OnPlayerReady logs connection but defers role election until HandleClientHello verifies protocol version.
         public void HandlePlayerReady(ConnectedPeerInfo peer, string sourceTag = "Player ready")
         {
-            AssignRoleAndSync(peer, sourceTag, 0, string.Empty);
+            _transport.LogInfo($"[GrandCoopV] {sourceTag} '{peer.Username}' (id={peer.Id}) awaiting protocol HELLO");
         }
 
         public bool HandleClientHello(ConnectedPeerInfo peer, object[] args, out ClientHelloMessage hello)
         {
             ClientHelloMessage.TryDecode(args, out hello);
-            if (hello.ProtocolVersion > 0 && hello.ProtocolVersion != CoopVersion.ProtocolVersion)
+            if (hello.ProtocolVersion != CoopVersion.ProtocolVersion)
             {
                 _transport.LogWarning(
                     $"[GrandCoopV] Rejected mismatched client '{peer.Username}': client proto={hello.ProtocolVersion}, server proto={CoopVersion.ProtocolVersion} (v{CoopVersion.DisplayVersion})");
@@ -85,6 +87,7 @@ namespace GrandCoopV.Core
                 return false;
             }
 
+            lock (_lock) { _acceptedPeerIds.Add(peer.Id); }
             AssignRoleAndSync(peer, "Client HELLO", hello.ProtocolVersion, hello.ClientHash);
             return true;
         }
@@ -97,7 +100,8 @@ namespace GrandCoopV.Core
 
             lock (_lock)
             {
-                remaining = _transport.SnapshotReadyPeers(excludeClientId: clientId);
+                _acceptedPeerIds.Remove(clientId);
+                remaining = SnapshotAcceptedPeersLocked(excludeClientId: clientId);
                 changed = _hostElection.OnPeerDisconnected(clientId, remaining, BuildElectionOptions(), out newHostId);
                 if (changed) ResetCachedHostStateLocked();
             }
@@ -129,7 +133,7 @@ namespace GrandCoopV.Core
 
             lock (_lock)
             {
-                peers = _transport.SnapshotReadyPeers();
+                peers = SnapshotAcceptedPeersLocked();
                 if (action == "CLAIM")
                 {
                     if (_hostElection.CurrentHostId.HasValue && _hostElection.CurrentHostId.Value == requesterId)
@@ -317,6 +321,11 @@ namespace GrandCoopV.Core
             if (route == CommandRoute.Reject)
             {
                 _transport.LogWarning($"[GrandCoopV] Rejected unauthorized command '{cmd}' from '{senderName}' (isHost={senderIsHost})");
+                if (cmd == "WALLET_SPEND" && SafeArgs.TryGetInt(args, 1, out int reqId, 1, 1000000))
+                {
+                    _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", reqId, Math.Max(0, CurrentWalletBalance), "Host uses Story Mode cash directly.");
+                    return;
+                }
                 _transport.SendToClient(senderId, CoopEvents.CoopCmd, "CMD_REJECTED", cmd, senderIsHost ? "Command not permitted for Host." : "Host-only command.");
                 return;
             }
@@ -389,9 +398,24 @@ namespace GrandCoopV.Core
                 return;
             }
 
-            bool ok;
+            bool initialized;
+            bool ok = false;
             int balance;
-            lock (_lock) { ok = _walletEngine.TrySpend(price, out balance); }
+            lock (_lock)
+            {
+                initialized = _walletEngine.IsInitialized;
+                balance = Math.Max(0, _walletEngine.CurrentBalance);
+                if (initialized)
+                {
+                    ok = _walletEngine.TrySpend(price, out balance);
+                }
+            }
+
+            if (!initialized)
+            {
+                _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId, 0, "Waiting for Host cash state...");
+                return;
+            }
 
             if (!ok)
             {
@@ -421,7 +445,7 @@ namespace GrandCoopV.Core
             {
                 long? prevHost = _hostElection.CurrentHostId;
                 hadPrevHost = prevHost.HasValue;
-                peers = _transport.SnapshotReadyPeers();
+                peers = SnapshotAcceptedPeersLocked();
                 if (!peers.Any(p => p.Id == peer.Id))
                 {
                     peers.Add(peer);
@@ -501,10 +525,22 @@ namespace GrandCoopV.Core
             _walletEngine.Reset();
         }
 
+        private List<ConnectedPeerInfo> SnapshotAcceptedPeersLocked(int? excludeClientId = null)
+        {
+            List<ConnectedPeerInfo> ready = _transport.SnapshotReadyPeers(excludeClientId);
+            var accepted = new List<ConnectedPeerInfo>(ready.Count);
+            for (int i = 0; i < ready.Count; i++)
+            {
+                if (_acceptedPeerIds.Contains(ready[i].Id)) accepted.Add(ready[i]);
+            }
+            return accepted;
+        }
+
         private List<int> GetPartnerIds()
         {
             long? hostId = CurrentHostId;
-            List<ConnectedPeerInfo> peers = _transport.SnapshotReadyPeers();
+            List<ConnectedPeerInfo> peers;
+            lock (_lock) { peers = SnapshotAcceptedPeersLocked(); }
             var ids = new List<int>(peers.Count);
             for (int i = 0; i < peers.Count; i++)
             {
@@ -518,7 +554,8 @@ namespace GrandCoopV.Core
 
         private void BroadcastToOthers(int senderId, int eventId, params object[] args)
         {
-            List<ConnectedPeerInfo> peers = _transport.SnapshotReadyPeers(excludeClientId: senderId);
+            List<ConnectedPeerInfo> peers;
+            lock (_lock) { peers = SnapshotAcceptedPeersLocked(excludeClientId: senderId); }
             if (peers.Count == 0) return;
             var ids = new List<int>(peers.Count);
             for (int i = 0; i < peers.Count; i++) ids.Add(unchecked((int)peers[i].Id));
