@@ -473,7 +473,7 @@ namespace StoryCoopSync
                     _stabVehVelocityClamps, _stabVehLightFixes, _stabPedWeaponFixes, _stabOutOfSyncSaves,
                     Game.IsMissionActive ? 1 : 0,
                     Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING) ? 1 : 0,
-                    Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ? 1 : 0,
+                    Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) ? 1 : 0,
                     Game.Player.WantedLevel,
                     _isHost ? _lastHostDoorCount : _doorsUnlockedCount
                 );
@@ -3344,7 +3344,9 @@ namespace StoryCoopSync
             int weaponHash = (int)me.Weapons.Current.Hash;
             int ammo = me.Weapons.Current.Ammo;
             bool isMission = Game.IsMissionActive;
-            bool inCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE);
+            // Use IS_CUTSCENE_PLAYING (NOT IS_CUTSCENE_ACTIVE!) so GTA V background cutscene preloading
+            // near mission zones does NOT falsely tell Buddy "Host is in a cutscene..." while Host is still driving/flying!
+            bool inCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
 
             bool hasObj = false;
             Vector3 objPos = Vector3.Zero;

@@ -1086,6 +1086,23 @@ namespace StoryCoopSync
             return false;
         }
 
+        private int _lastRadioTickerHandle = 0;
+
+        private void ShowRadioTicker(string stationName)
+        {
+            try
+            {
+                if (_lastRadioTickerHandle != 0)
+                {
+                    Function.Call(Hash.THEFEED_REMOVE_ITEM, _lastRadioTickerHandle);
+                    _lastRadioTickerHandle = 0;
+                }
+                FeedPost post = Notification.PostTicker("~y~Radio:~w~ " + GetFriendlyRadioName(stationName), false);
+                if (post != null) _lastRadioTickerHandle = post.Handle;
+            }
+            catch { }
+        }
+
         private void HandleRadioSyncReceived(int senderId, int vehSyncId, int vehModelHash, Vector3 vehPos, string stationName)
         {
             if (!_running || senderId == API.LocalPlayerID) return;
@@ -1110,7 +1127,7 @@ namespace StoryCoopSync
 
             if (!norm.Equals(prev, StringComparison.OrdinalIgnoreCase))
             {
-                Notification.PostTicker("~y~Radio:~w~ " + GetFriendlyRadioName(norm), false);
+                ShowRadioTicker(norm);
             }
         }
 
@@ -1249,7 +1266,7 @@ namespace StoryCoopSync
                         _lastLockedRadioApply = now;
                         _suppressRadioSendUntil = now.AddMilliseconds(600);
                         BroadcastVehicleRadioStation(v, nextStation);
-                        Notification.PostTicker("~y~Radio:~w~ " + GetFriendlyRadioName(nextStation), false);
+                        ShowRadioTicker(nextStation);
                         return;
                     }
                 }
