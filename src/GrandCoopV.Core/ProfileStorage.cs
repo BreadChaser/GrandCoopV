@@ -7,7 +7,8 @@ namespace GrandCoopV.Core
     public static class ProfileStorage
     {
         public const int CurrentSchemaVersion = 2;
-        public const int MaxProfileLength = 4096;
+        // Appearance-only serialized Freemode profile cap (generous headroom for heritage, overlays, clothing, props).
+        public const int MaxProfileLength = 8192;
 
         public static string BuildProfileFileName(string username)
         {

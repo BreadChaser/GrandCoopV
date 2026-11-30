@@ -15,6 +15,7 @@ namespace StoryCoopSync
         private readonly object _lock = new object();
         private readonly Dictionary<int, string> _activeProfilesByPlayerId = new Dictionary<int, string>();
         private readonly Dictionary<Client, int> _clientToPlayerId = new Dictionary<Client, int>();
+        private readonly SaveRateLimiter _saveRateLimiter = new SaveRateLimiter(maxEventsInWindow: 6, windowSeconds: 5);
 
         private ServerPaths _paths;
 
@@ -122,6 +123,7 @@ namespace StoryCoopSync
                     hadEntry = true;
                     _clientToPlayerId.Remove(client);
                     _activeProfilesByPlayerId.Remove(playerId);
+                    _saveRateLimiter.Remove(playerId);
                 }
             }
 
@@ -136,9 +138,20 @@ namespace StoryCoopSync
             if (e?.Client == null || e.Args == null || e.Args.Length < 1)
                 return;
 
-            if (!SafeArgs.TryGetString(e.Args, 0, out string profileData, ProfileStorage.MaxProfileLength) ||
-                string.IsNullOrWhiteSpace(profileData))
+            string rawPayload = e.Args[0] as string;
+            if (string.IsNullOrWhiteSpace(rawPayload))
+            {
+                Logger?.Warning($"[CharProfileServer] Rejected empty profile save from '{e.Client.Username}'");
+                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", "Profile payload was empty.");
                 return;
+            }
+
+            if (rawPayload.Length > ProfileStorage.MaxProfileLength)
+            {
+                Logger?.Warning($"[CharProfileServer] Rejected oversized profile save ({rawPayload.Length} > {ProfileStorage.MaxProfileLength} chars) from '{e.Client.Username}'");
+                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", $"Profile exceeds {ProfileStorage.MaxProfileLength} character limit.");
+                return;
+            }
 
             int? authId = GetAuthoritativePlayerId(e.Client);
             if (!authId.HasValue)
@@ -148,12 +161,27 @@ namespace StoryCoopSync
             }
             int playerId = authId.Value;
 
-            string username = e.Client.Username ?? string.Empty;
-            SaveProfileToDisk(username, profileData);
+            bool allowed;
+            lock (_lock)
+            {
+                allowed = _saveRateLimiter.Allow(playerId, DateTime.UtcNow);
+            }
+            if (!allowed)
+            {
+                Logger?.Warning($"[CharProfileServer] Rate-limited profile save from '{e.Client.Username}' (id={playerId})");
+                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", "Saving too quickly; please wait a moment.");
+                return;
+            }
 
-            // Strip weapon/ammo payloads before syncing appearance to peers
-            string peerAppearance = ProfileStorage.ExtractAppearanceOnly(profileData);
-            bool enabled = ProfileStorage.IsProfileEnabled(profileData);
+            string username = e.Client.Username ?? string.Empty;
+            string appearanceOnly = ProfileStorage.ExtractAppearanceOnly(rawPayload);
+            if (!SaveProfileToDisk(username, appearanceOnly))
+            {
+                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", "Server failed to write profile to disk.");
+                return;
+            }
+
+            bool enabled = ProfileStorage.IsProfileEnabled(appearanceOnly);
 
             lock (_lock)
             {
@@ -165,7 +193,7 @@ namespace StoryCoopSync
 
                 if (enabled)
                 {
-                    _activeProfilesByPlayerId[playerId] = peerAppearance;
+                    _activeProfilesByPlayerId[playerId] = appearanceOnly;
                 }
                 else
                 {
@@ -176,10 +204,10 @@ namespace StoryCoopSync
             List<Client> others = GetOtherReadyClients(e.Client);
             if (others.Count > 0)
             {
-                API.SendCustomEvent(others, CoopEvents.CharSync, playerId, peerAppearance);
+                API.SendCustomEvent(others, CoopEvents.CharSync, playerId, appearanceOnly);
             }
 
-            Logger?.Info($"[CharProfileServer] Saved profile for '{username}' (id={playerId}, enabled={enabled}) -> synced to {others.Count} peer(s)");
+            Logger?.Info($"[CharProfileServer] Saved profile for '{username}' (id={playerId}, enabled={enabled}, chars={appearanceOnly.Length}) -> synced to {others.Count} peer(s)");
         }
 
         private void OnCharReq(CustomEventReceivedArgs e)
@@ -270,7 +298,7 @@ namespace StoryCoopSync
             return Path.Combine(_paths.ProfilesDir, ProfileStorage.BuildProfileFileName(username));
         }
 
-        private void SaveProfileToDisk(string username, string profileData)
+        private bool SaveProfileToDisk(string username, string profileData)
         {
             try
             {
@@ -284,10 +312,12 @@ namespace StoryCoopSync
                 };
                 string json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
                 ProfileStorage.WriteTextAtomically(path, json);
+                return true;
             }
             catch (Exception ex)
             {
                 Logger?.Error($"[CharProfileServer] Failed saving profile for '{username}': {ex.Message}");
+                return false;
             }
         }
 

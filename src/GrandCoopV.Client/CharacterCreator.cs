@@ -189,11 +189,6 @@ namespace StoryCoopSync
                     sb.Append(";p").Append(p).Append("t=").Append(PropTex[p]);
                 }
 
-                if (!string.IsNullOrEmpty(WeaponsData))
-                {
-                    sb.Append(";wp=").Append(WeaponsData);
-                }
-
                 return sb.ToString();
             }
 
@@ -685,15 +680,6 @@ namespace StoryCoopSync
         private void SaveAndSyncProfile(bool showNotification)
         {
             _dirty = false;
-            if (!_isHostRole && _profile != null)
-            {
-                Ped me = Game.Player.Character;
-                if (me != null && me.Exists() && !me.IsDead)
-                {
-                    string wp = SerializeWeaponsFromPed(me);
-                    if (!string.IsNullOrEmpty(wp)) _profile.WeaponsData = wp;
-                }
-            }
             UpdateSharedFreemodeFlags();
             string data = _profile.Serialize();
             _lastLiveSyncSentAt = DateTime.UtcNow;
@@ -810,16 +796,6 @@ namespace StoryCoopSync
                 _profile = CharProfile.Deserialize(raw);
                 _dirty = false;
                 UpdateSharedFreemodeFlags();
-
-                if (!_isHostRole && !_savedWeaponsMergedOnce && !string.IsNullOrEmpty(_profile.WeaponsData))
-                {
-                    _savedWeaponsMergedOnce = true;
-                    Ped me = Game.Player.Character;
-                    if (me != null && me.Exists() && !me.IsDead)
-                    {
-                        MergeWeaponsDataIntoPed(me, _profile.WeaponsData);
-                    }
-                }
 
                 if (_profile.Enabled && _roleKnown && !_isHostRole)
                 {
@@ -985,25 +961,6 @@ namespace StoryCoopSync
             {
                 _lastLocalMaintainTick = now;
                 MaintainLocalFreemodeAppearance();
-            }
-
-            // Auto-persist Partner's weapons + attachments + tints every 30s ONLY when owned weapon/attachment structure changes
-            // (never on bullet/ammo count ticks!)
-            if (!_isHostRole && _roleKnown && _profileLoadedFromServer && !_pendingLocalApply &&
-                _profile != null && (now - _lastWeaponPersistCheck).TotalSeconds >= 30.0)
-            {
-                _lastWeaponPersistCheck = now;
-                if (me != null && me.Exists() && !me.IsDead && Game.Player.IsAlive)
-                {
-                    string curWp = SerializeWeaponsFromPed(me);
-                    string curSig = ExtractWeaponStructureSignature(curWp);
-                    string prevSig = ExtractWeaponStructureSignature(_profile.WeaponsData);
-                    if (!string.IsNullOrEmpty(curWp) && curSig != prevSig)
-                    {
-                        _profile.WeaponsData = curWp;
-                        SaveAndSyncProfile(false);
-                    }
-                }
             }
 
             // Debounced live save & sync flush while editing in Studio

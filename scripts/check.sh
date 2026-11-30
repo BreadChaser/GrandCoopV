@@ -29,8 +29,8 @@ if command -v dotnet >/dev/null 2>&1; then
   dotnet test tests/GrandCoopV.Tests/GrandCoopV.Tests.csproj -c Release --verbosity minimal
 else
   mkdir -p /tmp/grandcoopv-nuget
-  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e NUGET_PACKAGES=/tmp/.nuget/packages \
-    -v /tmp/grandcoopv-nuget:/tmp/.nuget/packages \
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e NUGET_PACKAGES=/nuget-cache \
+    -v /tmp/grandcoopv-nuget:/nuget-cache \
     -v "$ROOT_DIR:/repo" -w /repo/tests/GrandCoopV.Tests mcr.microsoft.com/dotnet/sdk:6.0 \
     dotnet test -c Release --verbosity minimal
 fi

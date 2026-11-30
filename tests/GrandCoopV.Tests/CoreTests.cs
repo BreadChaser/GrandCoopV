@@ -166,59 +166,227 @@ namespace GrandCoopV.Tests
             }));
         }
 
-        private sealed class FakePartnerSaveBackend : IPartnerSaveBackend
+        private sealed class RecordingPartnerSaveBackend : IPartnerSaveBackend
         {
             public int ModelHash = unchecked((int)0x9B810FA2);
             public int Money = 4500;
             public int RestoreCalls = 0;
-            public int SaveFlaggedStatWrites = 0;
-            public List<SavedWeaponEntry> Weapons = new List<SavedWeaponEntry>
-            {
-                new SavedWeaponEntry { WeaponHash = 0x1B06D571, Ammo = 120 }
-            };
+            public int MoneyWriteCalls = 0;
+            public int RemoveAllCalls = 0;
+            public List<uint> RemovedWeapons = new List<uint>();
+            public List<SavedWeaponEntry> Weapons = new List<SavedWeaponEntry>();
 
             public PartnerSaveSnapshot CaptureCurrentState()
             {
+                var copy = new List<SavedWeaponEntry>(Weapons.Count);
+                for (int i = 0; i < Weapons.Count; i++)
+                {
+                    copy.Add(Weapons[i].Clone());
+                }
                 return new PartnerSaveSnapshot
                 {
                     OriginalModelHash = ModelHash,
                     OriginalMoney = Money,
-                    OriginalWeapons = new List<SavedWeaponEntry>(Weapons)
+                    OriginalWeapons = copy
                 };
             }
 
-            public void RestoreState(PartnerSaveSnapshot snapshot)
+            public void GrantCoopWeapon(uint weaponHash, int ammo)
+            {
+                for (int i = 0; i < Weapons.Count; i++)
+                {
+                    if (Weapons[i].WeaponHash == weaponHash)
+                    {
+                        if (Weapons[i].Ammo < 80 && ammo > 80)
+                            Weapons[i].Ammo = Math.Max(Weapons[i].Ammo, ammo);
+                        return;
+                    }
+                }
+                Weapons.Add(new SavedWeaponEntry { WeaponHash = weaponHash, Ammo = Math.Max(250, ammo), TintIndex = 0 });
+            }
+
+            public void ApplyRestorePlan(PartnerSaveSnapshot baseline, WeaponRestorePlan plan)
             {
                 RestoreCalls++;
-                ModelHash = snapshot.OriginalModelHash;
-                Money = snapshot.OriginalMoney;
-                Weapons = new List<SavedWeaponEntry>(snapshot.OriginalWeapons);
+                ModelHash = baseline.OriginalModelHash;
+
+                for (int i = 0; i < plan.WeaponsToRemove.Count; i++)
+                {
+                    uint rem = plan.WeaponsToRemove[i];
+                    RemovedWeapons.Add(rem);
+                    Weapons.RemoveAll(w => w.WeaponHash == rem);
+                }
+
+                for (int i = 0; i < plan.WeaponsToRestore.Count; i++)
+                {
+                    WeaponRestoreEntry r = plan.WeaponsToRestore[i];
+                    SavedWeaponEntry existing = Weapons.Find(w => w.WeaponHash == r.WeaponHash);
+                    if (existing == null)
+                    {
+                        existing = new SavedWeaponEntry { WeaponHash = r.WeaponHash };
+                        Weapons.Add(existing);
+                    }
+                    existing.Ammo = r.TargetAmmo;
+                    existing.TintIndex = r.TargetTintIndex;
+                    for (int k = 0; k < r.ComponentsToRemove.Count; k++)
+                        existing.Components.Remove(r.ComponentsToRemove[k]);
+                    for (int k = 0; k < r.ComponentsToAdd.Count; k++)
+                        if (!existing.Components.Contains(r.ComponentsToAdd[k]))
+                            existing.Components.Add(r.ComponentsToAdd[k]);
+                }
+
+                if (Money != baseline.OriginalMoney)
+                {
+                    MoneyWriteCalls++;
+                    Money = baseline.OriginalMoney;
+                }
             }
         }
 
-        [Fact]
-        public void PartnerSaveGuard_KeepsCoopWalletInModStateAndRestoresOnExit()
+        private static List<SavedWeaponEntry> BuildEndgame55WeaponFixture()
         {
-            var backend = new FakePartnerSaveBackend();
+            // Synthetic 55-weapon endgame story loadout including base + DLC weapons, tints, and multiple attachments
+            var list = new List<SavedWeaponEntry>(55);
+            uint[] dlcAndBaseHashes = new uint[]
+            {
+                0x1B06D571, 0x5EF9FEC4, 0x22D8FE39, 0x99AEEB3B, 0xD205520E, // Pistols + Heavy Pistol (DLC)
+                0xBFD21232, 0xBFEFFF6D, 0x83BF0278, 0xAF113F99, 0xC0A3098D, // SNS Pistol (DLC) + Special Carbine (DLC)
+                0x7F229F94, 0x61012683, 0xC734385A, 0xA89CB99E, 0x0A3D4D34, // Bullpup, Gusenberg, Marksman, Musket, Combat PDW (DLC)
+                0xD8DF3C3C, 0xDD5DF8D9, 0x47757124, 0x63AB0442, 0x13532244  // Knuckle, Machete, Flare Gun, Homing Launcher, MicroSMG
+            };
+            for (int i = 0; i < 55; i++)
+            {
+                uint hash = i < dlcAndBaseHashes.Length ? dlcAndBaseHashes[i] : (0x50000000u + (uint)i);
+                var comps = new List<uint>();
+                if (i % 2 == 0) comps.Add(0x40000000u + (uint)(i * 3 + 1));
+                if (i % 3 == 0) comps.Add(0x40000000u + (uint)(i * 3 + 2));
+                if (i % 5 == 0) comps.Add(0x40000000u + (uint)(i * 3 + 3));
+                list.Add(new SavedWeaponEntry
+                {
+                    WeaponHash = hash,
+                    Ammo = 100 + i * 17,
+                    TintIndex = i % 8,
+                    Components = comps
+                });
+            }
+            return list;
+        }
+
+        [Fact]
+        public void PartnerSaveGuard_PreservesAll55EndgameWeaponsAttachmentsAndTintsWithDiffOnlyRestore()
+        {
+            var backend = new RecordingPartnerSaveBackend
+            {
+                Weapons = BuildEndgame55WeaponFixture()
+            };
+            var expectedBaseline = BuildEndgame55WeaponFixture();
             var guard = new PartnerSaveGuard();
 
             guard.EnterPartnerSession(backend);
-            guard.UpdateSyncedHostCash(100000);
+            guard.UpdateAuthoritativeWalletBalance(100000);
             Assert.True(guard.TrySpendCoopCash(250));
             Assert.Equal(99750, guard.CoopWalletCash);
             Assert.Equal(4500, backend.Money);
-            Assert.Equal(0, backend.SaveFlaggedStatWrites);
 
-            // Simulate temporary co-op swaps
+            // Simulate temporary co-op session changes: model swap, 3 new co-op weapons, spent ammo, altered tint & component
             backend.ModelHash = 0x705E61F2;
-            backend.Weapons.Add(new SavedWeaponEntry { WeaponHash = 0xBFEFFF6D, Ammo = 500 });
+            guard.GrantSessionWeapon(backend, 0xB1CA77B1u, 15);   // RPG added in co-op
+            guard.GrantSessionWeapon(backend, 0x42BF8A85u, 900);  // Minigun added in co-op
+            guard.GrantSessionWeapon(backend, 0xA284510Bu, 12);   // Grenade Launcher added in co-op
+            backend.Weapons[0].Ammo = 12;
+            backend.Weapons[0].TintIndex = 6;
+            backend.Weapons[0].Components.Add(0x99990001u);       // Temporary co-op suppressor
+            backend.Weapons[6].Components.Clear();                // Lost attachments during co-op
 
             guard.ExitPartnerSession(backend);
+
             Assert.Equal(1, backend.RestoreCalls);
+            Assert.Equal(0, backend.RemoveAllCalls);
+            Assert.Equal(0, backend.MoneyWriteCalls);
+            Assert.Equal(3, backend.RemovedWeapons.Count);
+            Assert.Contains(0xB1CA77B1u, backend.RemovedWeapons);
+            Assert.Contains(0x42BF8A85u, backend.RemovedWeapons);
+            Assert.Contains(0xA284510Bu, backend.RemovedWeapons);
+
             Assert.Equal(unchecked((int)0x9B810FA2), backend.ModelHash);
             Assert.Equal(4500, backend.Money);
-            Assert.Single(backend.Weapons);
+            Assert.Equal(55, backend.Weapons.Count);
+
+            for (int i = 0; i < expectedBaseline.Count; i++)
+            {
+                SavedWeaponEntry exp = expectedBaseline[i];
+                SavedWeaponEntry actual = backend.Weapons.Find(w => w.WeaponHash == exp.WeaponHash);
+                Assert.NotNull(actual);
+                Assert.Equal(exp.Ammo, actual.Ammo);
+                Assert.Equal(exp.TintIndex, actual.TintIndex);
+                Assert.Equal(exp.Components.Count, actual.Components.Count);
+                for (int c = 0; c < exp.Components.Count; c++)
+                {
+                    Assert.Contains(exp.Components[c], actual.Components);
+                }
+            }
             Assert.Equal(-1, guard.CoopWalletCash);
+        }
+
+        [Fact]
+        public void PartnerSaveGuard_SkipRestoreOnHotReloadLeavesInventoryUntouched()
+        {
+            var backend = new RecordingPartnerSaveBackend
+            {
+                Weapons = BuildEndgame55WeaponFixture()
+            };
+            var guard = new PartnerSaveGuard();
+            guard.EnterPartnerSession(backend);
+            guard.GrantSessionWeapon(backend, 0xB1CA77B1u, 10);
+
+            guard.ExitPartnerSession(backend, skipRestore: true);
+
+            Assert.Equal(0, backend.RestoreCalls);
+            Assert.Equal(56, backend.Weapons.Count);
+        }
+
+        [Fact]
+        public void CoopWalletEngine_SharesSingleAuthoritativePoolAcrossMultiplePartners()
+        {
+            var wallet = new CoopWalletEngine();
+            Assert.True(wallet.SyncHostBalance(100000));
+            Assert.Equal(100000, wallet.CurrentBalance);
+
+            // Partner A spends $12,000 and Partner B spends $8,000 from the same session pool
+            Assert.True(wallet.TrySpend(12000, out int afterA));
+            Assert.Equal(88000, afterA);
+            Assert.True(wallet.TrySpend(8000, out int afterB));
+            Assert.Equal(80000, afterB);
+
+            // Overdraft by Partner C fails without corrupting the balance
+            Assert.False(wallet.TrySpend(85000, out int afterOverdraft));
+            Assert.Equal(80000, afterOverdraft);
+
+            // Host earns a $25,000 mission payout -> shared pool increases by delta (+$25,000) without refunding spends
+            Assert.True(wallet.SyncHostBalance(125000));
+            Assert.Equal(105000, wallet.CurrentBalance);
+
+            // Reset on Host swap clears state cleanly
+            wallet.Reset();
+            Assert.False(wallet.IsInitialized);
+        }
+
+        [Fact]
+        public void SaveRateLimiter_ThrottlesBurstAndRecoversAfterWindow()
+        {
+            var limiter = new SaveRateLimiter(maxEventsInWindow: 3, windowSeconds: 5);
+            DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+
+            Assert.True(limiter.Allow(1, t0));
+            Assert.True(limiter.Allow(1, t0.AddSeconds(1)));
+            Assert.True(limiter.Allow(1, t0.AddSeconds(2)));
+            Assert.False(limiter.Allow(1, t0.AddSeconds(3)));
+
+            // Different client is unaffected
+            Assert.True(limiter.Allow(2, t0.AddSeconds(3)));
+
+            // After window passes, client 1 is allowed again
+            Assert.True(limiter.Allow(1, t0.AddSeconds(6)));
         }
     }
 }

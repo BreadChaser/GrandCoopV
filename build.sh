@@ -15,7 +15,7 @@ if [ "${GRANDCOOP_DEVTOOLS:-0}" = "1" ]; then
 fi
 
 mkdir -p /tmp/grandcoopv-nuget
-DOCKER_USER_FLAGS=(--user "$(id -u):$(id -g)" -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e NUGET_PACKAGES=/tmp/.nuget/packages -v /tmp/grandcoopv-nuget:/tmp/.nuget/packages)
+DOCKER_USER_FLAGS=(--user "$(id -u):$(id -g)" -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e NUGET_PACKAGES=/nuget-cache -v /tmp/grandcoopv-nuget:/nuget-cache)
 
 OUT_SRV="$ROOT_DIR/dist/Resources/Server/GrandCoopV"
 OUT_CLI="$ROOT_DIR/dist/Resources/Client/GrandCoopV"

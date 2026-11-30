@@ -300,7 +300,15 @@ namespace StoryCoopSync
         internal static bool TrySpendPartnerCoopCash(int price)
         {
             StoryCoopSyncClient inst = ActiveInstance;
-            return inst != null && inst._partnerSaveGuard.TrySpendCoopCash(price);
+            if (inst == null || !inst._partnerSaveGuard.TrySpendCoopCash(price))
+            {
+                return false;
+            }
+            if (price > 0)
+            {
+                API.SendCustomEvent(EVT_COOP_CMD, "WALLET_SPEND", price);
+            }
+            return true;
         }
 
         internal static Ped ResolveRemotePlayerPed(int playerId)
@@ -2310,10 +2318,10 @@ namespace StoryCoopSync
                     _lastAppliedHostWanted = hostWanted;
                 }
 
-                // 2. Sync Co-op Wallet in mod memory ONLY (never writes SP0/1/2_TOTAL_CASH or mutates Partner story saves)
-                if (hostMoney >= 0 && hostMoney != _lastAppliedHostMoney)
+                // 2. Co-op Wallet is driven authoritatively by server WALLET_SYNC; seed once before first server sync if unset
+                if (hostMoney >= 0 && _partnerSaveGuard.CoopWalletCash < 0)
                 {
-                    _partnerSaveGuard.UpdateSyncedHostCash(hostMoney);
+                    _partnerSaveGuard.UpdateAuthoritativeWalletBalance(hostMoney);
                     _lastAppliedHostMoney = hostMoney;
                 }
 
@@ -2324,24 +2332,8 @@ namespace StoryCoopSync
                     _lastAppliedHostArmor = hostArmor;
                 }
 
-                // 4. Sync Weapons + Ammo automatically
-                WeaponHash wh = (WeaponHash)hostWeapon;
-                if (wh != WeaponHash.Unarmed && wh != WeaponHash.Parachute && (uint)hostWeapon != 0 && (uint)hostWeapon != 0xA2719263)
-                {
-                    if (!me.Weapons.HasWeapon(wh))
-                    {
-                        me.Weapons.Give(wh, Math.Max(250, hostAmmo), false, true);
-                        Notification.PostTicker("~g~Co-op Weapon Unlocked:~w~ " + wh.ToString(), false);
-                    }
-                    else
-                    {
-                        Weapon w = me.Weapons[wh];
-                        if (w != null && w.Ammo < 80 && hostAmmo > 80)
-                        {
-                            w.Ammo = Math.Max(w.Ammo, hostAmmo);
-                        }
-                    }
-                }
+                // 4. Sync Weapons + Ammo through the single PartnerSaveGuard inventory owner
+                _partnerSaveGuard.GrantSessionWeapon(_partnerSaveBackend, unchecked((uint)hostWeapon), hostAmmo);
 
                 // 5. Cutscene protection fallback (when buddy isn't already playing the synced cutscene)
                 if (hostCutscene)
