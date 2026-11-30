@@ -218,7 +218,12 @@ namespace GrandCoopV.Tests
             public PartnerSaveIdentity GetCurrentIdentity()
             {
                 bool isFreemode = ModelHash == 0x705E61F2 || ModelHash == unchecked((int)0x9C9EFFD8);
-                return new PartnerSaveIdentity(ModelHash, PlayTimeSeconds, isFreemode);
+                return new PartnerSaveIdentity(ModelHash, isFreemode ? 0 : PlayTimeSeconds, isFreemode);
+            }
+
+            public int ReadStoryPlayTimeForModel(int storyModelHash)
+            {
+                return PlayTimeSeconds;
             }
 
             public PartnerSaveSnapshot CaptureCurrentState()
@@ -632,7 +637,9 @@ namespace GrandCoopV.Tests
                 var gSession = new PartnerSaveGuard(tmpPath);
                 gSession.EnterPartnerSession(backend, t0);
 
-                // Partner plays 30 minutes with 60s heartbeats; GTA autosaves at minute 20 with co-op weapon
+                // Partner switches to Freemode and plays 30 minutes with 60s heartbeats;
+                // GTA autosaves at minute 20 with co-op weapon while story-protagonist playtime still ticks
+                backend.ModelHash = 0x705E61F2;
                 gSession.GrantSessionWeapon(backend, 0x6D544C99u, 20);
                 for (int min = 1; min <= 30; min++)
                 {
@@ -640,7 +647,13 @@ namespace GrandCoopV.Tests
                     Assert.True(gSession.RecordSessionHeartbeat(backend, t0.AddMinutes(min)));
                 }
 
-                // Crash at minute 30 -> relaunch loads autosave from minute 20 (+1200s past start, within heartbeat range!)
+                // Confirm hbSaveId advanced even while wearing Freemode
+                PartnerSaveSnapshot persisted = PartnerBaselinePersistence.Deserialize(File.ReadAllText(tmpPath));
+                Assert.NotNull(persisted);
+                Assert.Equal(3600 + 30 * 60, persisted.LastHeartbeatPlayTimeSeconds);
+
+                // Crash at minute 30 -> relaunch loads Michael's autosave from minute 20 (+1200s past start, within heartbeat range!)
+                backend.ModelHash = unchecked((int)0x0D7114C9);
                 backend.PlayTimeSeconds = 3600 + 20 * 60;
                 backend.Money = 9000;
 

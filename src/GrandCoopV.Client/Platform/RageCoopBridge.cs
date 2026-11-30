@@ -153,7 +153,6 @@ namespace GrandCoopV.Client
                 if (SpIsPlayerProp == null) missing.Add("SyncedPed.IsPlayer");
                 if (SpOwnerIdProp == null) missing.Add("SyncedPed.OwnerID");
                 if (SpCurrentVehProp == null) missing.Add("SyncedPed.CurrentVehicle");
-                if (PlPedIdProp == null) missing.Add("Player.PedID");
 
                 if (missing.Count > 0)
                 {
