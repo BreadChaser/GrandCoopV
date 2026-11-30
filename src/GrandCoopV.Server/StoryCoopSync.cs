@@ -47,6 +47,8 @@ namespace GrandCoopV.Server
         private byte[] _clientDllBytes;
         private string _clientDllHash = string.Empty;
         private string _clientDllName = string.Empty;
+        private readonly object _clientIdLock = new object();
+        private readonly Dictionary<Client, int> _clientToPlayerId = new Dictionary<Client, int>();
         private string _initialBootHash = string.Empty;
         private bool _hasHotReloadedSinceBoot;
         private Timer _hotReloadTimer;
@@ -112,6 +114,7 @@ namespace GrandCoopV.Server
                 Logger?.Warning($"[GrandCoopV] Error disposing hot-reload timer: {ex.Message}");
             }
             _hotReloadTimer = null;
+            lock (_clientIdLock) { _clientToPlayerId.Clear(); }
         }
 
         // ============================================================
@@ -176,6 +179,15 @@ namespace GrandCoopV.Server
         private void OnPlayerDisconnected(object sender, Client client)
         {
             int? id = GetAuthoritativeClientId(client);
+            if (client != null)
+            {
+                lock (_clientIdLock)
+                {
+                    if (!id.HasValue && _clientToPlayerId.TryGetValue(client, out int cachedId))
+                        id = cachedId;
+                    _clientToPlayerId.Remove(client);
+                }
+            }
             if (id.HasValue) _router.HandlePlayerDisconnected(id.Value, client?.Username ?? string.Empty);
         }
 
@@ -566,7 +578,15 @@ namespace GrandCoopV.Server
             if (target == null) return null;
             foreach (var kv in API.GetAllClients())
             {
-                if (ReferenceEquals(kv.Value, target)) return kv.Key;
+                if (ReferenceEquals(kv.Value, target))
+                {
+                    lock (_clientIdLock) { _clientToPlayerId[target] = kv.Key; }
+                    return kv.Key;
+                }
+            }
+            lock (_clientIdLock)
+            {
+                if (_clientToPlayerId.TryGetValue(target, out int cached)) return cached;
             }
             return null;
         }
