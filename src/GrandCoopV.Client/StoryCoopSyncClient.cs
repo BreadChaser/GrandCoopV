@@ -226,6 +226,7 @@ namespace StoryCoopSync
         private readonly HashSet<int> _boostedAllyVehHandles = new HashSet<int>();
         private readonly HashSet<int> _reportedDeadAllyVehHandles = new HashSet<int>();
         private readonly Dictionary<string, DateTime> _diagCooldowns = new Dictionary<string, DateTime>();
+        private readonly Dictionary<int, DateTime> _lastKillDupSentAt = new Dictionary<int, DateTime>();
         private int _dupVehKillsCount = 0;
         private int _dupNoColPairsCount = 0;
         private int _buddyHijackDropsCount = 0;
@@ -2803,6 +2804,7 @@ namespace StoryCoopSync
                 if (hostMissionVehs.Count == 0) return;
 
                 HashSet<int> remotePlayerHandles = new HashSet<int>();
+                List<Vector3> remotePlayerPositions = new List<Vector3>();
                 Dictionary<int, RageCoop.Client.Player> players = API.Players;
                 if (players != null)
                 {
@@ -2813,6 +2815,11 @@ namespace StoryCoopSync
                         if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
                         {
                             remotePlayerHandles.Add(pl.Character.MainPed.Handle);
+                            remotePlayerPositions.Add(pl.Character.MainPed.Position);
+                        }
+                        else if (pl != null && pl.Position.LengthSquared() > 1f)
+                        {
+                            remotePlayerPositions.Add(pl.Position);
                         }
                     }
                 }
@@ -2846,8 +2853,24 @@ namespace StoryCoopSync
                         }
                     }
 
+                    // Also check if a remote player is physically inside/riding right on this vehicle's position
+                    // (protects Partner's driven car even if RageCoop's remote ped seating lags 1 frame at 70 MPH!)
+                    bool peerDrivingOrAtVeh = hasRemotePlayer;
+                    if (!peerDrivingOrAtVeh)
+                    {
+                        for (int rp = 0; rp < remotePlayerPositions.Count; rp++)
+                        {
+                            float dPeer = rv.Position.DistanceTo(remotePlayerPositions[rp]);
+                            if (dPeer < 4.5f || (rv.Speed > 3.0f && dPeer < 10.0f))
+                            {
+                                peerDrivingOrAtVeh = true;
+                                break;
+                            }
+                        }
+                    }
+
                     float rvNoCol = GetVehicleNoColRadius(rv);
-                    float rvDup = GetVehicleDuplicateRadius(rv);
+                    float rvDup = (rv.IsPlane || rv.IsHelicopter) ? 16.0f : 3.2f;
 
                     for (int i = 0; i < hostMissionVehs.Count; i++)
                     {
@@ -2858,7 +2881,7 @@ namespace StoryCoopSync
                         float dist = rv.Position.DistanceTo(lv.Position);
                         if (dist >= noColRad) continue;
 
-                        float dupRad = Math.Max(rvDup, GetVehicleDuplicateRadius(lv));
+                        float dupRad = Math.Max(rvDup, (lv.IsPlane || lv.IsHelicopter) ? 16.0f : 3.2f);
                         bool sameModel = (rv.Model.Hash == lv.Model.Hash);
 
                         // Bidirectional zero-collision on frame 0: makes it physically impossible for a remote/duplicate
@@ -2868,13 +2891,11 @@ namespace StoryCoopSync
                         _dupNoColPairsCount++;
                         SendDiag("DUP_NOCOL", string.Format(CultureInfo.InvariantCulture,
                             "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
-                            sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, hasRemotePlayer ? 1 : 0, isWingman ? 1 : 0), 4.0);
+                            sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, peerDrivingOrAtVeh ? 1 : 0, isWingman ? 1 : 0), 5.0);
 
-                        // Delete ANY unoccupied duplicate clone overlapping a Host mission vehicle (same model within dupRad,
-                        // OR ANY model clipping within 3.0m like a cutscene RancherXL on top of a mission car!)
-                        // AND tell Partner to delete it at the source ("KILL_DUP_VEH") so RAGECOOP never respawns it!
-                        bool exactOverlapAnyModel = dist < 3.0f;
-                        if (!hasRemotePlayer && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel))
+                        // Delete ONLY truly unoccupied overlapping clones (NEVER a car Partner is driving beside Host!)
+                        bool exactOverlapAnyModel = dist < 2.2f;
+                        if (!peerDrivingOrAtVeh && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel))
                         {
                             int killedId = sv.ID;
                             int killedModel = rv.Model.Hash;
@@ -2887,10 +2908,19 @@ namespace StoryCoopSync
                             rv.Delete();
                             _delVehsCount++;
                             _dupVehKillsCount++;
-                            API.SendCustomEvent(EVT_COOP_CMD, "KILL_DUP_VEH", killedId);
+
+                            DateTime nowKill = DateTime.UtcNow;
+                            DateTime lastSent;
+                            if (!_lastKillDupSentAt.TryGetValue(killedId, out lastSent) || (nowKill - lastSent).TotalSeconds >= 2.0)
+                            {
+                                _lastKillDupSentAt[killedId] = nowKill;
+                                if (_lastKillDupSentAt.Count > 64) _lastKillDupSentAt.Clear();
+                                API.SendCustomEvent(EVT_COOP_CMD, "KILL_DUP_VEH", killedId);
+                            }
+
                             SendDiag("DUP_VEH_KILL", string.Format(CultureInfo.InvariantCulture,
                                 "rvId={0} model=0x{1:X} d={2:F1}m same={3} spd={4:F1} lvHP={5} total={6}",
-                                killedId, killedModel, dist, sameModel ? 1 : 0, killedSpeed, lv.Health, _dupVehKillsCount), 0.5);
+                                killedId, killedModel, dist, sameModel ? 1 : 0, killedSpeed, lv.Health, _dupVehKillsCount), 1.0);
                             break;
                         }
                     }
