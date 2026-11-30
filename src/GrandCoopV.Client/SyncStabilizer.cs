@@ -1373,7 +1373,7 @@ namespace StoryCoopSync
                     sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
                         "me: pos=({0:F1},{1:F1},{2:F1}) hdg={3:F0} m=0x{4:X} hp={5} cash={6}/{7} inVeh={8} cov={9} hAbove={10:F1}\n",
                         p.X, p.Y, p.Z, me.Heading, me.Model.Hash, me.Health,
-                        Game.Player.Money, SyncedCoopCash,
+                        Game.Player.Money, _partnerSaveGuard.CoopWalletCash,
                         me.IsInVehicle() ? 1 : 0,
                         Function.Call<bool>(Hash.IS_PED_IN_COVER, me.Handle, false) ? 1 : 0,
                         Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle));
