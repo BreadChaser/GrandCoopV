@@ -34,7 +34,8 @@ namespace StoryCoopSync
             }
         }
 
-        // Protagonist safehouses & story hubs where GTA V's door_controller locks doors for other protagonists
+        // Protagonist safehouses, story hubs & Ammu-Nation gun stores
+        // (GTA V's door_controller & shop_controller lock these for Freemode / non-matching protagonists)
         private static readonly SafehouseZone[] StorySafehouses = new SafehouseZone[]
         {
             new SafehouseZone(-813.60f, 179.47f, 72.16f, 40f),   // Michael's Mansion + Driveway Gate + Garage
@@ -46,7 +47,28 @@ namespace StoryCoopSync
             new SafehouseZone(1273.0f, -1712.0f, 54.8f, 22f),    // Lester's House
             new SafehouseZone(716.84f, -962.05f, 31.59f, 32f),   // Lester's Garment Factory
             new SafehouseZone(-38.62f, -1099.01f, 27.31f, 35f),  // Simeon's Dealership
+            // All 11 Ammu-Nation Gun Stores (shop_controller locks these for Freemode Partners!)
+            new SafehouseZone(22.0f, -1107.0f, 29.8f, 28f),      // Pillbox Hill (Range)
+            new SafehouseZone(810.0f, -2157.0f, 29.6f, 28f),     // Cypress Flats (Range)
+            new SafehouseZone(252.0f, -50.0f, 69.9f, 24f),       // Hawick
+            new SafehouseZone(842.0f, -1033.0f, 28.2f, 24f),     // La Mesa
+            new SafehouseZone(-662.0f, -935.0f, 21.8f, 24f),     // Little Seoul
+            new SafehouseZone(-1306.0f, -394.0f, 36.7f, 24f),    // Morningwood
+            new SafehouseZone(-3172.0f, 1088.0f, 20.8f, 24f),    // Chumash
+            new SafehouseZone(-1117.0f, 2698.0f, 18.6f, 24f),    // Zancudo / Route 68
+            new SafehouseZone(1693.0f, 3760.0f, 34.7f, 24f),     // Sandy Shores
+            new SafehouseZone(-330.0f, 6084.0f, 31.5f, 24f),     // Paleto Bay
+            new SafehouseZone(2567.0f, 294.0f, 108.7f, 24f),     // Tataviam Mountains
         };
+
+        private sealed class LocalUnlockedDoor
+        {
+            public int DoorHash;
+            public int ModelHash;
+            public int PropHandle;
+            public Vector3 Pos;
+        }
+        private readonly List<LocalUnlockedDoor> _localUnlockedDoors = new List<LocalUnlockedDoor>();
 
         private readonly List<SyncedDoorInfo> _syncedDoors = new List<SyncedDoorInfo>();
         private readonly HashSet<int> _hostLockedDoorHashes = new HashSet<int>();
@@ -62,6 +84,7 @@ namespace StoryCoopSync
             _hostLockedDoorHashes.Clear();
             _hostLockedDoorPositions.Clear();
             _ratioForcedDoors.Clear();
+            _localUnlockedDoors.Clear();
         }
 
         // ============================================================
@@ -304,8 +327,45 @@ namespace StoryCoopSync
                 }
             }
 
-            // 2. Every 350ms: local proximity fallback for doors locked ONLY on Buddy
-            //    (e.g., safehouses when playing a different protagonist, or doors unregistered/unlocked on Host)
+            // 2. Enforce cached local shop/safehouse/proximity doors EVERY FRAME (beats shop_controller & door_controller!)
+            for (int i = 0; i < _localUnlockedDoors.Count; i++)
+            {
+                LocalUnlockedDoor ld = _localUnlockedDoors[i];
+                if (myPos.DistanceToSquared(ld.Pos) > 30f * 30f) continue;
+                if (IsHostExplicitlyLockingDoor(ld.DoorHash, ld.Pos)) continue;
+
+                if (ld.DoorHash != 0)
+                {
+                    int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, ld.DoorHash);
+                    if (curState != 0 && curState != 3 && curState != 5)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
+                        _doorsUnlockedCount++;
+                    }
+                }
+
+                bool bLocked = false;
+                float bHeading = 0f;
+                using (OutputArgument outLocked = new OutputArgument())
+                using (OutputArgument outHeading = new OutputArgument())
+                {
+                    Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, ld.ModelHash, ld.Pos.X, ld.Pos.Y, ld.Pos.Z, outLocked, outHeading);
+                    bLocked = outLocked.GetResult<bool>();
+                    bHeading = outHeading.GetResult<float>();
+                }
+                if (bLocked)
+                {
+                    Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, ld.ModelHash, ld.Pos.X, ld.Pos.Y, ld.Pos.Z, false, bHeading, false);
+                    _doorsUnlockedCount++;
+                }
+                if (ld.PropHandle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ld.PropHandle))
+                {
+                    Function.Call(Hash.FREEZE_ENTITY_POSITION, ld.PropHandle, false);
+                }
+            }
+
+            // 3. Every 350ms: local proximity scan for doors locked ONLY on Buddy
+            //    (e.g., Ammu-Nations/shops locked by shop_controller for Freemode peds, safehouses, or legacy non-DOOR_SYSTEM doors)
             DateTime now = DateTime.UtcNow;
             if ((now - _lastBuddyLocalDoorScan).TotalMilliseconds >= 350)
             {
@@ -336,11 +396,13 @@ namespace StoryCoopSync
 
         private void ScanBuddyNearbyLockedDoors(Vector3 myPos)
         {
+            _localUnlockedDoors.Clear();
+
             bool hostNearby = (_lastSeenHostPos.LengthSquared() > 1f && myPos.DistanceToSquared(_lastSeenHostPos) <= 70f * 70f);
             bool inSafehouse = IsInsideAnySafehouse(myPos);
             if (!hostNearby && !inSafehouse) return;
 
-            Prop[] nearby = World.GetNearbyProps(myPos, 14f);
+            Prop[] nearby = World.GetNearbyProps(myPos, 16f);
             if (nearby == null || nearby.Length == 0) return;
 
             for (int i = 0; i < nearby.Length; i++)
@@ -354,25 +416,19 @@ namespace StoryCoopSync
 
                 using (OutputArgument outHash = new OutputArgument())
                 {
-                    if (!Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, pos.X, pos.Y, pos.Z, model, outHash))
-                        continue;
-                    bHash = outHash.GetResult<int>();
+                    if (Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, pos.X, pos.Y, pos.Z, model, outHash))
+                    {
+                        bHash = outHash.GetResult<int>();
+                    }
                 }
-                if (bHash == 0) continue;
 
                 // Never unlock a door that Host explicitly reported as locked!
                 if (IsHostExplicitlyLockingDoor(bHash, pos)) continue;
 
-                // Only unlock if Host is close enough to have scanned it (and didn't report it locked) OR it's a protagonist safehouse
+                // Only unlock if Host is close enough to have scanned it (and didn't report it locked) OR it's a safehouse/Ammu-Nation
                 bool hostCoversDoor = hostNearby && pos.DistanceToSquared(_lastSeenHostPos) <= 72f * 72f;
-                if (!hostCoversDoor && !IsInsideAnySafehouse(pos)) continue;
-
-                int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, bHash);
-                if (curState != 0 && curState != 3 && curState != 5)
-                {
-                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, bHash, 0, false, true);
-                    _doorsUnlockedCount++;
-                }
+                bool inZone = IsInsideAnySafehouse(pos);
+                if (!hostCoversDoor && !inZone) continue;
 
                 bool bLocked = false;
                 float bHeading = 0f;
@@ -383,10 +439,36 @@ namespace StoryCoopSync
                     bLocked = outLocked.GetResult<bool>();
                     bHeading = outHeading.GetResult<float>();
                 }
+
+                // If this prop is neither registered in DOOR_SYSTEM nor legacy-locked, it's just a normal prop (not a locked door)
+                if (bHash == 0 && !bLocked) continue;
+
+                if (bHash != 0)
+                {
+                    int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, bHash);
+                    if (curState != 0 && curState != 3 && curState != 5)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, bHash, 0, false, true);
+                        _doorsUnlockedCount++;
+                    }
+                }
+
                 if (bLocked)
                 {
                     Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, model, pos.X, pos.Y, pos.Z, false, bHeading, false);
+                    Function.Call(Hash.FREEZE_ENTITY_POSITION, p.Handle, false);
                     _doorsUnlockedCount++;
+                }
+
+                if (_localUnlockedDoors.Count < 16)
+                {
+                    _localUnlockedDoors.Add(new LocalUnlockedDoor
+                    {
+                        DoorHash = bHash,
+                        ModelHash = model,
+                        PropHandle = p.Handle,
+                        Pos = pos
+                    });
                 }
             }
         }
