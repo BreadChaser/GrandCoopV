@@ -49,6 +49,8 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Client/Platform/PlayerModelService.cs` | Sole `SET_PLAYER_MODEL` call site and cached weapon/component inventory snapshotter |
 | `src/GrandCoopV.Client/Platform/CoopSessionBus.cs` | Typed in-process session bus (zero `AppDomain` shared-store keys) |
 | `src/GrandCoopV.Client/Platform/CoopLog.cs` | Throttled warning logger using semantic `Class.Method` tags (zero empty catches) |
+| `src/GrandCoopV.Client/PartnerSessionController.cs` | Standalone owner of Partner save guard, 60s baseline heartbeats, guarded restore retries, and server-approved shop purchases |
+| `src/GrandCoopV.Client/RoleSessionController.cs` | Standalone owner of client role state (Host/Partner), Host ID tracking, and HELLO handshake retry cadence |
 | `src/GrandCoopV.Client/PartnerSaveBackend.cs` | GTA V backend for `PartnerSaveGuard` delegating model swaps & snapshots to `PlayerModelService` |
 | `src/GrandCoopV.Client/HotReload.cs` | Dev-only (`#if GRANDCOOP_DEVTOOLS`) transactional reload; excluded from release DLLs |
 | `src/GrandCoopV.Client/` (split modules, all `<=1100` lines, `GrandCoopV.Client`) | `StoryCoopSyncClient`, `ClientTickAndControls`, `CutsceneAndDialogueSync`, `PartnerRespawnAndRegroup`, `HostStateAndBlipSync`, `MissionVehicleGuard`, `CoopMenu`, `CharacterStudio`, `CharacterStudioMenus`, `CharacterPresets`, `CoopShops`, `VehicleStabilizer`, `PedSyncEnhancer`, `WingmanRideManager`, `PartnerRadioAndHud`, `OutfitSync`, `DoorSync`, `WorldStateSync` |

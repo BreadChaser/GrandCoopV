@@ -40,28 +40,8 @@ namespace GrandCoopV.Client
 
             DateTime now = DateTime.UtcNow;
 
-            if ((now - _lastPurchasePruneAt).TotalSeconds >= 1.0)
-            {
-                _lastPurchasePruneAt = now;
-                _pendingPurchases.PruneExpired(now);
-            }
-
-            if (_partnerSaveGuard.HasPendingRestoreRetry && (now - _lastRestoreRetryAt).TotalSeconds >= 2.0)
-            {
-                _lastRestoreRetryAt = now;
-                _partnerSaveGuard.TryRetryPendingRestore(_partnerSaveBackend, out string retryNotice);
-                if (!string.IsNullOrEmpty(retryNotice))
-                {
-                    Notification.PostTicker("~y~Grand Coop V:~w~ " + retryNotice, false);
-                }
-            }
-
-            // Retry handshake every 2s until server confirms role
-            if (!_roleKnown && (now - _lastHelloSend).TotalSeconds >= 2.0)
-            {
-                _lastHelloSend = now;
-                API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash());
-            }
+            _partnerSession.Tick(now);
+            _roleSession.MaybeRetryHandshake(now, () => API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash()));
 
             // Every frame on Host: detect cutscene start/stop BEFORE hiding or restoring entities
             // so pre-cutscene remote vehicle snapshots and Frame-0 post-cutscene shields never race.

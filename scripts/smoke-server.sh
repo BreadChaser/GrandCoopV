@@ -53,7 +53,22 @@ printf '\xef\xbb\xbf{"Username":"Player_Alpha","Profile":"v=1;en=1;g=0;fa=4;wp=W
   > "$SMOKE_DIR/Resources/Server/StoryCoopSync/profiles/player_alpha.json"
 
 echo "==> Booting real RageCoop.Server headless against $(basename "$ZIP_PATH")..."
-(cd "$SMOKE_DIR" && timeout 5s ./RageCoop.Server </dev/null > "$SMOKE_DIR/server.log" 2>&1 || true)
+(
+  cd "$SMOKE_DIR"
+  ./RageCoop.Server </dev/null > "$SMOKE_DIR/server.log" 2>&1 &
+  SRV_PID=$!
+  for _ in $(seq 1 30); do
+    if grep -q "Listening for clients" "$SMOKE_DIR/server.log" 2>/dev/null; then
+      break
+    fi
+    if ! kill -0 "$SRV_PID" 2>/dev/null; then
+      break
+    fi
+    sleep 0.5
+  done
+  kill "$SRV_PID" 2>/dev/null || true
+  wait "$SRV_PID" 2>/dev/null || true
+)
 
 cat "$SMOKE_DIR/server.log"
 
@@ -64,6 +79,7 @@ grep -q "Migrated 1 legacy profile(s)" "$SMOKE_DIR/server.log"
 grep -q "Server v${PROPS_VER} (proto ${PROPS_PROTO}) active" "$SMOKE_DIR/server.log"
 grep -q "Resources/Server/data/GrandCoopV" "$SMOKE_DIR/server.log"
 test -f "$SMOKE_DIR/Resources/Server/data/GrandCoopV/StoryCoopConfig.json"
+grep -q '"HostUsername": "SyntheticHost"' "$SMOKE_DIR/Resources/Server/data/GrandCoopV/StoryCoopConfig.json"
 MIGRATED_PROFILE="$(find "$SMOKE_DIR/Resources/Server/data/GrandCoopV/profiles" -maxdepth 1 -name 'player_alpha_*.json' | head -n 1)"
 test -n "$MIGRATED_PROFILE"
 grep -q '"Username":"Player_Alpha"' "$MIGRATED_PROFILE"

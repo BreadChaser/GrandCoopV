@@ -525,23 +525,21 @@ namespace GrandCoopV.Client
                     return true;
                 case "WALLET_SYNC":
                     if (!_isHost && SafeArgs.TryGetInt(args, 1, out int walletBal, 0, int.MaxValue))
-                        _partnerSaveGuard.UpdateAuthoritativeWalletBalance(walletBal);
+                        _partnerSession.OnWalletSync(walletBal);
                     return true;
                 case "WALLET_SPEND_OK":
                     if (!_isHost && SafeArgs.TryGetInt(args, 1, out int okReqId, 1, 1000000) &&
                         SafeArgs.TryGetInt(args, 2, out int okBal, 0, int.MaxValue))
                     {
-                        _partnerSaveGuard.UpdateAuthoritativeWalletBalance(okBal);
-                        _pendingPurchases.ResolveApproved(okReqId);
+                        _partnerSession.OnWalletSpendApproved(okReqId, okBal);
                     }
                     return true;
                 case "WALLET_SPEND_DENIED":
                     if (!_isHost && SafeArgs.TryGetInt(args, 1, out int denyReqId, 0, 1000000) &&
                         SafeArgs.TryGetInt(args, 2, out int denyBal, 0, int.MaxValue))
                     {
-                        _partnerSaveGuard.UpdateAuthoritativeWalletBalance(denyBal);
                         SafeArgs.TryGetString(args, 3, out string denyReason, 256);
-                        _pendingPurchases.ResolveDenied(denyReqId, string.IsNullOrEmpty(denyReason) ? "Insufficient shared co-op wallet funds." : denyReason);
+                        _partnerSession.OnWalletSpendDenied(denyReqId, denyBal, denyReason);
                     }
                     return true;
                 case "CMD_REJECTED":

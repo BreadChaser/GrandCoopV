@@ -115,6 +115,7 @@ namespace GrandCoopV.Core
 
         public void HandleHostSwap(int requesterId, object[] args)
         {
+            if (!IsPeerAccepted(requesterId)) return;
             if (!_settings.AllowLiveHostSwap)
             {
                 _transport.SendToClient(requesterId, CoopEvents.CoopCmd, "HOST_SWAP_MSG", "Live Host Swap is disabled in server config.");
@@ -181,9 +182,17 @@ namespace GrandCoopV.Core
             }
         }
 
+        private bool IsPeerAccepted(int senderId)
+        {
+            lock (_lock)
+            {
+                return _acceptedPeerIds.Contains(senderId);
+            }
+        }
+
         public void HandleHostState(int senderId, string senderName, object[] args)
         {
-            if (!IsHost(senderId)) return;
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId)) return;
             if (!HostStateMessage.TryDecode(args, out HostStateMessage msg))
             {
                 _transport.LogWarning($"[GrandCoopV] Dropped malformed HostState from '{senderName}'");
@@ -216,7 +225,7 @@ namespace GrandCoopV.Core
 
         public void HandleBuddyWanted(int senderId, object[] args)
         {
-            if (IsHost(senderId)) return;
+            if (!IsPeerAccepted(senderId) || IsHost(senderId)) return;
             if (!BuddyWantedMessage.TryDecode(args, out BuddyWantedMessage msg)) return;
             long? hostId = CurrentHostId;
             if (hostId.HasValue)
@@ -227,21 +236,21 @@ namespace GrandCoopV.Core
 
         public void HandleDialogueStart(int senderId, object[] args)
         {
-            if (!IsHost(senderId) || !DialogueStartMessage.TryDecode(args, out DialogueStartMessage msg)) return;
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId) || !DialogueStartMessage.TryDecode(args, out DialogueStartMessage msg)) return;
             List<int> partners = GetPartnerIds();
             if (partners.Count > 0) _transport.SendToClients(partners, CoopEvents.DialogueStart, msg.Encode());
         }
 
         public void HandleDialogueStop(int senderId)
         {
-            if (!IsHost(senderId)) return;
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId)) return;
             List<int> partners = GetPartnerIds();
             if (partners.Count > 0) _transport.SendToClients(partners, CoopEvents.DialogueStop);
         }
 
         public void HandleCutsceneStart(int senderId, object[] args)
         {
-            if (!IsHost(senderId) || !CutsceneStartMessage.TryDecode(args, out CutsceneStartMessage msg)) return;
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId) || !CutsceneStartMessage.TryDecode(args, out CutsceneStartMessage msg)) return;
             _transport.LogInfo($"[GrandCoopV] Cutscene sync -> '{msg.CutsceneName}'");
             List<int> partners = GetPartnerIds();
             if (partners.Count > 0) _transport.SendToClients(partners, CoopEvents.CutsceneStart, msg.Encode());
@@ -249,7 +258,7 @@ namespace GrandCoopV.Core
 
         public void HandleCutsceneStop(int senderId, object[] args)
         {
-            if (!IsHost(senderId)) return;
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId)) return;
             List<int> partners = GetPartnerIds();
             if (partners.Count == 0) return;
 
@@ -262,7 +271,7 @@ namespace GrandCoopV.Core
 
         public void HandleWorldState(int senderId, object[] args)
         {
-            if (!IsHost(senderId) || !WorldStateMessage.TryDecode(args, out WorldStateMessage msg)) return;
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId) || !WorldStateMessage.TryDecode(args, out WorldStateMessage msg)) return;
             object[] encoded = msg.Encode();
             lock (_lock) { _lastWorldState = encoded; }
 
@@ -272,6 +281,7 @@ namespace GrandCoopV.Core
 
         public void HandleMeleeSwing(int senderId, object[] args)
         {
+            if (!IsPeerAccepted(senderId)) return;
             if (!SafeArgs.TryGetString(args, 1, out string anim, 96)) return;
             SafeArgs.TryGetInt(args, 2, out int heavy, 0, 1);
             var stamped = new MeleeSwingMessage(senderId, anim, heavy != 0);
@@ -280,6 +290,7 @@ namespace GrandCoopV.Core
 
         public void HandleVehDamage(int senderId, string senderName, object[] args)
         {
+            if (!IsPeerAccepted(senderId)) return;
             if (!VehDamageMessage.TryDecode(args, out VehDamageMessage msg))
             {
                 _transport.LogWarning($"[GrandCoopV] Dropped malformed VehDamage event from '{senderName}'");
@@ -290,6 +301,7 @@ namespace GrandCoopV.Core
 
         public void HandleOutfitSync(int senderId, string senderName, object[] args)
         {
+            if (!IsPeerAccepted(senderId)) return;
             if (!OutfitSyncMessage.TryDecode(args, out OutfitSyncMessage msg))
             {
                 _transport.LogWarning($"[GrandCoopV] Dropped malformed OutfitSync event from '{senderName}'");
@@ -307,6 +319,7 @@ namespace GrandCoopV.Core
 
         public void HandleFlashlightSync(int senderId, object[] args)
         {
+            if (!IsPeerAccepted(senderId)) return;
             if (!FlashlightSyncMessage.TryDecode(args, out FlashlightSyncMessage msg)) return;
             object[] stamped = msg.WithAuthoritativeSender(senderId).Encode();
             BroadcastToOthers(senderId, CoopEvents.FlashlightSync, stamped);
@@ -314,6 +327,7 @@ namespace GrandCoopV.Core
 
         public void HandleCoopCmd(int senderId, string senderName, object[] args)
         {
+            if (!IsPeerAccepted(senderId)) return;
             if (!SafeArgs.TryGetString(args, 0, out string cmd, 160)) return;
 
             bool senderIsHost = IsHost(senderId);

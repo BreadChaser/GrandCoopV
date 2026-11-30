@@ -460,7 +460,7 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void PartnerSaveGuard_MatchingCrashRestoresImmediately_AndFailedSwapKeepsFileAndRetries()
+        public void PartnerSaveGuard_ExitRestoreFailureKeepsFileAndRetriesOnNextTick()
         {
             string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-retry-" + Guid.NewGuid().ToString("N") + ".dat");
             try
@@ -497,6 +497,159 @@ namespace GrandCoopV.Tests
                 Assert.Null(PartnerBaselinePersistence.Deserialize("garbage"));
                 Assert.Null(PartnerBaselinePersistence.Deserialize("v=2\nmodel=123\nsaveId=1\nutc=2026-11-30T10:00:00Z\nsha256=BAD\n"));
                 Assert.Null(PartnerBaselinePersistence.Deserialize("v=1\nmodel=123\nmoney=50\nsaveId=1\nutc=2026-11-30T10:00:00Z\nsha256=BAD\n"));
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
+        }
+
+        [Fact]
+        public void PartnerSaveGuard_CoversEveryBaselineRecoveryOutcome()
+        {
+            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-outcomes-" + Guid.NewGuid().ToString("N") + ".dat");
+            try
+            {
+                DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+                var backend = new RecordingPartnerSaveBackend
+                {
+                    ModelHash = unchecked((int)0x0D7114C9),
+                    Money = 12345,
+                    PlayTimeSeconds = 7200,
+                    Weapons = BuildEndgame55RealWeaponFixture()
+                };
+
+                // 1. None when no baseline file exists
+                var gNone = new PartnerSaveGuard(tmpPath);
+                Assert.Equal(BaselineRecoveryOutcome.None, gNone.RecoverOrDiscardStaleBaseline(backend, t0, out _));
+
+                // 2. DiscardedCorrupt when baseline file is truncated/tampered
+                File.WriteAllText(tmpPath, "v=2\nmodel=123\nsha256=WRONG\n");
+                var gCorrupt = new PartnerSaveGuard(tmpPath);
+                Assert.Equal(BaselineRecoveryOutcome.DiscardedCorrupt, gCorrupt.RecoverOrDiscardStaleBaseline(backend, t0, out _));
+                Assert.False(File.Exists(tmpPath));
+
+                // 3. RestoredNow on matching crash (Freemode or same save with co-op weapon)
+                var gStart = new PartnerSaveGuard(tmpPath);
+                gStart.EnterPartnerSession(backend, t0);
+                backend.ModelHash = 0x705E61F2; // Freemode during crash
+                gStart.GrantSessionWeapon(backend, 0x6D544C99u, 15);
+
+                var gRestore = new PartnerSaveGuard(tmpPath);
+                Assert.Equal(BaselineRecoveryOutcome.RestoredNow,
+                    gRestore.RecoverOrDiscardStaleBaseline(backend, t0.AddMinutes(5), out string okNotice));
+                Assert.NotNull(okNotice);
+                Assert.False(File.Exists(tmpPath));
+                Assert.Equal(unchecked((int)0x0D7114C9), backend.ModelHash);
+                Assert.Equal(12345, backend.Money);
+                Assert.Equal(55, backend.Weapons.Count);
+
+                // 4. RestoreFailedWillRetry when swap fails on recovery
+                var gStart2 = new PartnerSaveGuard(tmpPath);
+                gStart2.EnterPartnerSession(backend, t0);
+                backend.ModelHash = 0x705E61F2;
+                backend.FailNextModelSwap = true;
+
+                var gFail = new PartnerSaveGuard(tmpPath);
+                Assert.Equal(BaselineRecoveryOutcome.RestoreFailedWillRetry,
+                    gFail.RecoverOrDiscardStaleBaseline(backend, t0.AddMinutes(5), out string retryNotice));
+                Assert.NotNull(retryNotice);
+                Assert.True(File.Exists(tmpPath));
+                Assert.True(gFail.HasPendingRestoreRetry);
+
+                // 5. Unknown/unreadable playtime (0) on story ped is discarded safely rather than blindly matched
+                backend.ModelHash = unchecked((int)0x0D7114C9);
+                backend.PlayTimeSeconds = 0;
+                var gZero = new PartnerSaveGuard(tmpPath);
+                Assert.Equal(BaselineRecoveryOutcome.DiscardedStaleOrMismatch,
+                    gZero.RecoverOrDiscardStaleBaseline(backend, t0.AddMinutes(5), out _));
+                Assert.False(File.Exists(tmpPath));
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
+        }
+
+        [Fact]
+        public void PartnerSaveGuard_FailedRecoveryDoesNotFireDuringNextSessionOrOverwriteBackup()
+        {
+            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-m1-" + Guid.NewGuid().ToString("N") + ".dat");
+            try
+            {
+                DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+                var backend = new RecordingPartnerSaveBackend
+                {
+                    ModelHash = unchecked((int)0x0D7114C9),
+                    Money = 4500,
+                    PlayTimeSeconds = 3600,
+                    Weapons = BuildEndgame55RealWeaponFixture()
+                };
+
+                var gPrev = new PartnerSaveGuard(tmpPath);
+                gPrev.EnterPartnerSession(backend, t0);
+                string originalFileContent = File.ReadAllText(tmpPath);
+
+                // Crash in Freemode -> reconnect -> recovery fails -> immediately enters Partner session
+                backend.ModelHash = 0x705E61F2;
+                backend.FailNextModelSwap = true;
+
+                var gNext = new PartnerSaveGuard(tmpPath);
+                Assert.Equal(BaselineRecoveryOutcome.RestoreFailedWillRetry,
+                    gNext.RecoverOrDiscardStaleBaseline(backend, t0.AddMinutes(5), out _));
+                Assert.True(gNext.HasPendingRestoreRetry);
+
+                gNext.EnterPartnerSession(backend, t0.AddMinutes(6), allowHotReloadCarry: false);
+
+                // Retry MUST be disabled while active in the new session, and MUST NOT touch model or overwrite backup file!
+                Assert.False(gNext.HasPendingRestoreRetry);
+                Assert.False(gNext.TryRetryPendingRestore(backend, out _));
+                Assert.Equal(0x705E61F2, backend.ModelHash);
+                Assert.True(File.Exists(tmpPath));
+                Assert.Equal(originalFileContent, File.ReadAllText(tmpPath));
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
+        }
+
+        [Fact]
+        public void PartnerSaveGuard_LongSessionHeartbeatAllowsRecoveryAfter30MinAutosaveCrash()
+        {
+            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-m2-" + Guid.NewGuid().ToString("N") + ".dat");
+            try
+            {
+                DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+                var backend = new RecordingPartnerSaveBackend
+                {
+                    ModelHash = unchecked((int)0x0D7114C9),
+                    Money = 9000,
+                    PlayTimeSeconds = 3600,
+                    Weapons = BuildEndgame55RealWeaponFixture()
+                };
+
+                var gSession = new PartnerSaveGuard(tmpPath);
+                gSession.EnterPartnerSession(backend, t0);
+
+                // Partner plays 30 minutes with 60s heartbeats; GTA autosaves at minute 20 with co-op weapon
+                gSession.GrantSessionWeapon(backend, 0x6D544C99u, 20);
+                for (int min = 1; min <= 30; min++)
+                {
+                    backend.PlayTimeSeconds = 3600 + min * 60;
+                    Assert.True(gSession.RecordSessionHeartbeat(backend, t0.AddMinutes(min)));
+                }
+
+                // Crash at minute 30 -> relaunch loads autosave from minute 20 (+1200s past start, within heartbeat range!)
+                backend.PlayTimeSeconds = 3600 + 20 * 60;
+                backend.Money = 9000;
+
+                var gRecover = new PartnerSaveGuard(tmpPath);
+                BaselineRecoveryOutcome outcome = gRecover.RecoverOrDiscardStaleBaseline(backend, t0.AddMinutes(35), out _);
+                Assert.Equal(BaselineRecoveryOutcome.RestoredNow, outcome);
+                Assert.False(File.Exists(tmpPath));
+                Assert.Equal(55, backend.Weapons.Count);
+                Assert.DoesNotContain(backend.Weapons, w => w.WeaponHash == 0x6D544C99u);
             }
             finally
             {

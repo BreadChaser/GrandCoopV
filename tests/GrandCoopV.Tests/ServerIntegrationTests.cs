@@ -207,6 +207,24 @@ namespace GrandCoopV.Tests
             router.HandleCoopCmd(2, "GoodHost", new object[] { "WALLET_SPEND", 88, 500 });
             var hostSpendEvts = transport.DrainEvents();
             Assert.Contains(hostSpendEvts, e => e.ClientId == 2 && (string)e.Args[0] == "WALLET_SPEND_DENIED" && (int)e.Args[1] == 88);
+
+            // Seed real Host balance ($10,000), then confirm rejected client 1 is 100% isolated from ALL events & wallet
+            router.HandleHostState(2, "GoodHost", new HostStateMessage(0, 10000, 0, 0, false, 0, 0, 0, false, 0, false, "", "", true, 0, 0, 0, 5, 100, "").Encode());
+            transport.DrainEvents();
+            Assert.Equal(10000, router.CurrentWalletBalance);
+
+            router.HandleCoopCmd(1, "StaleClient", new object[] { "WALLET_SPEND", 99, 500 });
+            router.HandleCoopCmd(1, "StaleClient", new object[] { "SPAWN_WINGMAN_RIDE", 1 });
+            router.HandleHostSwap(1, new object[] { "CLAIM" });
+            router.HandleOutfitSync(1, "StaleClient", new OutfitSyncMessage(1, 123, "0:0", "", false).Encode());
+            router.HandleFlashlightSync(1, new FlashlightSyncMessage(1, true, 100u, 0, "").Encode());
+            router.HandleMeleeSwing(1, new object[] { 1, "swing", 0 });
+            router.HandleVehDamage(1, "StaleClient", new VehDamageMessage(1, 0, 0, 0, 100f, 100f, 0f, 0f).Encode());
+            router.HandleBuddyWanted(1, new BuddyWantedMessage(3).Encode());
+
+            Assert.Equal(10000, router.CurrentWalletBalance);
+            Assert.Equal(2, router.CurrentHostId);
+            Assert.Empty(transport.DrainEvents());
         }
 
         private sealed class FakeProfilePersistence : IProfilePersistence
