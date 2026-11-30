@@ -21,39 +21,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ci-refs
-          key: grandcoopv-ci-refs-v1
+          key: grandcoopv-ci-refs-${{ hashFiles('scripts/fetch-ci-refs.sh') }}
 
       - name: Fetch SHA-256 verified reference assemblies
         if: steps.refs-cache.outputs.cache-hit != 'true'
         run: bash scripts/fetch-ci-refs.sh "$PWD/.ci-refs"
 
-      - name: Run safety invariants and unit/integration tests
-        run: bash scripts/check.sh
-
-      - name: Build GrandCoopV.Server (.NET 6.0)
+      - name: Run check gate, build Server & Release Client, package & verify zip via build.sh
         run: |
-          dotnet build src/GrandCoopV.Server/GrandCoopV.Server.csproj -c Release \
-            -p:RageCoopServerRefsDir="$PWD/.ci-refs/server" \
-            -p:DebugType=none -p:DebugSymbols=false \
-            -o "$PWD/ci-dist/Resources/Server/GrandCoopV"
-
-      - name: Build GrandCoopV.Client Release (.NET Framework 4.8)
-        run: |
-          dotnet build src/GrandCoopV.Client/GrandCoopV.Client.csproj -c Release \
-            -p:GtaVDir="$PWD/.ci-refs/gtav" \
-            -p:LemonUiDll="$PWD/.ci-refs/lemon/LemonUI.SHVDN3.dll" \
-            -p:DebugType=none -p:DebugSymbols=false \
-            -o "$PWD/ci-dist/Resources/Client/GrandCoopV"
-
-      - name: Verify Release Client excludes dev-only hot-reload symbols
-        run: |
-          PROPS_SUFFIX="$(sed -n 's:.*<GrandCoopDllSuffix>\(.*\)</GrandCoopDllSuffix>.*:\1:p' Version.props | head -n 1)"
-          DLL="$PWD/ci-dist/Resources/Client/GrandCoopV/GrandCoopV_Client_${PROPS_SUFFIX}.dll"
-          test -f "$DLL"
-          if strings "$DLL" | grep -q "OnClientHotReloadChunk"; then
-            echo "FAIL: Release client DLL contains dev-only hot-reload symbol!"
-            exit 1
-          fi
+          GTAV_DIR="$PWD/.ci-refs/gtav" \
+          SERVER_REFS_DIR="$PWD/.ci-refs/server" \
+          LEMONUI_DLL="$PWD/.ci-refs/lemon/LemonUI.SHVDN3.dll" \
+          bash ./build.sh
+          sha256sum dist/GrandCoopV-*.zip dist/Resources/Server/GrandCoopV/*.dll dist/Resources/Client/GrandCoopV/*.dll
 
       - name: Build GrandCoopV.Client DevTools (.NET Framework 4.8)
         run: |
@@ -61,3 +41,10 @@ jobs:
             -p:GtaVDir="$PWD/.ci-refs/gtav" \
             -p:LemonUiDll="$PWD/.ci-refs/lemon/LemonUI.SHVDN3.dll" \
             -p:DefineConstants=GRANDCOOP_DEVTOOLS
+
+      - name: Upload packaged release zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: grandcoopv-release-zip
+          path: dist/GrandCoopV-*.zip
+          if-no-files-found: error

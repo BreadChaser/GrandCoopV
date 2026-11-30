@@ -276,13 +276,21 @@ switch back to Partner.
 **Will this overwrite my Story Mode saves?**
 In v1.0.4 (`main`), Grand Coop V never writes Story Mode cash stats
 (`SP0/1/2_TOTAL_CASH`) for Partners. Partners share a single server-tracked
-co-op wallet anchored to the Host's Story Mode balance, so purchases deduct
-once across all Partners without touching any Partner's Story Mode save.
-`PartnerSaveGuard` snapshots every owned weapon (including DLC weapons, tints,
-and attachments) on join and applies a diff-only restore on disconnect or Host
-swap without wiping pre-existing weapons. Because GTA V's built-in autosave can
-still run if a session crashes unexpectedly, keeping a manual backup save slot
-is still recommended.
+co-op wallet anchored to the Host's Story Mode balance, and Partner shop
+purchases wait for server approval before granting items. `PartnerSaveGuard`
+snapshots your starting protagonist model, cash, and every owned weapon
+(including DLC weapons, tints, and attachments) on join and applies a diff-only
+restore on disconnect or Host swap without wiping pre-existing weapons.
+While you are connected as a Partner, a SHA-256-verified crash-recovery snapshot
+is stored locally at `%LOCALAPPDATA%\GrandCoopV\partner-baseline.dat` (tagged
+with your active Story save fingerprint and UTC timestamp). If GTA V crashes
+mid-session, rejoining on the same Story save within 4 hours restores your
+starting protagonist and weapons immediately; if you loaded a different save or
+played single-player later, the stale baseline is discarded automatically so
+newer Story progress is never rolled back. The file is deleted automatically on
+a clean restore and is always safe to delete manually while disconnected.
+Because GTA V's built-in autosave can still run during a crash, keeping a manual
+backup save slot is still recommended.
 
 **Can we switch whose save file we're playing on without restarting the server?**
 Yes. Open `F7` and pick **Claim Host Role (Use My Save)** as a Partner, or

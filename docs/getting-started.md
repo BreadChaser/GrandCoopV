@@ -248,7 +248,7 @@ If your server previously ran the legacy `StoryCoopSync` resource or `v1.0.3-bet
 
 1. Stop `RageCoop.Server`.
 2. Extract the new `GrandCoopV` release `Resources/` into the server folder (leaving `Resources/Server/StoryCoopSync/` temporarily in place so the migration can read it).
-3. Start `RageCoop.Server` once and confirm the console logs:
+3. Start `RageCoop.Server` once (**do not let any players connect during this one-time migration boot**) and confirm the console logs:
    - `Migrated legacy config from '.../StoryCoopSync/StoryCoopConfig.json' -> '.../Resources/Server/data/GrandCoopV/StoryCoopConfig.json'`
    - `Migrated N legacy profile(s) into '.../Resources/Server/data/GrandCoopV/profiles'`
 4. Stop `RageCoop.Server`, then remove the old resource directories and leftovers so two co-op mods do not run side by side:
@@ -312,3 +312,10 @@ If something doesn't load, check these four log files in order:
 - **Wrong player got assigned Host:** Either open **`F7`** and click **Claim
   Host Role (Use My Save)** / **Pass Host To Next Player**, or set
   `HostUsername` in `Resources/Server/data/GrandCoopV/StoryCoopConfig.json`.
+- **Partner crash-recovery file (`partner-baseline.dat`):** While connected as a
+  Partner, Grand Coop V writes a SHA-256-verified snapshot of your starting
+  protagonist and weapons to `%LOCALAPPDATA%\GrandCoopV\partner-baseline.dat`
+  (tagged with your active Story save fingerprint and UTC timestamp). It is
+  deleted automatically when you disconnect cleanly or swap to Host, and
+  automatically discarded if stale (>4 hours) or if you loaded a different Story
+  save. It is always safe to delete manually while disconnected.

@@ -26,12 +26,17 @@ echo "==> Running check gate & unit tests (v${PROPS_VER})..."
 bash "$ROOT_DIR/scripts/check.sh"
 
 echo "==> Building GrandCoopV.Server (.NET 6.0)..."
-docker run --rm "${DOCKER_USER_FLAGS[@]}" \
-  -v "$ROOT_DIR:/repo" \
-  -v "$SERVER_REFS_DIR:/refs:ro" \
-  -w /repo/src/GrandCoopV.Server \
-  mcr.microsoft.com/dotnet/sdk:6.0 \
-  dotnet build -c Release -p:RageCoopServerRefsDir=/refs -p:DebugType=none -p:DebugSymbols=false -o /repo/dist/Resources/Server/GrandCoopV
+if command -v dotnet >/dev/null 2>&1; then
+  dotnet build "$ROOT_DIR/src/GrandCoopV.Server/GrandCoopV.Server.csproj" -c Release \
+    -p:RageCoopServerRefsDir="$SERVER_REFS_DIR" -p:DebugType=none -p:DebugSymbols=false -o "$OUT_SRV"
+else
+  docker run --rm "${DOCKER_USER_FLAGS[@]}" \
+    -v "$ROOT_DIR:/repo" \
+    -v "$SERVER_REFS_DIR:/refs:ro" \
+    -w /repo/src/GrandCoopV.Server \
+    mcr.microsoft.com/dotnet/sdk:6.0 \
+    dotnet build -c Release -p:RageCoopServerRefsDir=/refs -p:DebugType=none -p:DebugSymbols=false -o /repo/dist/Resources/Server/GrandCoopV
+fi
 
 # Keep only the clean runtime assemblies in the server resource folder
 find "$OUT_SRV" -maxdepth 1 -type f ! -name "GrandCoopV.Server.dll" ! -name "GrandCoopV.Core.dll" ! -name "GrandCoopV.Protocol.dll" -delete
@@ -39,13 +44,18 @@ find "$OUT_SRV" -maxdepth 1 -type f ! -name "GrandCoopV.Server.dll" ! -name "Gra
 echo "==> Building GrandCoopV.Client (.NET Framework 4.8 via dotnet SDK)..."
 LEMON_DIR="$(dirname "$LEMONUI_DLL")"
 LEMON_FILE="$(basename "$LEMONUI_DLL")"
-docker run --rm "${DOCKER_USER_FLAGS[@]}" \
-  -v "$ROOT_DIR:/repo" \
-  -v "$GTAV_DIR:/gtav:ro" \
-  -v "$LEMON_DIR:/lemon:ro" \
-  -w /repo/src/GrandCoopV.Client \
-  mcr.microsoft.com/dotnet/sdk:6.0 \
-  dotnet build -c Release -p:GtaVDir=/gtav -p:LemonUiDll="/lemon/${LEMON_FILE}" -p:DebugType=none -p:DebugSymbols=false $DEVTOOLS_PROP -o /repo/dist/Resources/Client/GrandCoopV
+if command -v dotnet >/dev/null 2>&1; then
+  dotnet build "$ROOT_DIR/src/GrandCoopV.Client/GrandCoopV.Client.csproj" -c Release \
+    -p:GtaVDir="$GTAV_DIR" -p:LemonUiDll="$LEMONUI_DLL" -p:DebugType=none -p:DebugSymbols=false $DEVTOOLS_PROP -o "$OUT_CLI"
+else
+  docker run --rm "${DOCKER_USER_FLAGS[@]}" \
+    -v "$ROOT_DIR:/repo" \
+    -v "$GTAV_DIR:/gtav:ro" \
+    -v "$LEMON_DIR:/lemon:ro" \
+    -w /repo/src/GrandCoopV.Client \
+    mcr.microsoft.com/dotnet/sdk:6.0 \
+    dotnet build -c Release -p:GtaVDir=/gtav -p:LemonUiDll="/lemon/${LEMON_FILE}" -p:DebugType=none -p:DebugSymbols=false $DEVTOOLS_PROP -o /repo/dist/Resources/Client/GrandCoopV
+fi
 
 # Keep only the canonical client DLL in the streamed folder
 find "$OUT_CLI" -maxdepth 1 -type f ! -name "GrandCoopV_Client_${CLIENT_VER}.dll" -delete
