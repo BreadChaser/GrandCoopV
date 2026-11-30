@@ -69,9 +69,6 @@ namespace StoryCoopSync
             "Smiley", "Possessed", "Demon", "Infected", "Alien", "Undead", "Zombie"
         };
 
-        private static WeaponHash[] _allWeaponsCache = null;
-        private static uint[] _allWeaponComponentsCache = null;
-
         /// <summary>
         /// Public hook so CoopMenu.cs (or any other script) can open the F6 Character Studio in one line.
         /// </summary>
@@ -134,9 +131,6 @@ namespace StoryCoopSync
             // Props: indices 0..7 (we serialize 0, 1, 2, 6, 7; -1 = None)
             public int[] PropDraw = new int[] { -1, -1, -1, -1, -1, -1, -1, -1 };
             public int[] PropTex = new int[8];
-
-            // Persistent weapon arsenal + attachments + tints (hash:ammo:tint:c1.c2|...)
-            public string WeaponsData = "";
 
             public int TargetModelHash
             {
@@ -205,11 +199,7 @@ namespace StoryCoopSync
 
                     string k = parts[i].Substring(0, eq).Trim();
                     string v = parts[i].Substring(eq + 1).Trim();
-                    if (k == "wp")
-                    {
-                        p.WeaponsData = v;
-                        continue;
-                    }
+                    if (k == "wp") continue; // Ignore legacy weapon suffix in old profiles
                     int iv;
                     if (!int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv))
                         continue;
@@ -269,14 +259,6 @@ namespace StoryCoopSync
                 p.Enabled = true;        // Default ON for Co-op Partners (Mission Host always stays Story Protagonist)
                 return p;
             }
-        }
-
-        private struct SavedWeapon
-        {
-            public uint Hash;
-            public int Ammo;
-            public int Tint;
-            public List<uint> Components;
         }
 
         private enum CoopShopKind
@@ -462,8 +444,6 @@ namespace StoryCoopSync
         private NativeMenu _convMenu = null;
         private CoopShopKind _activeShopKind = CoopShopKind.None;
         private int _activeShopZoneIdx = -1;
-        private DateTime _lastWeaponPersistCheck = DateTime.MinValue;
-        private bool _savedWeaponsMergedOnce = false;
 
         // Script lifecycle & networking state
         private bool _running = false;
@@ -988,49 +968,33 @@ namespace StoryCoopSync
         }
 
         // ============================================================
-        // NATIVE E-TO-INTERACT CO-OP SHOPS (ZERO MODEL MORPHING!)
+        // NATIVE E-TO-INTERACT CO-OP SHOPS
         // ============================================================
-        private static string ExtractWeaponStructureSignature(string weaponsData)
+        private void RequestShopPurchase(int price, Action onApproved)
         {
-            if (string.IsNullOrWhiteSpace(weaponsData)) return string.Empty;
-            string[] entries = weaponsData.Split('|');
-            StringBuilder sb = new StringBuilder(weaponsData.Length);
-            for (int i = 0; i < entries.Length; i++)
+            if (onApproved == null) return;
+            if (price <= 0)
             {
-                if (string.IsNullOrEmpty(entries[i])) continue;
-                string[] parts = entries[i].Split(':');
-                // Format: hash:ammo:tint:comp1,comp2 -> keep hash, tint, and components; ignore ammo
-                string h = parts.Length > 0 ? parts[0] : "";
-                string tint = parts.Length > 2 ? parts[2] : "0";
-                string comps = parts.Length > 3 ? parts[3] : "";
-                if (sb.Length > 0) sb.Append('|');
-                sb.Append(h).Append(':').Append(tint).Append(':').Append(comps);
+                onApproved();
+                return;
             }
-            return sb.ToString();
-        }
 
-        private bool TrySpendShopCash(int price)
-        {
-            if (price <= 0) return true;
-            // Partners spend exclusively from the in-memory Co-op Wallet (never mutates SP0/1/2 story saves)
             if (!_isHostRole)
             {
-                if (StoryCoopSyncClient.TrySpendPartnerCoopCash(price))
-                {
-                    return true;
-                }
-                int available = Math.Max(0, StoryCoopSyncClient.SyncedCoopCash);
-                Notification.PostTicker("~r~Not enough co-op cash!~w~ Have ~g~$" + available + "~w~ / Need ~g~$" + price, false);
-                return false;
+                StoryCoopSyncClient.RequestPartnerShopPurchase(
+                    price,
+                    onApproved,
+                    reason => Notification.PostTicker("~r~Shop purchase declined:~w~ " + reason, false));
+                return;
             }
 
             if (Game.Player.Money >= price)
             {
                 Game.Player.Money -= price;
-                return true;
+                onApproved();
+                return;
             }
             Notification.PostTicker("~r~Not enough cash!~w~ Need ~g~$" + price, false);
-            return false;
         }
 
         private static string FormatComponentDisplayName(string enumName)
@@ -1070,46 +1034,50 @@ namespace StoryCoopSync
             NativeItem refillItem = new NativeItem("Refill All Ammo", "Restock ammo on every weapon you own.", "$150");
             refillItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists()) return;
-                if (!TrySpendShopCash(150)) return;
-                List<SavedWeapon> owned = SnapshotWeapons(me);
-                for (int i = 0; i < owned.Count; i++)
+                RequestShopPurchase(150, () =>
                 {
-                    OutputArgument maxArg = new OutputArgument();
-                    int maxAmmo = 250;
-                    if (Function.Call<bool>(Hash.GET_MAX_AMMO, me.Handle, owned[i].Hash, maxArg))
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists()) return;
+                    List<SavedWeaponEntry> owned = PlayerModelService.SnapshotPedWeapons(me);
+                    for (int i = 0; i < owned.Count; i++)
                     {
-                        int m = maxArg.GetResult<int>();
-                        if (m > 0) maxAmmo = m;
+                        OutputArgument maxArg = new OutputArgument();
+                        int maxAmmo = 250;
+                        if (Function.Call<bool>(Hash.GET_MAX_AMMO, me.Handle, owned[i].WeaponHash, maxArg))
+                        {
+                            int m = maxArg.GetResult<int>();
+                            if (m > 0) maxAmmo = m;
+                        }
+                        Function.Call(Hash.SET_PED_AMMO, me.Handle, owned[i].WeaponHash, maxAmmo);
                     }
-                    Function.Call(Hash.SET_PED_AMMO, me.Handle, owned[i].Hash, maxAmmo);
-                }
-                SaveAndSyncProfile(false);
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Refilled ammo for all weapons!", false);
+                    Notification.PostTicker("~g~Ammu-Nation:~w~ Refilled ammo for all weapons!", false);
+                });
             };
             _ammuMenu.Add(refillItem);
 
             NativeItem armorItem = new NativeItem("Super Heavy Armor", "Restore body armor to 100%.", "$500");
             armorItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists()) return;
-                if (!TrySpendShopCash(500)) return;
-                me.Armor = 100;
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped Super Heavy Armor!", false);
+                RequestShopPurchase(500, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists()) return;
+                    me.Armor = 100;
+                    Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped Super Heavy Armor!", false);
+                });
             };
             _ammuMenu.Add(armorItem);
 
             NativeItem chuteItem = new NativeItem("Parachute", "Equip a reserve parachute.", "$500");
             chuteItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists()) return;
-                if (!TrySpendShopCash(500)) return;
-                Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, unchecked((uint)WeaponHash.Parachute), 1, false, false);
-                SaveAndSyncProfile(false);
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped Parachute!", false);
+                RequestShopPurchase(500, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists()) return;
+                    Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, unchecked((uint)WeaponHash.Parachute), 1, false, false);
+                    Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped Parachute!", false);
+                });
             };
             _ammuMenu.Add(chuteItem);
 
@@ -1128,16 +1096,19 @@ namespace StoryCoopSync
                 NativeItem wItem = new NativeItem(def.Name, "Purchase or top off ammo for " + def.Name + ".", "$" + def.Price);
                 wItem.Activated += (s, a) =>
                 {
-                    Ped me = Game.Player.Character;
-                    if (me == null || !me.Exists()) return;
+                    Ped checkPed = Game.Player.Character;
+                    if (checkPed == null || !checkPed.Exists()) return;
                     uint wh = unchecked((uint)def.Hash);
-                    bool already = Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, me.Handle, wh, false);
+                    bool already = Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, checkPed.Handle, wh, false);
                     int cost = already ? Math.Min(def.Price, 200) : def.Price;
-                    if (!TrySpendShopCash(cost)) return;
-                    Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, wh, def.DefaultAmmo, false, true);
-                    Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, wh, true);
-                    SaveAndSyncProfile(false);
-                    Notification.PostTicker("~g~Ammu-Nation:~w~ " + (already ? "Restocked " : "Purchased ") + def.Name + "!", false);
+                    RequestShopPurchase(cost, () =>
+                    {
+                        Ped me = Game.Player.Character;
+                        if (me == null || !me.Exists()) return;
+                        Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, wh, def.DefaultAmmo, false, true);
+                        Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, wh, true);
+                        Notification.PostTicker("~g~Ammu-Nation:~w~ " + (already ? "Restocked " : "Purchased ") + def.Name + "!", false);
+                    });
                 };
                 _ammuWeaponsMenu.Add(wItem);
             }
@@ -1148,87 +1119,102 @@ namespace StoryCoopSync
             NativeItem repairItem = new NativeItem("Repair & Wash Vehicle", "Fix all body/engine damage and wash off dirt.", "$250");
             repairItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
-                if (!TrySpendShopCash(250)) return;
-                Vehicle v = me.CurrentVehicle;
-                Function.Call(Hash.SET_VEHICLE_FIXED, v.Handle);
-                Function.Call(Hash.SET_VEHICLE_DIRT_LEVEL, v.Handle, 0.0f);
-                Notification.PostTicker("~g~LS Customs:~w~ Vehicle repaired & detailed!", false);
+                RequestShopPurchase(250, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
+                    Vehicle v = me.CurrentVehicle;
+                    Function.Call(Hash.SET_VEHICLE_FIXED, v.Handle);
+                    Function.Call(Hash.SET_VEHICLE_DIRT_LEVEL, v.Handle, 0.0f);
+                    Notification.PostTicker("~g~LS Customs:~w~ Vehicle repaired & detailed!", false);
+                });
             };
             _lscMenu.Add(repairItem);
 
             NativeItem maxTuneItem = new NativeItem("Max Performance Upgrade", "Max Engine, Brakes, Transmission, Suspension, Armor, Turbo & Bulletproof Tires.", "$2500");
             maxTuneItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
-                if (!TrySpendShopCash(2500)) return;
-                Vehicle v = me.CurrentVehicle;
-                Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
-                int[] perfSlots = new int[] { 11, 12, 13, 15, 16 }; // Engine, Brakes, Trans, Suspension, Armor
-                for (int i = 0; i < perfSlots.Length; i++)
+                RequestShopPurchase(2500, () =>
                 {
-                    int cnt = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v.Handle, perfSlots[i]);
-                    if (cnt > 0) Function.Call(Hash.SET_VEHICLE_MOD, v.Handle, perfSlots[i], cnt - 1, false);
-                }
-                Function.Call(Hash.TOGGLE_VEHICLE_MOD, v.Handle, 18, true); // Turbo
-                Function.Call(Hash.SET_VEHICLE_TYRES_CAN_BURST, v.Handle, false); // Bulletproof tires
-                Notification.PostTicker("~g~LS Customs:~w~ Max performance tune installed!", false);
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
+                    Vehicle v = me.CurrentVehicle;
+                    Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
+                    int[] perfSlots = new int[] { 11, 12, 13, 15, 16 };
+                    for (int i = 0; i < perfSlots.Length; i++)
+                    {
+                        int cnt = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v.Handle, perfSlots[i]);
+                        if (cnt > 0) Function.Call(Hash.SET_VEHICLE_MOD, v.Handle, perfSlots[i], cnt - 1, false);
+                    }
+                    Function.Call(Hash.TOGGLE_VEHICLE_MOD, v.Handle, 18, true);
+                    Function.Call(Hash.SET_VEHICLE_TYRES_CAN_BURST, v.Handle, false);
+                    Notification.PostTicker("~g~LS Customs:~w~ Max performance tune installed!", false);
+                });
             };
             _lscMenu.Add(maxTuneItem);
 
             NativeListItem<string> primCol = new NativeListItem<string>("Primary Paint ($200)", "Select primary color and press Enter to paint.", LscColorNames);
             primCol.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
-                if (!TrySpendShopCash(200)) return;
-                Vehicle v = me.CurrentVehicle;
-                int pCol = LscColorIds[Clamp(primCol.SelectedIndex, 0, LscColorIds.Length - 1)];
-                int sCol = (int)v.Mods.SecondaryColor;
-                Function.Call(Hash.SET_VEHICLE_COLOURS, v.Handle, pCol, sCol);
-                Notification.PostTicker("~g~LS Customs:~w~ Painted primary " + LscColorNames[primCol.SelectedIndex] + "!", false);
+                int colorIdx = Clamp(primCol.SelectedIndex, 0, LscColorIds.Length - 1);
+                RequestShopPurchase(200, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
+                    Vehicle v = me.CurrentVehicle;
+                    int pCol = LscColorIds[colorIdx];
+                    int sCol = (int)v.Mods.SecondaryColor;
+                    Function.Call(Hash.SET_VEHICLE_COLOURS, v.Handle, pCol, sCol);
+                    Notification.PostTicker("~g~LS Customs:~w~ Painted primary " + LscColorNames[colorIdx] + "!", false);
+                });
             };
             _lscMenu.Add(primCol);
 
             NativeListItem<string> secCol = new NativeListItem<string>("Secondary Paint ($200)", "Select secondary color and press Enter to paint.", LscColorNames);
             secCol.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
-                if (!TrySpendShopCash(200)) return;
-                Vehicle v = me.CurrentVehicle;
-                int pCol = (int)v.Mods.PrimaryColor;
-                int sCol = LscColorIds[Clamp(secCol.SelectedIndex, 0, LscColorIds.Length - 1)];
-                Function.Call(Hash.SET_VEHICLE_COLOURS, v.Handle, pCol, sCol);
-                Notification.PostTicker("~g~LS Customs:~w~ Painted secondary " + LscColorNames[secCol.SelectedIndex] + "!", false);
+                int colorIdx = Clamp(secCol.SelectedIndex, 0, LscColorIds.Length - 1);
+                RequestShopPurchase(200, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
+                    Vehicle v = me.CurrentVehicle;
+                    int pCol = (int)v.Mods.PrimaryColor;
+                    int sCol = LscColorIds[colorIdx];
+                    Function.Call(Hash.SET_VEHICLE_COLOURS, v.Handle, pCol, sCol);
+                    Notification.PostTicker("~g~LS Customs:~w~ Painted secondary " + LscColorNames[colorIdx] + "!", false);
+                });
             };
             _lscMenu.Add(secCol);
 
             NativeListItem<string> tintItem = new NativeListItem<string>("Window Tint ($150)", "Select window tint and press Enter to apply.", LscWindowTintNames);
             tintItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
-                if (!TrySpendShopCash(150)) return;
-                Vehicle v = me.CurrentVehicle;
-                Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
-                Function.Call(Hash.SET_VEHICLE_WINDOW_TINT, v.Handle, LscWindowTintIds[Clamp(tintItem.SelectedIndex, 0, LscWindowTintIds.Length - 1)]);
-                Notification.PostTicker("~g~LS Customs:~w~ Applied " + LscWindowTintNames[tintItem.SelectedIndex] + " window tint!", false);
+                int tintIdx = Clamp(tintItem.SelectedIndex, 0, LscWindowTintIds.Length - 1);
+                RequestShopPurchase(150, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
+                    Vehicle v = me.CurrentVehicle;
+                    Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
+                    Function.Call(Hash.SET_VEHICLE_WINDOW_TINT, v.Handle, LscWindowTintIds[tintIdx]);
+                    Notification.PostTicker("~g~LS Customs:~w~ Applied " + LscWindowTintNames[tintIdx] + " window tint!", false);
+                });
             };
             _lscMenu.Add(tintItem);
 
             NativeItem xenonItem = new NativeItem("Xenon Headlights", "Install bright Xenon headlights.", "$300");
             xenonItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
-                if (!TrySpendShopCash(300)) return;
-                Vehicle v = me.CurrentVehicle;
-                Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
-                Function.Call(Hash.TOGGLE_VEHICLE_MOD, v.Handle, 22, true);
-                Notification.PostTicker("~g~LS Customs:~w~ Installed Xenon Headlights!", false);
+                RequestShopPurchase(300, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists()) return;
+                    Vehicle v = me.CurrentVehicle;
+                    Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
+                    Function.Call(Hash.TOGGLE_VEHICLE_MOD, v.Handle, 22, true);
+                    Notification.PostTicker("~g~LS Customs:~w~ Installed Xenon Headlights!", false);
+                });
             };
             _lscMenu.Add(xenonItem);
 
@@ -1238,22 +1224,26 @@ namespace StoryCoopSync
             NativeItem snackItem = new NativeItem("Buy Snacks (Full Health)", "Restore your health to 100%.", "$25");
             snackItem.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists()) return;
-                if (!TrySpendShopCash(25)) return;
-                me.Health = me.MaxHealth;
-                Notification.PostTicker("~g~Store:~w~ Health restored!", false);
+                RequestShopPurchase(25, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists()) return;
+                    me.Health = me.MaxHealth;
+                    Notification.PostTicker("~g~Store:~w~ Health restored!", false);
+                });
             };
             _convMenu.Add(snackItem);
 
             NativeItem storeArmor = new NativeItem("Light Body Armor", "Add +50 body armor.", "$250");
             storeArmor.Activated += (s, a) =>
             {
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists()) return;
-                if (!TrySpendShopCash(250)) return;
-                me.Armor = Math.Min(100, me.Armor + 50);
-                Notification.PostTicker("~g~Store:~w~ Equipped Body Armor!", false);
+                RequestShopPurchase(250, () =>
+                {
+                    Ped me = Game.Player.Character;
+                    if (me == null || !me.Exists()) return;
+                    me.Armor = Math.Min(100, me.Armor + 50);
+                    Notification.PostTicker("~g~Store:~w~ Equipped Body Armor!", false);
+                });
             };
             _convMenu.Add(storeArmor);
 
@@ -1285,12 +1275,14 @@ namespace StoryCoopSync
             tintList.SelectedIndex = curTint;
             tintList.Activated += (s, a) =>
             {
-                Ped p = Game.Player.Character;
-                if (p == null || !p.Exists()) return;
-                if (!TrySpendShopCash(200)) return;
-                Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, p.Handle, curWeapon, tintList.SelectedIndex);
-                SaveAndSyncProfile(false);
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Applied " + WeaponTintNames[tintList.SelectedIndex] + " tint!", false);
+                int selectedTint = tintList.SelectedIndex;
+                RequestShopPurchase(200, () =>
+                {
+                    Ped p = Game.Player.Character;
+                    if (p == null || !p.Exists()) return;
+                    Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, p.Handle, curWeapon, selectedTint);
+                    Notification.PostTicker("~g~Ammu-Nation:~w~ Applied " + WeaponTintNames[selectedTint] + " tint!", false);
+                });
             };
             _ammuAttachMenu.Add(tintList);
 
@@ -1323,11 +1315,14 @@ namespace StoryCoopSync
                     }
                     else
                     {
-                        if (!TrySpendShopCash(350)) return;
-                        Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, p.Handle, curWeapon, capturedHash);
-                        cItem.AltTitle = "~g~Equipped";
-                        SaveAndSyncProfile(false);
-                        Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped " + niceName + "!", false);
+                        RequestShopPurchase(350, () =>
+                        {
+                            Ped activePed = Game.Player.Character;
+                            if (activePed == null || !activePed.Exists()) return;
+                            Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, activePed.Handle, curWeapon, capturedHash);
+                            cItem.AltTitle = "~g~Equipped";
+                            Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped " + niceName + "!", false);
+                        });
                     }
                 };
                 _ammuAttachMenu.Add(cItem);
@@ -1513,235 +1508,21 @@ namespace StoryCoopSync
 
         private void SwapPlayerModelSafely(int targetHash)
         {
-            Ped oldPed = Game.Player.Character;
-            if (oldPed == null || !oldPed.Exists()) return;
-
-            // Snapshot health & armor
-            int savedHealth = oldPed.Health;
-            int savedArmor = oldPed.Armor;
-
-            // Snapshot vehicle & seat index
-            Vehicle savedVeh = null;
-            int savedSeat = -2;
-            if (oldPed.IsInVehicle())
-            {
-                Vehicle v = oldPed.CurrentVehicle;
-                if (v != null && v.Exists())
+            PlayerModelService.SwapPlayerModel(
+                targetHash,
+                preserveWeapons: true,
+                requestSyncIfNeeded: false,
+                onNewPedReady: newPed =>
                 {
-                    savedVeh = v;
-                    int cap = Math.Max(v.PassengerCapacity, 4);
-                    for (int s = -1; s < cap; s++)
+                    if (_profile.Enabled && IsFreemodeModel(newPed.Model.Hash))
                     {
-                        if (Function.Call<int>(Hash.GET_PED_IN_VEHICLE_SEAT, v.Handle, s) == oldPed.Handle)
-                        {
-                            savedSeat = s;
-                            break;
-                        }
+                        ApplyFreemodeAppearanceToPed(newPed, _profile, true);
+                        _lastLocalAppliedPedHandle = newPed.Handle;
+                        _lastLocalAppliedProfileHash = ComputeProfileHash(_profile.Serialize());
+                        _lastLocalAppliedModelHash = newPed.Model.Hash;
                     }
-                    if (savedSeat < -1) savedSeat = -1;
-                }
-            }
-
-            // Snapshot owned weapons & ammo
-            List<SavedWeapon> savedWeapons = SnapshotWeapons(oldPed);
-            uint selectedWeapon = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, oldPed.Handle);
-
-            // Perform model swap
-            Function.Call(Hash.SET_PLAYER_MODEL, Game.Player.Handle, targetHash);
-            Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, targetHash);
-
-            Ped newPed = Game.Player.Character;
-            if (newPed == null || !newPed.Exists()) return;
-
-            // Immediately set default component variation & Freemode blend so ped is NEVER invisible/checkerboarded!
-            Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, newPed.Handle);
-            if (_profile.Enabled && IsFreemodeModel(newPed.Model.Hash))
-            {
-                ApplyFreemodeAppearanceToPed(newPed, _profile, true);
-                _lastLocalAppliedPedHandle = newPed.Handle;
-                _lastLocalAppliedProfileHash = ComputeProfileHash(_profile.Serialize());
-                _lastLocalAppliedModelHash = newPed.Model.Hash;
-            }
-            UpdateSharedFreemodeFlags();
-
-            // Restore health & armor
-            int maxH = Function.Call<int>(Hash.GET_PED_MAX_HEALTH, newPed.Handle);
-            if (maxH < 100) maxH = 200;
-            int targetHealth = Clamp(savedHealth, 100, maxH);
-            Function.Call(Hash.SET_ENTITY_HEALTH, newPed.Handle, targetHealth, 0);
-            Function.Call(Hash.SET_PED_ARMOUR, newPed.Handle, Clamp(savedArmor, 0, 100));
-
-            // Restore weapons, ammo, tints & attachments (suppressors, scopes, flashlights, extended mags, grips)
-            for (int i = 0; i < savedWeapons.Count; i++)
-            {
-                SavedWeapon sw = savedWeapons[i];
-                Function.Call(Hash.GIVE_WEAPON_TO_PED, newPed.Handle, sw.Hash, sw.Ammo, false, false);
-                Function.Call(Hash.SET_PED_AMMO, newPed.Handle, sw.Hash, sw.Ammo);
-                if (sw.Tint > 0)
-                {
-                    Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, newPed.Handle, sw.Hash, sw.Tint);
-                }
-                if (sw.Components != null)
-                {
-                    for (int c = 0; c < sw.Components.Count; c++)
-                    {
-                        Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, newPed.Handle, sw.Hash, sw.Components[c]);
-                    }
-                }
-            }
-            if (selectedWeapon != 0 && Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, newPed.Handle, selectedWeapon, false))
-            {
-                Function.Call(Hash.SET_CURRENT_PED_WEAPON, newPed.Handle, selectedWeapon, true);
-            }
-
-            // Restore vehicle seat
-            if (savedVeh != null && savedVeh.Exists() && savedSeat >= -1)
-            {
-                Function.Call(Hash.SET_PED_INTO_VEHICLE, newPed.Handle, savedVeh.Handle, savedSeat);
-            }
-        }
-
-        private static List<SavedWeapon> SnapshotWeapons(Ped ped)
-        {
-            List<SavedWeapon> list = new List<SavedWeapon>();
-            if (ped == null || !ped.Exists()) return list;
-
-            if (_allWeaponsCache == null)
-            {
-                Array rawVals = Enum.GetValues(typeof(WeaponHash));
-                List<WeaponHash> filtered = new List<WeaponHash>(rawVals.Length);
-                for (int i = 0; i < rawVals.Length; i++)
-                {
-                    WeaponHash wh = (WeaponHash)rawVals.GetValue(i);
-                    if (wh == WeaponHash.Unarmed) continue;
-                    filtered.Add(wh);
-                }
-                _allWeaponsCache = filtered.ToArray();
-            }
-
-            if (_allWeaponComponentsCache == null)
-            {
-                try
-                {
-                    Array compVals = Enum.GetValues(typeof(WeaponComponentHash));
-                    List<uint> comps = new List<uint>(compVals.Length);
-                    for (int i = 0; i < compVals.Length; i++)
-                    {
-                        uint ch = unchecked((uint)(WeaponComponentHash)compVals.GetValue(i));
-                        if (ch == 0 || ch == unchecked((uint)WeaponComponentHash.Invalid)) continue;
-                        comps.Add(ch);
-                    }
-                    _allWeaponComponentsCache = comps.ToArray();
-                }
-                catch
-                {
-                    _allWeaponComponentsCache = new uint[0];
-                }
-            }
-
-            int h = ped.Handle;
-            for (int i = 0; i < _allWeaponsCache.Length; i++)
-            {
-                uint wh = unchecked((uint)_allWeaponsCache[i]);
-                if (Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, h, wh, false))
-                {
-                    int ammo = Function.Call<int>(Hash.GET_AMMO_IN_PED_WEAPON, h, wh);
-                    int tint = Function.Call<int>(Hash.GET_PED_WEAPON_TINT_INDEX, h, wh);
-                    List<uint> ownedComps = null;
-                    for (int c = 0; c < _allWeaponComponentsCache.Length; c++)
-                    {
-                        uint ch = _allWeaponComponentsCache[c];
-                        if (Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON_COMPONENT, h, wh, ch))
-                        {
-                            if (ownedComps == null) ownedComps = new List<uint>(4);
-                            ownedComps.Add(ch);
-                        }
-                    }
-
-                    SavedWeapon sw;
-                    sw.Hash = wh;
-                    sw.Ammo = Math.Max(0, ammo);
-                    sw.Tint = tint;
-                    sw.Components = ownedComps;
-                    list.Add(sw);
-                }
-            }
-            return list;
-        }
-
-        private static string SerializeWeaponsFromPed(Ped ped)
-        {
-            List<SavedWeapon> list = SnapshotWeapons(ped);
-            if (list == null || list.Count == 0) return "";
-            StringBuilder sb = new StringBuilder(list.Count * 28);
-            for (int i = 0; i < list.Count; i++)
-            {
-                SavedWeapon sw = list[i];
-                if (i > 0) sb.Append('|');
-                sb.Append(sw.Hash.ToString(CultureInfo.InvariantCulture));
-                sb.Append(':').Append(sw.Ammo.ToString(CultureInfo.InvariantCulture));
-                sb.Append(':').Append(sw.Tint.ToString(CultureInfo.InvariantCulture));
-                sb.Append(':');
-                if (sw.Components != null)
-                {
-                    for (int c = 0; c < sw.Components.Count; c++)
-                    {
-                        if (c > 0) sb.Append('.');
-                        sb.Append(sw.Components[c].ToString(CultureInfo.InvariantCulture));
-                    }
-                }
-            }
-            return sb.ToString();
-        }
-
-        // Non-destructively merges saved co-op weapons/attachments/tints onto whatever weapons the player brought from their own save
-        private static void MergeWeaponsDataIntoPed(Ped ped, string weaponsData)
-        {
-            if (ped == null || !ped.Exists() || string.IsNullOrEmpty(weaponsData)) return;
-            int h = ped.Handle;
-            string[] entries = weaponsData.Split('|');
-            for (int i = 0; i < entries.Length; i++)
-            {
-                string[] f = entries[i].Split(':');
-                if (f.Length < 3) continue;
-                uint wh;
-                int ammo, tint;
-                if (!uint.TryParse(f[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out wh) || wh == 0) continue;
-                if (!int.TryParse(f[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out ammo)) ammo = 120;
-                if (!int.TryParse(f[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out tint)) tint = 0;
-
-                if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, h, wh, false))
-                {
-                    Function.Call(Hash.GIVE_WEAPON_TO_PED, h, wh, Math.Max(0, ammo), false, false);
-                }
-                else
-                {
-                    int curAmmo = Function.Call<int>(Hash.GET_AMMO_IN_PED_WEAPON, h, wh);
-                    if (ammo > curAmmo)
-                    {
-                        Function.Call(Hash.SET_PED_AMMO, h, wh, ammo);
-                    }
-                }
-                if (tint > 0)
-                {
-                    Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, h, wh, tint);
-                }
-                if (f.Length >= 4 && !string.IsNullOrEmpty(f[3]))
-                {
-                    string[] compParts = f[3].Split('.');
-                    for (int c = 0; c < compParts.Length; c++)
-                    {
-                        uint ch;
-                        if (uint.TryParse(compParts[c], NumberStyles.Integer, CultureInfo.InvariantCulture, out ch) && ch != 0)
-                        {
-                            if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON_COMPONENT, h, wh, ch))
-                            {
-                                Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, h, wh, ch);
-                            }
-                        }
-                    }
-                }
-            }
+                    UpdateSharedFreemodeFlags();
+                });
         }
 
         private void RememberCurrentStoryPed()

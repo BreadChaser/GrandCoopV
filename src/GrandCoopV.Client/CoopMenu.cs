@@ -537,6 +537,27 @@ namespace StoryCoopSync
                         _partnerSaveGuard.UpdateAuthoritativeWalletBalance(walletBal);
                     return;
 
+                case "WALLET_SPEND_OK":
+                    if (!_isHost &&
+                        SafeArgs.TryGetInt(args, 1, out int okReqId, 1, 1000000) &&
+                        SafeArgs.TryGetInt(args, 2, out int okBal, 0, int.MaxValue))
+                    {
+                        _partnerSaveGuard.UpdateAuthoritativeWalletBalance(okBal);
+                        _pendingPurchases.ResolveApproved(okReqId);
+                    }
+                    return;
+
+                case "WALLET_SPEND_DENIED":
+                    if (!_isHost &&
+                        SafeArgs.TryGetInt(args, 1, out int denyReqId, 0, 1000000) &&
+                        SafeArgs.TryGetInt(args, 2, out int denyBal, 0, int.MaxValue))
+                    {
+                        _partnerSaveGuard.UpdateAuthoritativeWalletBalance(denyBal);
+                        SafeArgs.TryGetString(args, 3, out string denyReason, 256);
+                        _pendingPurchases.ResolveDenied(denyReqId, string.IsNullOrEmpty(denyReason) ? "Insufficient shared co-op wallet funds." : denyReason);
+                    }
+                    return;
+
                 case "CMD_REJECTED":
                     if (SafeArgs.TryGetString(args, 2, out string rejectReason, 256) && !string.IsNullOrEmpty(rejectReason))
                         Notification.PostTicker("~y~Grand Coop V:~w~ " + rejectReason, false);

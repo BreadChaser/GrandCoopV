@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
 
 namespace GrandCoopV.Core
 {
@@ -45,9 +48,110 @@ namespace GrandCoopV.Core
         public List<WeaponRestoreEntry> WeaponsToRestore { get; set; } = new List<WeaponRestoreEntry>();
     }
 
+    public static class PartnerBaselinePersistence
+    {
+        public static string Serialize(PartnerSaveSnapshot snap)
+        {
+            if (snap == null) return string.Empty;
+            var sb = new StringBuilder(512);
+            sb.Append("v=1\n");
+            sb.Append("model=").Append(snap.OriginalModelHash.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            sb.Append("money=").Append(snap.OriginalMoney.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            if (snap.OriginalWeapons != null)
+            {
+                for (int i = 0; i < snap.OriginalWeapons.Count; i++)
+                {
+                    SavedWeaponEntry w = snap.OriginalWeapons[i];
+                    if (w == null || w.WeaponHash == 0) continue;
+                    sb.Append("w=")
+                      .Append(w.WeaponHash.ToString(CultureInfo.InvariantCulture)).Append(':')
+                      .Append(Math.Max(0, w.Ammo).ToString(CultureInfo.InvariantCulture)).Append(':')
+                      .Append(Math.Max(0, w.TintIndex).ToString(CultureInfo.InvariantCulture)).Append(':');
+                    if (w.Components != null)
+                    {
+                        for (int c = 0; c < w.Components.Count; c++)
+                        {
+                            if (c > 0) sb.Append(',');
+                            sb.Append(w.Components[c].ToString(CultureInfo.InvariantCulture));
+                        }
+                    }
+                    sb.Append('\n');
+                }
+            }
+            return sb.ToString();
+        }
+
+        public static PartnerSaveSnapshot Deserialize(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var snap = new PartnerSaveSnapshot();
+            string[] lines = raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (line.StartsWith("model=", StringComparison.Ordinal))
+                {
+                    if (int.TryParse(line.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out int m))
+                        snap.OriginalModelHash = m;
+                }
+                else if (line.StartsWith("money=", StringComparison.Ordinal))
+                {
+                    if (int.TryParse(line.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out int mon))
+                        snap.OriginalMoney = mon;
+                }
+                else if (line.StartsWith("w=", StringComparison.Ordinal))
+                {
+                    string[] parts = line.Substring(2).Split(':');
+                    if (parts.Length < 3) continue;
+                    if (!uint.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint wh) || wh == 0) continue;
+                    int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ammo);
+                    int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tint);
+                    var comps = new List<uint>();
+                    if (parts.Length >= 4 && !string.IsNullOrEmpty(parts[3]))
+                    {
+                        string[] cParts = parts[3].Split(',');
+                        for (int c = 0; c < cParts.Length; c++)
+                        {
+                            if (uint.TryParse(cParts[c], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint ch) && ch != 0)
+                                comps.Add(ch);
+                        }
+                    }
+                    snap.OriginalWeapons.Add(new SavedWeaponEntry
+                    {
+                        WeaponHash = wh,
+                        Ammo = Math.Max(0, ammo),
+                        TintIndex = Math.Max(0, tint),
+                        Components = comps
+                    });
+                }
+            }
+            return snap;
+        }
+
+        public static void SaveToFile(string path, PartnerSaveSnapshot snap)
+        {
+            if (string.IsNullOrWhiteSpace(path) || snap == null) return;
+            ProfileStorage.WriteTextAtomically(path, Serialize(snap));
+        }
+
+        public static PartnerSaveSnapshot LoadFromFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+            return Deserialize(File.ReadAllText(path, Encoding.UTF8));
+        }
+
+        public static void DeleteFile(string path)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
     public static class PartnerInventoryDiff
     {
-        // Pure diff between the Partner's pre-session baseline and their current inventory.
+        // Pure diff between the Partner's pre-session baseline and the ped's post-swap inventory.
         // Never instructs a wholesale RemoveAll(); only removes weapons and attachments added during co-op.
         public static WeaponRestorePlan ComputeRestorePlan(
             PartnerSaveSnapshot baseline,
@@ -138,13 +242,23 @@ namespace GrandCoopV.Core
     public interface IPartnerSaveBackend
     {
         PartnerSaveSnapshot CaptureCurrentState();
+        bool RestoreOriginalModelIfNeeded(int targetModelHash);
         void ApplyRestorePlan(PartnerSaveSnapshot baseline, WeaponRestorePlan plan);
         void GrantCoopWeapon(uint weaponHash, int ammo);
     }
 
-    // Single owner of Partner session inventory, wallet balance view, and non-destructive restore.
+    // Single owner of Partner session inventory, crash-recovery baseline persistence, and non-destructive restore.
     public sealed class PartnerSaveGuard
     {
+        private readonly string _baselineFilePath;
+        private readonly Action<string> _onWarning;
+
+        public PartnerSaveGuard(string baselineFilePath = null, Action<string> onWarning = null)
+        {
+            _baselineFilePath = baselineFilePath;
+            _onWarning = onWarning;
+        }
+
         public PartnerSaveSnapshot ActiveSnapshot { get; private set; }
         public bool IsPartnerActive => ActiveSnapshot != null;
         public int CoopWalletCash { get; private set; } = -1;
@@ -152,7 +266,17 @@ namespace GrandCoopV.Core
         public void EnterPartnerSession(IPartnerSaveBackend backend)
         {
             if (ActiveSnapshot != null || backend == null) return;
+
+            // Recover persisted pre-session baseline if a previous session crashed or hot-reloaded mid-session
+            PartnerSaveSnapshot recovered = TryLoadPersistedBaseline();
+            if (recovered != null)
+            {
+                ActiveSnapshot = recovered;
+                return;
+            }
+
             ActiveSnapshot = backend.CaptureCurrentState();
+            TrySavePersistedBaseline(ActiveSnapshot);
         }
 
         public void UpdateAuthoritativeWalletBalance(int balance)
@@ -161,17 +285,6 @@ namespace GrandCoopV.Core
             {
                 CoopWalletCash = balance;
             }
-        }
-
-        public bool TrySpendCoopCash(int price)
-        {
-            if (price <= 0) return true;
-            if (CoopWalletCash >= price)
-            {
-                CoopWalletCash -= price;
-                return true;
-            }
-            return false;
         }
 
         public void GrantSessionWeapon(IPartnerSaveBackend backend, uint weaponHash, int ammo)
@@ -187,11 +300,59 @@ namespace GrandCoopV.Core
             ActiveSnapshot = null;
             CoopWalletCash = -1;
 
-            if (skipRestore || backend == null) return;
+            if (skipRestore || backend == null)
+            {
+                // Keep persisted baseline on disk across dev hot-reload so the next instance recovers the true baseline!
+                return;
+            }
 
-            PartnerSaveSnapshot current = backend.CaptureCurrentState();
-            WeaponRestorePlan plan = PartnerInventoryDiff.ComputeRestorePlan(snap, current?.OriginalWeapons);
+            // CRITICAL ORDER: Swap model FIRST (SET_PLAYER_MODEL clears ped weapons in GTA V),
+            // THEN capture the post-swap ped's actual inventory, THEN apply the diff!
+            backend.RestoreOriginalModelIfNeeded(snap.OriginalModelHash);
+            PartnerSaveSnapshot postSwapState = backend.CaptureCurrentState();
+            WeaponRestorePlan plan = PartnerInventoryDiff.ComputeRestorePlan(snap, postSwapState?.OriginalWeapons);
             backend.ApplyRestorePlan(snap, plan);
+            TryDeletePersistedBaseline();
+        }
+
+        private PartnerSaveSnapshot TryLoadPersistedBaseline()
+        {
+            if (string.IsNullOrWhiteSpace(_baselineFilePath)) return null;
+            try
+            {
+                return PartnerBaselinePersistence.LoadFromFile(_baselineFilePath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _onWarning?.Invoke("Failed loading Partner baseline: " + ex.Message);
+                return null;
+            }
+        }
+
+        private void TrySavePersistedBaseline(PartnerSaveSnapshot snap)
+        {
+            if (string.IsNullOrWhiteSpace(_baselineFilePath) || snap == null) return;
+            try
+            {
+                PartnerBaselinePersistence.SaveToFile(_baselineFilePath, snap);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _onWarning?.Invoke("Failed saving Partner baseline: " + ex.Message);
+            }
+        }
+
+        private void TryDeletePersistedBaseline()
+        {
+            if (string.IsNullOrWhiteSpace(_baselineFilePath)) return;
+            try
+            {
+                PartnerBaselinePersistence.DeleteFile(_baselineFilePath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _onWarning?.Invoke("Failed deleting Partner baseline: " + ex.Message);
+            }
         }
     }
 }

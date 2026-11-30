@@ -289,8 +289,26 @@ namespace StoryCoopSync
         }
 
         internal static StoryCoopSyncClient ActiveInstance;
-        private readonly PartnerSaveGuard _partnerSaveGuard = new PartnerSaveGuard();
+        private readonly PartnerSaveGuard _partnerSaveGuard = new PartnerSaveGuard(
+            BuildPartnerBaselinePath(),
+            msg => CoopLog.Warning(msg));
         private readonly GtaPartnerSaveBackend _partnerSaveBackend = new GtaPartnerSaveBackend();
+        private readonly PendingPurchaseTracker _pendingPurchases = new PendingPurchaseTracker(timeoutSeconds: 8);
+
+        private static string BuildPartnerBaselinePath()
+        {
+            try
+            {
+                string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(root)) root = System.IO.Path.GetTempPath();
+                return System.IO.Path.Combine(root, "GrandCoopV", "partner-baseline.dat");
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("PartnerBaselinePath", ex);
+                return null;
+            }
+        }
 
         internal static int SyncedCoopCash
         {
@@ -301,18 +319,29 @@ namespace StoryCoopSync
             }
         }
 
-        internal static bool TrySpendPartnerCoopCash(int price)
+        // Requests server approval before delivering any Partner shop item.
+        // Items are granted exclusively inside onApproved after WALLET_SPEND_OK returns.
+        internal static void RequestPartnerShopPurchase(int price, Action onApproved, Action<string> onDenied)
         {
+            if (price <= 0)
+            {
+                onApproved?.Invoke();
+                return;
+            }
             StoryCoopSyncClient inst = ActiveInstance;
-            if (inst == null || !inst._partnerSaveGuard.TrySpendCoopCash(price))
+            if (inst == null || !inst._running)
             {
-                return false;
+                onDenied?.Invoke("Not connected to Grand Coop V session.");
+                return;
             }
-            if (price > 0)
+            int knownBalance = inst._partnerSaveGuard.CoopWalletCash;
+            if (knownBalance >= 0 && knownBalance < price)
             {
-                API.SendCustomEvent(EVT_COOP_CMD, "WALLET_SPEND", price);
+                onDenied?.Invoke("Have $" + knownBalance + " / Need $" + price);
+                return;
             }
-            return true;
+            int reqId = inst._pendingPurchases.Register(price, onApproved, onDenied, DateTime.UtcNow);
+            API.SendCustomEvent(EVT_COOP_CMD, "WALLET_SPEND", reqId, price);
         }
 
         internal static Ped ResolveRemotePlayerPed(int playerId)
@@ -2247,32 +2276,27 @@ namespace StoryCoopSync
         // ============================================================
         private void OnHostStateReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 9) return;
-            if (!SafeArgs.TryGetInt(e.Args, 0, out int hostWanted, 0, 5)) return;
-            if (!SafeArgs.TryGetInt(e.Args, 1, out int hostMoney, -1, int.MaxValue)) return;
-            if (!SafeArgs.TryGetInt(e.Args, 2, out int hostWeapon)) return;
-            if (!SafeArgs.TryGetInt(e.Args, 3, out int hostAmmo, 0, 999999)) return;
-            if (!SafeArgs.TryGetBool(e.Args, 4, out bool hasObj)) return;
-            if (!SafeArgs.TryGetFloat(e.Args, 5, out float ox)) return;
-            if (!SafeArgs.TryGetFloat(e.Args, 6, out float oy)) return;
-            if (!SafeArgs.TryGetFloat(e.Args, 7, out float oz)) return;
-            if (!SafeArgs.TryGetBool(e.Args, 8, out bool hostMission)) return;
-
-            int hostArmor = -1;
-            SafeArgs.TryGetInt(e.Args, 9, out hostArmor, -1, 200);
-            bool hostCutscene = false;
-            SafeArgs.TryGetBool(e.Args, 10, out hostCutscene);
-            SafeArgs.TryGetString(e.Args, 11, out string encodedBlips, 4096);
-            SafeArgs.TryGetString(e.Args, 12, out string encodedDoors, 4096);
-            float hx = 0f, hy = 0f, hz = 0f;
-            bool hasHostPos = SafeArgs.TryGetFloat(e.Args, 13, out hx) &&
-                              SafeArgs.TryGetFloat(e.Args, 14, out hy) &&
-                              SafeArgs.TryGetFloat(e.Args, 15, out hz);
-            int hostMaxWanted = 5;
-            if (!SafeArgs.TryGetInt(e.Args, 16, out hostMaxWanted, 0, 5)) hostMaxWanted = 5;
-            int hostHpPct = 100;
-            if (!SafeArgs.TryGetInt(e.Args, 17, out hostHpPct, 0, 100)) hostHpPct = 100;
-            SafeArgs.TryGetString(e.Args, 18, out string hostObjHint, 256);
+            if (!_running || !HostStateMessage.TryDecode(e?.Args, out HostStateMessage msg)) return;
+            int hostWanted = msg.Wanted;
+            int hostMoney = msg.Money;
+            int hostWeapon = msg.WeaponHash;
+            int hostAmmo = msg.Ammo;
+            bool hasObj = msg.HasObjective;
+            float ox = msg.ObjX;
+            float oy = msg.ObjY;
+            float oz = msg.ObjZ;
+            bool hostMission = msg.InMission;
+            int hostArmor = msg.Armor;
+            bool hostCutscene = msg.InCutscene;
+            string encodedBlips = msg.EncodedBlips;
+            string encodedDoors = msg.EncodedDoors;
+            bool hasHostPos = msg.HasHostPos;
+            float hx = msg.HostX;
+            float hy = msg.HostY;
+            float hz = msg.HostZ;
+            int hostMaxWanted = msg.MaxWanted;
+            int hostHpPct = msg.HpPct;
+            string hostObjHint = msg.ObjHint;
 
             API.QueueAction(() =>
             {
@@ -3532,8 +3556,7 @@ namespace StoryCoopSync
             int maxWanted = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
             int hpPct = Math.Max(0, Math.Min(100, (int)(((me.Health - 100f) / Math.Max(1f, me.MaxHealth - 100f)) * 100f)));
 
-            API.SendCustomEvent(
-                EVT_HOST_STATE,
+            var hostMsg = new HostStateMessage(
                 wanted,
                 money,
                 weaponHash,
@@ -3547,6 +3570,7 @@ namespace StoryCoopSync
                 inCutscene,
                 blipsSb.ToString(),
                 encodedDoors,
+                true,
                 hostPos.X,
                 hostPos.Y,
                 hostPos.Z,
@@ -3554,6 +3578,7 @@ namespace StoryCoopSync
                 hpPct,
                 objHint
             );
+            API.SendCustomEvent(EVT_HOST_STATE, hostMsg.Encode());
         }
 
         private void CheckMissionVehicles(Ped me, HashSet<int> remotePlayerHandles)

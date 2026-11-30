@@ -295,4 +295,154 @@ namespace GrandCoopV.Protocol
 
         public object[] Encode() => new object[] { SenderId, ProfileData };
     }
+
+    public readonly struct HostStateMessage
+    {
+        public int Wanted { get; }
+        public int Money { get; }
+        public int WeaponHash { get; }
+        public int Ammo { get; }
+        public bool HasObjective { get; }
+        public float ObjX { get; }
+        public float ObjY { get; }
+        public float ObjZ { get; }
+        public bool InMission { get; }
+        public int Armor { get; }
+        public bool InCutscene { get; }
+        public string EncodedBlips { get; }
+        public string EncodedDoors { get; }
+        public bool HasHostPos { get; }
+        public float HostX { get; }
+        public float HostY { get; }
+        public float HostZ { get; }
+        public int MaxWanted { get; }
+        public int HpPct { get; }
+        public string ObjHint { get; }
+
+        public HostStateMessage(
+            int wanted, int money, int weaponHash, int ammo,
+            bool hasObjective, float objX, float objY, float objZ,
+            bool inMission, int armor, bool inCutscene,
+            string encodedBlips, string encodedDoors,
+            bool hasHostPos, float hostX, float hostY, float hostZ,
+            int maxWanted, int hpPct, string objHint)
+        {
+            Wanted = wanted;
+            Money = money;
+            WeaponHash = weaponHash;
+            Ammo = ammo;
+            HasObjective = hasObjective;
+            ObjX = objX;
+            ObjY = objY;
+            ObjZ = objZ;
+            InMission = inMission;
+            Armor = armor;
+            InCutscene = inCutscene;
+            EncodedBlips = encodedBlips ?? string.Empty;
+            EncodedDoors = encodedDoors ?? string.Empty;
+            HasHostPos = hasHostPos;
+            HostX = hostX;
+            HostY = hostY;
+            HostZ = hostZ;
+            MaxWanted = maxWanted;
+            HpPct = hpPct;
+            ObjHint = objHint ?? string.Empty;
+        }
+
+        public static bool TryDecode(object[] args, out HostStateMessage message)
+        {
+            message = default;
+            if (args == null || args.Length < 9) return false;
+            if (!SafeArgs.TryGetInt(args, 0, out int wanted, 0, 5)) return false;
+            if (!SafeArgs.TryGetInt(args, 1, out int money, -1, int.MaxValue)) return false;
+            if (!SafeArgs.TryGetInt(args, 2, out int weaponHash)) return false;
+            if (!SafeArgs.TryGetInt(args, 3, out int ammo, 0, 999999)) return false;
+            if (!SafeArgs.TryGetBool(args, 4, out bool hasObj)) return false;
+            if (!SafeArgs.TryGetFloat(args, 5, out float ox)) return false;
+            if (!SafeArgs.TryGetFloat(args, 6, out float oy)) return false;
+            if (!SafeArgs.TryGetFloat(args, 7, out float oz)) return false;
+            if (!SafeArgs.TryGetBool(args, 8, out bool inMission)) return false;
+
+            int armor = SafeArgs.TryGetInt(args, 9, out int a, -1, 200) ? a : -1;
+            SafeArgs.TryGetBool(args, 10, out bool inCutscene);
+            SafeArgs.TryGetString(args, 11, out string blips, 4096);
+            SafeArgs.TryGetString(args, 12, out string doors, 4096);
+
+            float hx = 0f, hy = 0f, hz = 0f;
+            bool hasHostPos = SafeArgs.TryGetFloat(args, 13, out hx) &&
+                              SafeArgs.TryGetFloat(args, 14, out hy) &&
+                              SafeArgs.TryGetFloat(args, 15, out hz);
+            int maxWanted = SafeArgs.TryGetInt(args, 16, out int mw, 0, 5) ? mw : 5;
+            int hpPct = SafeArgs.TryGetInt(args, 17, out int hp, 0, 100) ? hp : 100;
+            SafeArgs.TryGetString(args, 18, out string objHint, 256);
+
+            message = new HostStateMessage(
+                wanted, money, weaponHash, ammo,
+                hasObj, ox, oy, oz,
+                inMission, armor, inCutscene,
+                blips, doors,
+                hasHostPos, hx, hy, hz,
+                maxWanted, hpPct, objHint);
+            return true;
+        }
+
+        public object[] Encode() => new object[]
+        {
+            Wanted, Money, WeaponHash, Ammo,
+            HasObjective, ObjX, ObjY, ObjZ,
+            InMission, Armor, InCutscene,
+            EncodedBlips, EncodedDoors,
+            HostX, HostY, HostZ,
+            MaxWanted, HpPct, ObjHint
+        };
+    }
+
+    public readonly struct DialogueStartMessage
+    {
+        public string BlockName { get; }
+        public string RootName { get; }
+        public string LineName { get; }
+        public string SubtitleText { get; }
+
+        public DialogueStartMessage(string blockName, string rootName, string lineName, string subtitleText)
+        {
+            BlockName = blockName ?? string.Empty;
+            RootName = rootName ?? string.Empty;
+            LineName = lineName ?? string.Empty;
+            SubtitleText = subtitleText ?? string.Empty;
+        }
+
+        public static bool TryDecode(object[] args, out DialogueStartMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetString(args, 0, out string block, 128)) return false;
+            if (!SafeArgs.TryGetString(args, 1, out string root, 128)) return false;
+            if (!SafeArgs.TryGetString(args, 2, out string line, 128)) return false;
+            SafeArgs.TryGetString(args, 3, out string sub, 512);
+            message = new DialogueStartMessage(block, root, line, sub);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { BlockName, RootName, LineName, SubtitleText };
+    }
+
+    public readonly struct CutsceneStartMessage
+    {
+        public string CutsceneName { get; }
+
+        public CutsceneStartMessage(string cutsceneName)
+        {
+            CutsceneName = cutsceneName ?? string.Empty;
+        }
+
+        public static bool TryDecode(object[] args, out CutsceneStartMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetString(args, 0, out string name, 128) || string.IsNullOrWhiteSpace(name)) return false;
+            message = new CutsceneStartMessage(name);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { CutsceneName };
+    }
 }

@@ -276,8 +276,29 @@ namespace StoryCoopSync
             }
         }
 #else
+        private static readonly string CachedReleaseBuildHash = ComputeReleaseAssemblyHash();
+
+        private static string ComputeReleaseAssemblyHash()
+        {
+            try
+            {
+                var asm = typeof(StoryCoopSyncClient).Assembly;
+                string loc = asm.Location;
+                if (!string.IsNullOrEmpty(loc) && System.IO.File.Exists(loc))
+                {
+                    return ChunkReassembler.ComputeFullSha256Upper(System.IO.File.ReadAllBytes(loc));
+                }
+                return HashHelper.ComputeSha256Hex(asm.ManifestModule.ModuleVersionId.ToByteArray(), byteCount: 32, upperCase: true);
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("ReleaseBuildHash", ex);
+                return string.Empty;
+            }
+        }
+
         private bool IsSuperseded() => false;
-        private static string GetLoadedClientHash() => string.Empty;
+        private static string GetLoadedClientHash() => CachedReleaseBuildHash;
 #endif
     }
 }

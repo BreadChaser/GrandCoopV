@@ -584,15 +584,22 @@ namespace StoryCoopSync
 
         private void OnHostState(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e?.Client) || e.Args == null || e.Args.Length < 9) return;
+            if (!IsHostClient(e?.Client)) return;
+            if (!HostStateMessage.TryDecode(e.Args, out HostStateMessage msg))
+            {
+                Logger?.Warning($"[GrandCoopV] Dropped malformed HostState from '{e.Client.Username}'");
+                return;
+            }
+
+            object[] encoded = msg.Encode();
             bool walletChanged = false;
             int walletBalance = -1;
             lock (_hostLock)
             {
-                _lastHostState = e.Args;
-                if (SafeArgs.TryGetInt(e.Args, 2, out int hostMoney, 0, int.MaxValue))
+                _lastHostState = encoded;
+                if (msg.Money >= 0)
                 {
-                    walletChanged = _walletEngine.SyncHostBalance(hostMoney);
+                    walletChanged = _walletEngine.SyncHostBalance(msg.Money);
                     walletBalance = _walletEngine.CurrentBalance;
                 }
             }
@@ -600,7 +607,7 @@ namespace StoryCoopSync
             var partners = GetPartners();
             if (partners.Count > 0)
             {
-                API.SendCustomEvent(partners, CoopEvents.HostState, e.Args);
+                API.SendCustomEvent(partners, CoopEvents.HostState, encoded);
                 if (walletChanged && walletBalance >= 0)
                 {
                     API.SendCustomEvent(partners, CoopEvents.CoopCmd, "WALLET_SYNC", walletBalance);
@@ -610,20 +617,21 @@ namespace StoryCoopSync
 
         private void OnBuddyWanted(CustomEventReceivedArgs e)
         {
-            if (e?.Client == null || IsHostClient(e.Client) || e.Args == null || e.Args.Length < 1) return;
-            if (!SafeArgs.TryGetInt(e.Args, 0, out int wanted, 0, 5)) return;
+            if (e?.Client == null || IsHostClient(e.Client)) return;
+            if (!BuddyWantedMessage.TryDecode(e.Args, out BuddyWantedMessage msg)) return;
 
             long? hostId;
             lock (_hostLock) { hostId = _hostElection.CurrentHostId; }
             Client host = hostId.HasValue ? FindClientById(hostId.Value) : null;
-            host?.SendCustomEvent(CoopEvents.BuddyWanted, wanted);
+            host?.SendCustomEvent(CoopEvents.BuddyWanted, msg.Encode());
         }
 
         private void OnDialogueStart(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e?.Client) || e.Args == null || e.Args.Length < 3) return;
+            if (!IsHostClient(e?.Client)) return;
+            if (!DialogueStartMessage.TryDecode(e.Args, out DialogueStartMessage msg)) return;
             var partners = GetPartners();
-            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.DialogueStart, e.Args);
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.DialogueStart, msg.Encode());
         }
 
         private void OnDialogueStop(CustomEventReceivedArgs e)
@@ -635,10 +643,10 @@ namespace StoryCoopSync
 
         private void OnCutsceneStart(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e?.Client) || !SafeArgs.TryGetString(e.Args, 0, out string cname, 128)) return;
-            Logger?.Info($"[GrandCoopV] Cutscene sync -> '{cname}'");
+            if (!IsHostClient(e?.Client) || !CutsceneStartMessage.TryDecode(e.Args, out CutsceneStartMessage msg)) return;
+            Logger?.Info($"[GrandCoopV] Cutscene sync -> '{msg.CutsceneName}'");
             var partners = GetPartners();
-            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.CutsceneStart, cname);
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.CutsceneStart, msg.Encode());
         }
 
         private void OnCutsceneStop(CustomEventReceivedArgs e)
@@ -647,8 +655,9 @@ namespace StoryCoopSync
             var partners = GetPartners();
             if (partners.Count == 0) return;
 
-            if (e.Args != null && e.Args.Length > 0)
-                API.SendCustomEvent(partners, CoopEvents.CutsceneStop, e.Args);
+            CutsceneStopMessage msg = CutsceneStopMessage.Decode(e.Args);
+            if (msg.HasCoords)
+                API.SendCustomEvent(partners, CoopEvents.CutsceneStop, msg.X, msg.Y, msg.Z, msg.HostInVehicle, msg.HostVehSyncId, msg.FreeSeatIdx);
             else
                 API.SendCustomEvent(partners, CoopEvents.CutsceneStop);
         }
@@ -672,8 +681,9 @@ namespace StoryCoopSync
             if (clientProtoVer > 0 && clientProtoVer != CoopVersion.ProtocolVersion)
             {
                 Logger?.Warning(
-                    $"[GrandCoopV] Protocol mismatch from '{e.Client.Username}': client proto={clientProtoVer}, server proto={CoopVersion.ProtocolVersion} (v{CoopVersion.DisplayVersion})");
+                    $"[GrandCoopV] Rejected mismatched client '{e.Client.Username}': client proto={clientProtoVer}, server proto={CoopVersion.ProtocolVersion} (v{CoopVersion.DisplayVersion})");
                 e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROTOCOL_MISMATCH", CoopVersion.ProtocolVersion, clientProtoVer);
+                return;
             }
 
             AssignRoleAndSync(e.Client, "Client HELLO", clientProtoVer, clientHash);
@@ -709,11 +719,13 @@ namespace StoryCoopSync
 
         private void OnWorldState(CustomEventReceivedArgs e)
         {
-            if (!IsHostClient(e?.Client) || e.Args == null || e.Args.Length < 2) return;
-            lock (_hostLock) { _lastWorldState = e.Args; }
+            if (!IsHostClient(e?.Client)) return;
+            if (!WorldStateMessage.TryDecode(e.Args, out WorldStateMessage msg)) return;
+            object[] encoded = msg.Encode();
+            lock (_hostLock) { _lastWorldState = encoded; }
 
             var partners = GetPartners();
-            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.WorldState, e.Args);
+            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.WorldState, encoded);
         }
 
         private void OnMeleeSwing(CustomEventReceivedArgs e)
@@ -798,11 +810,23 @@ namespace StoryCoopSync
             {
                 if (cmd == "WALLET_SPEND")
                 {
-                    if (!SafeArgs.TryGetInt(e.Args, 1, out int price, 1, 50000000))
+                    int requestId = 0;
+                    int price;
+                    if (e.Args.Length >= 3)
+                    {
+                        if (!SafeArgs.TryGetInt(e.Args, 1, out requestId, 1, 1000000) ||
+                            !SafeArgs.TryGetInt(e.Args, 2, out price, 1, 50000000))
+                        {
+                            e.Client.SendCustomEvent(CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId, Math.Max(0, _walletEngine.CurrentBalance), "Invalid purchase request.");
+                            return;
+                        }
+                    }
+                    else if (!SafeArgs.TryGetInt(e.Args, 1, out price, 1, 50000000))
                     {
                         e.Client.SendCustomEvent(CoopEvents.CoopCmd, "CMD_REJECTED", cmd, "Invalid purchase amount.");
                         return;
                     }
+
                     bool ok;
                     int balance;
                     lock (_hostLock)
@@ -811,10 +835,11 @@ namespace StoryCoopSync
                     }
                     if (!ok)
                     {
+                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId, balance, "Insufficient shared co-op wallet funds.");
                         e.Client.SendCustomEvent(CoopEvents.CoopCmd, "WALLET_SYNC", balance);
-                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "CMD_REJECTED", cmd, "Insufficient shared co-op wallet funds.");
                         return;
                     }
+                    e.Client.SendCustomEvent(CoopEvents.CoopCmd, "WALLET_SPEND_OK", requestId, balance);
                     var partners = GetPartners();
                     if (partners.Count > 0)
                     {
@@ -924,16 +949,21 @@ namespace StoryCoopSync
             }
         }
 
-        private static void EnforceSnapshotRetention(string snapDir)
+        private void EnforceSnapshotRetention(string snapDir)
         {
             var files = new DirectoryInfo(snapDir).GetFiles()
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToArray();
             for (int i = MaxStoredSnapshotFiles; i < files.Length; i++)
             {
-                try { files[i].Delete(); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                try
+                {
+                    files[i].Delete();
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Logger?.Warning($"[GrandCoopV] Could not prune old snapshot '{files[i].Name}': {ex.Message}");
+                }
             }
         }
     }

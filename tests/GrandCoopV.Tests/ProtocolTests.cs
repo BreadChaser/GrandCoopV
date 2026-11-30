@@ -133,6 +133,31 @@ namespace GrandCoopV.Tests
             Assert.True(CharSyncMessage.TryDecode(charSync.Encode(), out CharSyncMessage decChar));
             Assert.Equal(12, decChar.SenderId);
             Assert.Equal("v=2;en=1;g=0", decChar.ProfileData);
+
+            // HostStateMessage preserves Money distinct from WeaponHash across Encode -> Decode
+            var hostState = new HostStateMessage(
+                wanted: 3, money: 12345, weaponHash: unchecked((int)0x83BF0278), ammo: 420,
+                hasObjective: true, objX: 100f, objY: 200f, objZ: 30f,
+                inMission: true, armor: 85, inCutscene: false,
+                encodedBlips: "b1", encodedDoors: "d1",
+                hasHostPos: true, hostX: 10f, hostY: 20f, hostZ: 3f,
+                maxWanted: 5, hpPct: 92, objHint: "Airfield");
+            Assert.True(HostStateMessage.TryDecode(hostState.Encode(), out HostStateMessage decHost));
+            Assert.Equal(12345, decHost.Money);
+            Assert.Equal(unchecked((int)0x83BF0278), decHost.WeaponHash);
+            Assert.Equal(3, decHost.Wanted);
+            Assert.Equal("Airfield", decHost.ObjHint);
+            Assert.False(HostStateMessage.TryDecode(new object[] { 0, 1 }, out _));
+
+            var dlg = new DialogueStartMessage("T2AUD", "TRV2_1", "LINE_A", "Get in the plane");
+            Assert.True(DialogueStartMessage.TryDecode(dlg.Encode(), out DialogueStartMessage decDlg));
+            Assert.Equal("T2AUD", decDlg.BlockName);
+            Assert.Equal("Get in the plane", decDlg.SubtitleText);
+
+            var cs = new CutsceneStartMessage("trv2_mcs_8");
+            Assert.True(CutsceneStartMessage.TryDecode(cs.Encode(), out CutsceneStartMessage decCs));
+            Assert.Equal("trv2_mcs_8", decCs.CutsceneName);
+            Assert.False(CutsceneStartMessage.TryDecode(new object[] { "" }, out _));
         }
     }
 }

@@ -97,9 +97,11 @@ namespace GrandCoopV.Tests
                 Directory.CreateDirectory(legacyProfiles);
                 Directory.CreateDirectory(Path.Combine(dataFolder, "profiles"));
 
-                // Seed a legacy config + legacy profile + duplicate slug-only profile inside data/profiles
+                // Seed a legacy config + legacy profile with UTF-8 BOM & mixed-case Username + duplicate slug-only profile
                 File.WriteAllText(Path.Combine(legacyDir, "StoryCoopConfig.json"), "{\"HostUsername\":\"PlayerOne\"}");
-                File.WriteAllText(Path.Combine(legacyProfiles, "player_alpha.json"), "{\"Username\":\"Player_Alpha\",\"Profile\":\"v=2;en=1\"}");
+                File.WriteAllBytes(
+                    Path.Combine(legacyProfiles, "player_alpha.json"),
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes("{\"Username\":\"Player_Alpha\",\"Profile\":\"v=2;en=1;g=0\"}"));
                 File.WriteAllText(Path.Combine(dataFolder, "profiles", "player_beta.json"), "{\"Username\":\"Player_Beta\",\"Profile\":\"v=2;en=1\"}");
 
                 // Both explicit DataFolder and default fallback resolve to Resources/Server/data/GrandCoopV
@@ -206,8 +208,8 @@ namespace GrandCoopV.Tests
             public int ModelHash = unchecked((int)0x9B810FA2);
             public int Money = 4500;
             public int RestoreCalls = 0;
+            public int ModelSwapCalls = 0;
             public int MoneyWriteCalls = 0;
-            public int RemoveAllCalls = 0;
             public List<uint> RemovedWeapons = new List<uint>();
             public List<SavedWeaponEntry> Weapons = new List<SavedWeaponEntry>();
 
@@ -224,6 +226,16 @@ namespace GrandCoopV.Tests
                     OriginalMoney = Money,
                     OriginalWeapons = copy
                 };
+            }
+
+            // Mirrors real GTA V SET_PLAYER_MODEL: replacing the player ped clears its weapon inventory!
+            public bool RestoreOriginalModelIfNeeded(int targetModelHash)
+            {
+                if (targetModelHash == 0 || ModelHash == targetModelHash) return false;
+                ModelSwapCalls++;
+                ModelHash = targetModelHash;
+                Weapons.Clear();
+                return true;
             }
 
             public void GrantCoopWeapon(uint weaponHash, int ammo)
@@ -243,7 +255,6 @@ namespace GrandCoopV.Tests
             public void ApplyRestorePlan(PartnerSaveSnapshot baseline, WeaponRestorePlan plan)
             {
                 RestoreCalls++;
-                ModelHash = baseline.OriginalModelHash;
 
                 for (int i = 0; i < plan.WeaponsToRemove.Count; i++)
                 {
@@ -278,27 +289,37 @@ namespace GrandCoopV.Tests
             }
         }
 
-        private static List<SavedWeaponEntry> BuildEndgame55WeaponFixture()
+        private static List<SavedWeaponEntry> BuildEndgame55RealWeaponFixture()
         {
-            // Synthetic 55-weapon endgame story loadout including base + DLC weapons, tints, and multiple attachments
-            var list = new List<SavedWeaponEntry>(55);
-            uint[] dlcAndBaseHashes = new uint[]
+            // 55 real GTA V base + DLC weapon hashes (melee, pistols, SMGs, shotguns, rifles, MGs, snipers, heavy, throwables)
+            uint[] realHashes = new uint[]
             {
-                0x1B06D571, 0x5EF9FEC4, 0x22D8FE39, 0x99AEEB3B, 0xD205520E, // Pistols + Heavy Pistol (DLC)
-                0xBFD21232, 0xBFEFFF6D, 0x83BF0278, 0xAF113F99, 0xC0A3098D, // SNS Pistol (DLC) + Special Carbine (DLC)
-                0x7F229F94, 0x61012683, 0xC734385A, 0xA89CB99E, 0x0A3D4D34, // Bullpup, Gusenberg, Marksman, Musket, Combat PDW (DLC)
-                0xD8DF3C3C, 0xDD5DF8D9, 0x47757124, 0x63AB0442, 0x13532244  // Knuckle, Machete, Flare Gun, Homing Launcher, MicroSMG
+                0x99B507EA, 0x678B81B1, 0x4E875F73, 0x958A4A8F, 0x84BD7BFD, 0x440E4788, 0xF9E6AA4B, 0xD8DF3C3C, 0xDD5DF8D9, 0x8BB05FD7,
+                0x1B06D571, 0x5EF9FEC4, 0x22D8FE39, 0x99AEEB3B, 0xBFD21232, 0xD205520E, 0xC1B3C3D1, 0x47757124, 0x3656C8C1, 0x83839C4,
+                0x13532244, 0x2BE6766B, 0xEFE7E2DF, 0x0A3D4D34, 0xDB1AA450, 0xBD248B55, 0x1D073A89, 0x7846A318, 0xE284C527, 0x9D61E50F,
+                0xA89CB99E, 0x3AABBBAA, 0xEF951FBB, 0x12E82D3D, 0xBFEFFF6D, 0x83BF0278, 0xAF113F99, 0xC0A3098D, 0x7F229F94, 0x624FE830,
+                0x9D07F764, 0x7FD62962, 0x61012683, 0x05FC3C11, 0x0C472FE2, 0xC734385A, 0xB1CA77B1, 0xA284510B, 0x42BF8A85, 0x7F7497E5,
+                0x63AB0442, 0x93E220BD, 0x2C3731D9, 0x24B17070, 0x34A67B97
             };
-            for (int i = 0; i < 55; i++)
+            // Real GTA V weapon component hashes (clips, flashlights, scopes, suppressors, grips)
+            uint[] realComponents = new uint[]
             {
-                uint hash = i < dlcAndBaseHashes.Length ? dlcAndBaseHashes[i] : (0x50000000u + (uint)i);
+                0xED265A1C, 0x359B7AAE, 0x65EA7EBB, 0xD67B4F2D, 0x9D2FBF29,
+                0x7BC4CDDC, 0xA0D89C42, 0x837445AA, 0xC164F53,  0x91109691
+            };
+
+            var list = new List<SavedWeaponEntry>(realHashes.Length);
+            for (int i = 0; i < realHashes.Length; i++)
+            {
                 var comps = new List<uint>();
-                if (i % 2 == 0) comps.Add(0x40000000u + (uint)(i * 3 + 1));
-                if (i % 3 == 0) comps.Add(0x40000000u + (uint)(i * 3 + 2));
-                if (i % 5 == 0) comps.Add(0x40000000u + (uint)(i * 3 + 3));
+                if (i >= 10 && i < 46)
+                {
+                    comps.Add(realComponents[i % realComponents.Length]);
+                    if (i % 2 == 0) comps.Add(realComponents[(i + 3) % realComponents.Length]);
+                }
                 list.Add(new SavedWeaponEntry
                 {
-                    WeaponHash = hash,
+                    WeaponHash = realHashes[i],
                     Ammo = 100 + i * 17,
                     TintIndex = i % 8,
                     Components = comps
@@ -308,43 +329,27 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void PartnerSaveGuard_PreservesAll55EndgameWeaponsAttachmentsAndTintsWithDiffOnlyRestore()
+        public void PartnerSaveGuard_FreemodeModelSwapDisconnectRestoresAll55RealWeaponsAndAttachments()
         {
             var backend = new RecordingPartnerSaveBackend
             {
-                Weapons = BuildEndgame55WeaponFixture()
+                Weapons = BuildEndgame55RealWeaponFixture()
             };
-            var expectedBaseline = BuildEndgame55WeaponFixture();
+            var expectedBaseline = BuildEndgame55RealWeaponFixture();
             var guard = new PartnerSaveGuard();
 
             guard.EnterPartnerSession(backend);
-            guard.UpdateAuthoritativeWalletBalance(100000);
-            Assert.True(guard.TrySpendCoopCash(250));
-            Assert.Equal(99750, guard.CoopWalletCash);
-            Assert.Equal(4500, backend.Money);
 
-            // Simulate temporary co-op session changes: model swap, 3 new co-op weapons, spent ammo, altered tint & component
+            // Simulate Freemode Partner with ZERO inventory modifications during session
             backend.ModelHash = 0x705E61F2;
-            guard.GrantSessionWeapon(backend, 0xB1CA77B1u, 15);   // RPG added in co-op
-            guard.GrantSessionWeapon(backend, 0x42BF8A85u, 900);  // Minigun added in co-op
-            guard.GrantSessionWeapon(backend, 0xA284510Bu, 12);   // Grenade Launcher added in co-op
-            backend.Weapons[0].Ammo = 12;
-            backend.Weapons[0].TintIndex = 6;
-            backend.Weapons[0].Components.Add(0x99990001u);       // Temporary co-op suppressor
-            backend.Weapons[6].Components.Clear();                // Lost attachments during co-op
 
             guard.ExitPartnerSession(backend);
 
+            // Model swap clears the ped's weapons; guard MUST re-capture post-swap and restore all 55!
+            Assert.Equal(1, backend.ModelSwapCalls);
             Assert.Equal(1, backend.RestoreCalls);
-            Assert.Equal(0, backend.RemoveAllCalls);
             Assert.Equal(0, backend.MoneyWriteCalls);
-            Assert.Equal(3, backend.RemovedWeapons.Count);
-            Assert.Contains(0xB1CA77B1u, backend.RemovedWeapons);
-            Assert.Contains(0x42BF8A85u, backend.RemovedWeapons);
-            Assert.Contains(0xA284510Bu, backend.RemovedWeapons);
-
             Assert.Equal(unchecked((int)0x9B810FA2), backend.ModelHash);
-            Assert.Equal(4500, backend.Money);
             Assert.Equal(55, backend.Weapons.Count);
 
             for (int i = 0; i < expectedBaseline.Count; i++)
@@ -360,24 +365,100 @@ namespace GrandCoopV.Tests
                     Assert.Contains(exp.Components[c], actual.Components);
                 }
             }
-            Assert.Equal(-1, guard.CoopWalletCash);
         }
 
         [Fact]
-        public void PartnerSaveGuard_SkipRestoreOnHotReloadLeavesInventoryUntouched()
+        public void PartnerSaveGuard_SameModelDiffOnlyRestoreRemovesOnlyCoopAddedWeapons()
         {
             var backend = new RecordingPartnerSaveBackend
             {
-                Weapons = BuildEndgame55WeaponFixture()
+                Weapons = BuildEndgame55RealWeaponFixture()
             };
             var guard = new PartnerSaveGuard();
             guard.EnterPartnerSession(backend);
-            guard.GrantSessionWeapon(backend, 0xB1CA77B1u, 10);
 
-            guard.ExitPartnerSession(backend, skipRestore: true);
+            // Grant 2 brand-new weapons that aren't in the 55-weapon fixture (Railgun + RailgunXM3)
+            guard.GrantSessionWeapon(backend, 0x6D544C99u, 20);
+            guard.GrantSessionWeapon(backend, 0xFEA23564u, 20);
+            backend.Weapons[10].Ammo = 5;
+            backend.Weapons[10].TintIndex = 7;
 
-            Assert.Equal(0, backend.RestoreCalls);
-            Assert.Equal(56, backend.Weapons.Count);
+            guard.ExitPartnerSession(backend);
+
+            Assert.Equal(0, backend.ModelSwapCalls);
+            Assert.Equal(2, backend.RemovedWeapons.Count);
+            Assert.Contains(0x6D544C99u, backend.RemovedWeapons);
+            Assert.Contains(0xFEA23564u, backend.RemovedWeapons);
+            Assert.Equal(55, backend.Weapons.Count);
+            Assert.Equal(100 + 10 * 17, backend.Weapons[10].Ammo);
+            Assert.Equal(10 % 8, backend.Weapons[10].TintIndex);
+        }
+
+        [Fact]
+        public void PartnerSaveGuard_PersistsBaselineAcrossCrashAndDevHotReload()
+        {
+            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-baseline-" + Guid.NewGuid().ToString("N") + ".dat");
+            try
+            {
+                var backend = new RecordingPartnerSaveBackend
+                {
+                    Weapons = BuildEndgame55RealWeaponFixture()
+                };
+
+                var guard1 = new PartnerSaveGuard(tmpPath);
+                guard1.EnterPartnerSession(backend);
+                Assert.True(File.Exists(tmpPath));
+
+                // Co-op session grants temporary weapon, then dev hot-reload or crash occurs
+                guard1.GrantSessionWeapon(backend, 0x6D544C99u, 20);
+                guard1.ExitPartnerSession(backend, skipRestore: true);
+                Assert.True(File.Exists(tmpPath));
+
+                // New instance recovers the TRUE original 55-weapon baseline (NOT the 56-weapon post-session state!)
+                var guard2 = new PartnerSaveGuard(tmpPath);
+                guard2.EnterPartnerSession(backend);
+                guard2.ExitPartnerSession(backend);
+
+                Assert.Equal(55, backend.Weapons.Count);
+                Assert.DoesNotContain(backend.Weapons, w => w.WeaponHash == 0x6D544C99u);
+                Assert.False(File.Exists(tmpPath));
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
+        }
+
+        [Fact]
+        public void PendingPurchaseTracker_GrantsOnlyOnServerApprovalAndRejectsDeniedOrTimedOut()
+        {
+            var tracker = new PendingPurchaseTracker(timeoutSeconds: 5);
+            DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+            int granted = 0;
+            string lastDenied = null;
+
+            int req1 = tracker.Register(500, () => granted++, r => lastDenied = r, t0);
+            int req2 = tracker.Register(800, () => granted++, r => lastDenied = r, t0);
+            int req3 = tracker.Register(300, () => granted++, r => lastDenied = r, t0);
+
+            // Nothing granted before server reply
+            Assert.Equal(0, granted);
+            Assert.Equal(3, tracker.PendingCount);
+
+            // Server denies req2 -> item NOT granted
+            Assert.True(tracker.ResolveDenied(req2, "Insufficient funds"));
+            Assert.Equal(0, granted);
+            Assert.Equal("Insufficient funds", lastDenied);
+
+            // Server approves req1 -> item granted once
+            Assert.True(tracker.ResolveApproved(req1));
+            Assert.Equal(1, granted);
+            Assert.False(tracker.ResolveApproved(req1)); // idempotent
+
+            // req3 expires cleanly without granting
+            Assert.Equal(1, tracker.PruneExpired(t0.AddSeconds(10)));
+            Assert.Equal(1, granted);
+            Assert.Equal(0, tracker.PendingCount);
         }
 
         [Fact]

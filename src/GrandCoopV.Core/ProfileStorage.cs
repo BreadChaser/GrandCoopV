@@ -82,9 +82,14 @@ namespace GrandCoopV.Core
             }
             catch
             {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch (Exception cleanupEx) when (cleanupEx is IOException || cleanupEx is UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine("Temp cleanup failed: " + cleanupEx.Message);
+                }
                 throw;
             }
         }
