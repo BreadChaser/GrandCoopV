@@ -221,6 +221,8 @@ namespace StoryCoopSync
         private bool _buddyPlayingCutscene = false;
         private readonly List<Entity> _hiddenForCutscene = new List<Entity>();
         private readonly List<Vehicle> _collisionDisabledCutsceneVehs = new List<Vehicle>();
+        private readonly HashSet<int> _hostPreCutsceneRemoteVehIds = new HashSet<int>();
+        private readonly HashSet<int> _hostCutsceneSpawnedRemoteVehIds = new HashSet<int>();
         private readonly HashSet<int> _hostOriginatedVehIds = new HashSet<int>();
         private readonly HashSet<int> _hostOriginatedVehHandles = new HashSet<int>();
         private readonly HashSet<int> _boostedAllyVehHandles = new HashSet<int>();
@@ -810,8 +812,6 @@ namespace StoryCoopSync
             bool csPlaying = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
             if (csPlaying)
             {
-                HideSyncedEntitiesDuringCutscene();
-
                 if (!_hostCutsceneActive)
                 {
                     _hostCutsceneActive = true;
@@ -819,12 +819,14 @@ namespace StoryCoopSync
                     _hostControlRegainedAt = DateTime.MinValue;
                     _hostCutsceneSentName = "";
                     _hostCutsceneStartTime = DateTime.UtcNow;
+                    SnapshotHostPreCutsceneRemoteVehicles();
                     SyncHostLiveCutsceneOutfits(true);
                 }
                 else
                 {
                     SyncHostLiveCutsceneOutfits(false);
                 }
+                HideSyncedEntitiesDuringCutscene();
 
                 if (string.IsNullOrEmpty(_hostCutsceneSentName) &&
                     (DateTime.UtcNow - _hostCutsceneStartTime).TotalSeconds <= 4.0)
@@ -846,13 +848,16 @@ namespace StoryCoopSync
             else if (_hostCutsceneActive)
             {
                 _hostCutsceneActive = false;
+                _hostCutsceneEndedAt = DateTime.UtcNow;
                 RestoreHiddenCutsceneEntities();
                 _hostCutsceneSentName = "";
                 _lastHostCutsceneOutfitSigs.Clear();
                 SendHostCutsceneStop();
                 _hostWaitControlAfterCutscene = true;
-                _hostCutsceneEndedAt = DateTime.UtcNow;
                 _hostControlRegainedAt = DateTime.MinValue;
+                // Frame-0 post-cutscene protection BEFORE physics ticks: shield Ron's plane / mission aircraft & purge any duplicate planes!
+                ProtectHostAllyMissionVehicles();
+                GuardHostAgainstDuplicateRemoteVehicles();
             }
 
             // 2. Mission Dialogue Audio + Subtitles capture
@@ -1111,6 +1116,26 @@ namespace StoryCoopSync
             return fallback;
         }
 
+        private void SnapshotHostPreCutsceneRemoteVehicles()
+        {
+            _hostPreCutsceneRemoteVehIds.Clear();
+            _hostCutsceneSpawnedRemoteVehIds.Clear();
+            if (!_isHost || _vehsByIdField == null) return;
+            try
+            {
+                Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                if (dv == null) return;
+                foreach (KeyValuePair<int, SyncedVehicle> kv in dv)
+                {
+                    if (kv.Value != null && !kv.Value.IsLocal)
+                    {
+                        _hostPreCutsceneRemoteVehIds.Add(kv.Key);
+                    }
+                }
+            }
+            catch { }
+        }
+
         private void HideSyncedEntitiesDuringCutscene()
         {
             try
@@ -1140,8 +1165,8 @@ namespace StoryCoopSync
                             }
                         }
                     }
-                    // Also hide & disable collision on remote synced vehicles from Buddy during Host cutscenes
-                    // so Buddy's cutscene vehicles can NEVER clip into Host's cutscene vehicles/actors!
+                    // Also hide, ghost, and fire/explosion-proof remote synced vehicles from Buddy during Host cutscenes
+                    // so Buddy's cutscene vehicles can NEVER clip into or detonate Host's cutscene planes/vehicles!
                     if (_vehsByIdField != null)
                     {
                         Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
@@ -1151,13 +1176,25 @@ namespace StoryCoopSync
                             {
                                 if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
                                 {
-                                    Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sv.MainVehicle.Handle, false, false);
-                                    Function.Call(Hash.SET_ENTITY_ALPHA, sv.MainVehicle.Handle, 0, false);
-                                    Function.Call(Hash.SET_ENTITY_COLLISION, sv.MainVehicle.Handle, false, false);
-                                    if (!_hiddenForCutscene.Contains(sv.MainVehicle))
-                                        _hiddenForCutscene.Add(sv.MainVehicle);
-                                    if (!_collisionDisabledCutsceneVehs.Contains(sv.MainVehicle))
-                                        _collisionDisabledCutsceneVehs.Add(sv.MainVehicle);
+                                    Vehicle rv = sv.MainVehicle;
+                                    Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, rv.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
+                                    Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_PROOFS, rv.Handle, true, true, true, true, true, true, true, true);
+                                    if (!_hostPreCutsceneRemoteVehIds.Contains(sv.ID) && !_activeWingmanSyncIds.Contains(sv.ID))
+                                    {
+                                        // Spawned BY Buddy's cutscene -> guaranteed duplicate! Freeze & banish immediately; NEVER restore collision!
+                                        _hostCutsceneSpawnedRemoteVehIds.Add(sv.ID);
+                                        rv.IsPositionFrozen = true;
+                                        rv.PositionNoOffset = new Vector3(0f, 0f, -500f);
+                                    }
+                                    else
+                                    {
+                                        if (!_hiddenForCutscene.Contains(rv))
+                                            _hiddenForCutscene.Add(rv);
+                                        if (!_collisionDisabledCutsceneVehs.Contains(rv))
+                                            _collisionDisabledCutsceneVehs.Add(rv);
+                                    }
                                 }
                             }
                         }
@@ -1213,6 +1250,71 @@ namespace StoryCoopSync
         private void RestoreHiddenCutsceneEntities()
         {
             SetPlayerNameTagsVisible(true);
+
+            // On HOST: FIRST purge every remote vehicle that was spawned by Buddy's cutscene BEFORE restoring any collision!
+            // Re-enabling collision on cutscene-cloned planes (like Cuban 800s in Nervous Ron) detonated Ron's plane on frame 0!
+            if (_isHost && _vehsByIdField != null && _hostCutsceneSpawnedRemoteVehIds.Count > 0)
+            {
+                try
+                {
+                    Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                    if (dv != null)
+                    {
+                        foreach (int csId in new List<int>(_hostCutsceneSpawnedRemoteVehIds))
+                        {
+                            SyncedVehicle sv;
+                            if (dv.TryGetValue(csId, out sv) && sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                            {
+                                Vehicle rv = sv.MainVehicle;
+                                int mHash = rv.Model.Hash;
+                                Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
+                                Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
+                                rv.IsPositionFrozen = true;
+                                rv.PositionNoOffset = new Vector3(0f, 0f, -500f);
+                                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, rv.Handle, true, true);
+                                rv.Delete();
+                                _delVehsCount++;
+                                _dupVehKillsCount++;
+                                API.SendCustomEvent(EVT_COOP_CMD, "KILL_DUP_VEH", csId);
+                                SendDiag("CS_DUP_PURGE", string.Format(CultureInfo.InvariantCulture,
+                                    "rvId={0} model=0x{1:X} total={2}", csId, mHash, _dupVehKillsCount), 0.5);
+                            }
+                            else
+                            {
+                                API.SendCustomEvent(EVT_COOP_CMD, "KILL_DUP_VEH", csId);
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // Build list of nearby local Host mission vehicles so we apply pairwise no-collision BEFORE restoring world collision
+            List<Vehicle> hostMissionVehs = null;
+            if (_isHost)
+            {
+                try
+                {
+                    Ped me = Game.Player.Character;
+                    if (me != null && me.Exists())
+                    {
+                        Vehicle[] allNear = World.GetNearbyVehicles(me.Position, 160f);
+                        if (allNear != null && allNear.Length > 0)
+                        {
+                            hostMissionVehs = new List<Vehicle>();
+                            for (int k = 0; k < allNear.Length; k++)
+                            {
+                                Vehicle lv = allNear[k];
+                                if (lv == null || !lv.Exists() || IsRemoteSyncedVehicle(lv.Handle)) continue;
+                                if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle))
+                                    hostMissionVehs.Add(lv);
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
             for (int i = 0; i < _hiddenForCutscene.Count; i++)
             {
                 try
@@ -1229,9 +1331,28 @@ namespace StoryCoopSync
             {
                 try
                 {
-                    if (_collisionDisabledCutsceneVehs[i] != null && _collisionDisabledCutsceneVehs[i].Exists())
+                    Vehicle cv = _collisionDisabledCutsceneVehs[i];
+                    if (cv != null && cv.Exists())
                     {
-                        Function.Call(Hash.SET_ENTITY_COLLISION, _collisionDisabledCutsceneVehs[i].Handle, true, true);
+                        // Pre-apply pairwise no-collision against EVERY Host mission vehicle BEFORE turning world collision back on!
+                        if (hostMissionVehs != null)
+                        {
+                            for (int m = 0; m < hostMissionVehs.Count; m++)
+                            {
+                                Vehicle lv = hostMissionVehs[m];
+                                if (lv != null && lv.Exists() && lv.Handle != cv.Handle)
+                                {
+                                    float noColRad = Math.Max(GetVehicleNoColRadius(cv), GetVehicleNoColRadius(lv));
+                                    if (cv.Position.DistanceTo(lv.Position) < noColRad + 6f)
+                                    {
+                                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, cv.Handle, lv.Handle, false);
+                                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, cv.Handle, false);
+                                    }
+                                }
+                            }
+                        }
+                        Function.Call(Hash.SET_ENTITY_PROOFS, cv.Handle, false, false, false, false, false, false, false, false);
+                        Function.Call(Hash.SET_ENTITY_COLLISION, cv.Handle, true, true);
                     }
                 }
                 catch { }
@@ -2844,6 +2965,33 @@ namespace StoryCoopSync
                     if (rv == null || !rv.Exists()) continue;
 
                     bool isWingman = _activeWingmanSyncIds.Contains(sv.ID);
+                    bool postCutsceneWindow = _hostCutsceneEndedAt != DateTime.MinValue &&
+                                              (DateTime.UtcNow - _hostCutsceneEndedAt).TotalSeconds < 6.0;
+                    bool isCutsceneClone = postCutsceneWindow && !isWingman && _hostCutsceneSpawnedRemoteVehIds.Contains(sv.ID);
+                    if (isCutsceneClone)
+                    {
+                        int killedId = sv.ID;
+                        int killedModel = rv.Model.Hash;
+                        Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
+                        Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
+                        rv.IsPositionFrozen = true;
+                        rv.PositionNoOffset = new Vector3(0f, 0f, -500f);
+                        Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, rv.Handle, true, true);
+                        rv.Delete();
+                        _delVehsCount++;
+                        _dupVehKillsCount++;
+                        DateTime nowK = DateTime.UtcNow;
+                        DateTime lastK;
+                        if (!_lastKillDupSentAt.TryGetValue(killedId, out lastK) || (nowK - lastK).TotalSeconds >= 1.5)
+                        {
+                            _lastKillDupSentAt[killedId] = nowK;
+                            API.SendCustomEvent(EVT_COOP_CMD, "KILL_DUP_VEH", killedId);
+                        }
+                        SendDiag("CS_DUP_PURGE", string.Format(CultureInfo.InvariantCulture,
+                            "rvId={0} model=0x{1:X} restream=1 total={2}", killedId, killedModel, _dupVehKillsCount), 1.0);
+                        continue;
+                    }
+
                     bool hasRemotePlayer = false;
                     Ped drv = rv.Driver;
                     if (drv != null && drv.Exists() && remotePlayerHandles.Contains(drv.Handle))
@@ -2914,9 +3062,13 @@ namespace StoryCoopSync
                             "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
                             sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, peerDrivingOrAtVeh ? 1 : 0, isWingman ? 1 : 0), 5.0);
 
-                        // Delete ONLY truly stationary, completely empty overlapping clones (NEVER a moving or occupied car!)
+                        // Delete ONLY truly stationary, completely empty overlapping clones (NEVER a moving or occupied car!),
+                        // EXCEPT within 6s after a cutscene ends where a same-model duplicate aircraft (like Buddy's cutscene Cuban 800)
+                        // must ALWAYS be purged immediately even if Buddy's ped happens to stand nearby!
                         bool exactOverlapAnyModel = dist < 1.5f;
-                        if (!peerDrivingOrAtVeh && !hasAnyOccupant && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel))
+                        bool postCsDupAircraft = postCutsceneWindow && sameModel && (rv.IsPlane || rv.IsHelicopter) &&
+                                                 dist < dupRad && !hasRemotePlayer && !isWingman;
+                        if (postCsDupAircraft || (!peerDrivingOrAtVeh && !hasAnyOccupant && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel)))
                         {
                             int killedId = sv.ID;
                             int killedModel = rv.Model.Hash;
@@ -3085,18 +3237,21 @@ namespace StoryCoopSync
 
                     // NEVER buff enemy vehicles!
                     if (hasHostileNpc) continue;
-                    if (!hasAllyNpc && !isHostVeh) continue;
+                    bool postCsMissionAir = _hostCutsceneEndedAt != DateTime.MinValue &&
+                                            (DateTime.UtcNow - _hostCutsceneEndedAt).TotalSeconds < 6.0 &&
+                                            (v.IsPlane || v.IsHelicopter);
+                    if (!hasAllyNpc && !isHostVeh && !postCsMissionAir) continue;
 
                     bool firstBoost = _boostedAllyVehHandles.Add(v.Handle);
 
                     Function.Call(Hash.SET_VEHICLE_STRONG, v.Handle, true);
                     Function.Call(Hash.SET_VEHICLE_EXPLODES_ON_HIGH_EXPLOSION_DAMAGE, v.Handle, false);
 
-                    if (hasAllyNpc)
+                    if (hasAllyNpc || postCsMissionAir)
                     {
-                        // AI-driven ally mission vehicles (Ron's plane, Lamar's van, etc.):
-                        // collision-proof + fire-proof + 4x HP so co-op bumps/desync NEVER blow them up!
-                        Function.Call(Hash.SET_ENTITY_PROOFS, v.Handle, false, true, false, true, true, false, false, false);
+                        // AI-driven ally mission vehicles (Ron's plane, Lamar's van, etc.) + Frame-0 post-cutscene mission aircraft:
+                        // fire-proof + explosion-proof + collision-proof + 4x HP so co-op bumps/desync NEVER blow them up!
+                        Function.Call(Hash.SET_ENTITY_PROOFS, v.Handle, false, true, true, true, true, false, false, false);
                         if (firstBoost)
                         {
                             if (v.MaxHealth < 4000) v.MaxHealth = 4000;
