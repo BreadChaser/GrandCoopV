@@ -293,6 +293,7 @@ namespace StoryCoopSync
             {
                 if (_syncingCheckboxes) return;
                 _allowDebugSnapshots = _chkAllowSnapshots.Checked;
+                SavePersistedAllowSnapshots(_allowDebugSnapshots);
                 Notification.PostTicker("~y~Grand Coop V:~w~ Debug Sync Snapshots = " + (_allowDebugSnapshots ? "~g~ON" : "~r~OFF"), false);
             };
             _settingsMenu.Add(_chkAllowSnapshots);

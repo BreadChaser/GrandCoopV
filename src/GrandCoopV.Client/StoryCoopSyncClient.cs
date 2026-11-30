@@ -2854,14 +2854,13 @@ namespace StoryCoopSync
                     }
 
                     // Also check if a remote player is physically inside/riding right on this vehicle's position
-                    // (protects Partner's driven car even if RageCoop's remote ped seating lags 1 frame at 70 MPH!)
-                    bool peerDrivingOrAtVeh = hasRemotePlayer;
+                    // (protects Partner's driven car even if RageCoop's remote ped seating lags 1 frame!)
+                    bool peerDrivingOrAtVeh = hasRemotePlayer || rv.Speed > 1.5f;
                     if (!peerDrivingOrAtVeh)
                     {
                         for (int rp = 0; rp < remotePlayerPositions.Count; rp++)
                         {
-                            float dPeer = rv.Position.DistanceTo(remotePlayerPositions[rp]);
-                            if (dPeer < 4.5f || (rv.Speed > 3.0f && dPeer < 10.0f))
+                            if (rv.Position.DistanceTo(remotePlayerPositions[rp]) < 6.0f)
                             {
                                 peerDrivingOrAtVeh = true;
                                 break;
@@ -2869,8 +2868,17 @@ namespace StoryCoopSync
                         }
                     }
 
+                    // NEVER delete a vehicle that still has ANY occupant inside (prevents void-dropping a player's MainPed!)
+                    bool hasAnyOccupant = false;
+                    try
+                    {
+                        Ped[] allOcc = rv.Occupants;
+                        if (allOcc != null && allOcc.Length > 0) hasAnyOccupant = true;
+                    }
+                    catch { }
+
                     float rvNoCol = GetVehicleNoColRadius(rv);
-                    float rvDup = (rv.IsPlane || rv.IsHelicopter) ? 16.0f : 3.2f;
+                    float rvDup = (rv.IsPlane || rv.IsHelicopter) ? 14.0f : 2.0f;
 
                     for (int i = 0; i < hostMissionVehs.Count; i++)
                     {
@@ -2881,7 +2889,7 @@ namespace StoryCoopSync
                         float dist = rv.Position.DistanceTo(lv.Position);
                         if (dist >= noColRad) continue;
 
-                        float dupRad = Math.Max(rvDup, (lv.IsPlane || lv.IsHelicopter) ? 16.0f : 3.2f);
+                        float dupRad = Math.Max(rvDup, (lv.IsPlane || lv.IsHelicopter) ? 14.0f : 2.0f);
                         bool sameModel = (rv.Model.Hash == lv.Model.Hash);
 
                         // Bidirectional zero-collision on frame 0: makes it physically impossible for a remote/duplicate
@@ -2893,9 +2901,9 @@ namespace StoryCoopSync
                             "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
                             sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, peerDrivingOrAtVeh ? 1 : 0, isWingman ? 1 : 0), 5.0);
 
-                        // Delete ONLY truly unoccupied overlapping clones (NEVER a car Partner is driving beside Host!)
-                        bool exactOverlapAnyModel = dist < 2.2f;
-                        if (!peerDrivingOrAtVeh && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel))
+                        // Delete ONLY truly stationary, completely empty overlapping clones (NEVER a moving or occupied car!)
+                        bool exactOverlapAnyModel = dist < 1.5f;
+                        if (!peerDrivingOrAtVeh && !hasAnyOccupant && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel))
                         {
                             int killedId = sv.ID;
                             int killedModel = rv.Model.Hash;

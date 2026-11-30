@@ -303,15 +303,10 @@ namespace StoryCoopSync
                         bool isWingmanVeh = (sv.ID == _buddyMyWingmanSyncId);
 
                         // CRITICAL ANTI-DOUBLE-VEHICLE GUARD ON PARTNER (frame 0):
-                        // 1. If RAGECOOP accidentally flipped ownership (IsLocal=true) of an NPC-driven vehicle
-                        //    (like Ron's Cuban 800!) onto Partner while Partner isn't even inside it, immediately drop
-                        //    Partner's hijacked local copy so Partner NEVER bounces a duplicate plane back onto Host!
+                        // Only drop truly STRAY non-Host local vehicles (ambient traffic / leftover cutscene cars).
+                        // NEVER drop a Host-originated vehicle (like Host's active car!) so Host's synced ped is never voided!
                         if (!buddyInThisVeh && !isWingmanVeh)
                         {
-                            Ped drv = null;
-                            try { drv = v.Driver; } catch { }
-                            bool npcDriver = (drv != null && drv.Exists() && drv != me &&
-                                              (remotePlayerHandles == null || !remotePlayerHandles.Contains(drv.Handle)));
                             bool strayNonHostVeh = _cleanWorldEnabled &&
                                                    !_buddyPlayingCutscene &&
                                                    !_hostOriginatedVehIds.Contains(sv.ID) &&
@@ -319,7 +314,7 @@ namespace StoryCoopSync
                                                    !_buddyProtectedVehHandles.Contains(v.Handle) &&
                                                    (me == null || !me.Exists() || me.LastVehicle == null || !me.LastVehicle.Exists() || v.Handle != me.LastVehicle.Handle);
 
-                            if (npcDriver || strayNonHostVeh)
+                            if (strayNonHostVeh)
                             {
                                 try
                                 {
@@ -332,8 +327,8 @@ namespace StoryCoopSync
                                     _delVehsCount++;
                                     _buddyHijackDropsCount++;
                                     SendDiag("BUDDY_DROP_VEH", string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "id={0} m=0x{1:X} air={2} npcDrv={3} stray={4} tot={5}",
-                                        dropId, dropModel, isAir ? 1 : 0, npcDriver ? 1 : 0, strayNonHostVeh ? 1 : 0, _buddyHijackDropsCount), 1.0);
+                                        "id={0} m=0x{1:X} air={2} stray=1 tot={3}",
+                                        dropId, dropModel, isAir ? 1 : 0, _buddyHijackDropsCount), 1.0);
                                 }
                                 catch { }
                                 continue;
@@ -1048,9 +1043,25 @@ namespace StoryCoopSync
         // Captures ONLY the focused GTA V game window (grcWindow) + entity sync state
         // when triggered by the player or when the player explicitly opted in via F7.
         // ============================================================
-        private bool _allowDebugSnapshots = false;
+        private bool _allowDebugSnapshots = ReadPersistedAllowSnapshots();
         private bool _shownSnapOptInHint = false;
         private DateTime _lastSnapshotAt = DateTime.MinValue;
+
+        private static bool ReadPersistedAllowSnapshots()
+        {
+            try
+            {
+                object v = AppDomain.CurrentDomain.GetData("StoryCoopSync_AllowDebugSnaps");
+                if (v is bool) return (bool)v;
+            }
+            catch { }
+            return false;
+        }
+
+        private static void SavePersistedAllowSnapshots(bool allow)
+        {
+            try { AppDomain.CurrentDomain.SetData("StoryCoopSync_AllowDebugSnaps", allow); } catch { }
+        }
 
         private sealed class HostPendingSnap
         {
@@ -1065,12 +1076,13 @@ namespace StoryCoopSync
 
         private static string GetLocalSnapshotsDir()
         {
-            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "RageCoop", "Data", "Snapshots");
+            string dir = Path.Combine(Path.GetTempPath(), "GrandCoopV_Snapshots");
             try
             {
-                if (!Directory.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts")))
+                string rcDir = Path.GetDirectoryName(typeof(SyncedPed).Assembly.Location);
+                if (!string.IsNullOrEmpty(rcDir) && Directory.Exists(rcDir))
                 {
-                    dir = Path.Combine(Path.GetTempPath(), "GrandCoopV_Snapshots");
+                    dir = Path.Combine(rcDir, "Data", "Snapshots");
                 }
                 Directory.CreateDirectory(dir);
             }
@@ -1261,9 +1273,16 @@ namespace StoryCoopSync
                             {
                                 Vector3 rpos = rp.Position;
                                 sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
-                                    "peer[{0}]: d={1:F1}m pos=({2:F1},{3:F1},{4:F1}) m=0x{5:X} inVeh={6} vis={7}\n",
-                                    kv.Key, p.DistanceTo(rpos), rpos.X, rpos.Y, rpos.Z, rp.Model.Hash,
+                                    "peer[{0}:{1}]: d={2:F1}m pedPos=({3:F1},{4:F1},{5:F1}) netPos=({6:F1},{7:F1},{8:F1}) m=0x{9:X} inVeh={10} vis={11}\n",
+                                    kv.Key, pl.Username ?? "?", p.DistanceTo(rpos), rpos.X, rpos.Y, rpos.Z,
+                                    pl.Position.X, pl.Position.Y, pl.Position.Z, rp.Model.Hash,
                                     rp.IsInVehicle() ? 1 : 0, rp.IsVisible ? 1 : 0);
+                            }
+                            else
+                            {
+                                sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                                    "peer[{0}:{1}]: MainPed=NULL netPos=({2:F1},{3:F1},{4:F1}) dNet={5:F1}m\n",
+                                    kv.Key, pl.Username ?? "?", pl.Position.X, pl.Position.Y, pl.Position.Z, p.DistanceTo(pl.Position));
                             }
                         }
                     }
