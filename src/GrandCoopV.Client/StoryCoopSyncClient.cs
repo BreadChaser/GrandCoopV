@@ -131,6 +131,50 @@ namespace StoryCoopSync
         private int _smoothRegroupHostVehSyncId = 0;
         private int _smoothRegroupFreeSeatIdx = -1;
         private bool _smoothRegroupProtectApplied = false;
+        private bool _smoothRegroupFrozePed = false;
+        private DateTime _postCutsceneGroundWatchUntil = DateTime.MinValue;
+        private DateTime _lastAirSnapAt = DateTime.MinValue;
+
+        // Shopkeeper / service NPC model hashes that Clean World MUST NEVER delete on Partners
+        private static readonly HashSet<int> ProtectedShopClerkModels = BuildProtectedShopClerkModels();
+
+        private static HashSet<int> BuildProtectedShopClerkModels()
+        {
+            string[] names = new string[]
+            {
+                "s_m_y_ammucity_01", "s_m_m_ammucountry", "s_m_m_autoshop_01", "s_m_m_autoshop_02",
+                "s_m_m_hairdress_01", "s_f_m_fembarber", "u_m_y_tattoo_01",
+                "s_f_y_shop_low", "s_f_y_shop_mid", "s_f_y_shop_high", "s_f_m_shop_high",
+                "mp_m_shopkeep_01", "s_m_y_barman_01", "s_f_y_bartender_01",
+                "s_m_m_bouncer_01", "s_f_y_stripper_01", "s_f_y_stripper_02",
+                "csb_stripper_01", "csb_stripper_02", "mp_f_stripperlite"
+            };
+            HashSet<int> set = new HashSet<int>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                set.Add(ComputeJoaatHash(names[i]));
+            }
+            return set;
+        }
+
+        private static int ComputeJoaatHash(string key)
+        {
+            uint hash = 0;
+            if (!string.IsNullOrEmpty(key))
+            {
+                string lower = key.ToLowerInvariant();
+                for (int i = 0; i < lower.Length; i++)
+                {
+                    hash += lower[i];
+                    hash += (hash << 10);
+                    hash ^= (hash >> 6);
+                }
+                hash += (hash << 3);
+                hash ^= (hash >> 11);
+                hash += (hash << 15);
+            }
+            return unchecked((int)hash);
+        }
 
         // Buddy synced state
         private int _lastAppliedHostMoney = -1;
@@ -710,6 +754,11 @@ namespace StoryCoopSync
                     _hostCutsceneActive = true;
                     _hostCutsceneSentName = "";
                     _hostCutsceneStartTime = DateTime.UtcNow;
+                    SyncHostLiveCutsceneOutfits(true);
+                }
+                else
+                {
+                    SyncHostLiveCutsceneOutfits(false);
                 }
 
                 if (string.IsNullOrEmpty(_hostCutsceneSentName) &&
@@ -721,6 +770,7 @@ namespace StoryCoopSync
                         if (Function.Call<bool>(Hash.HAS_THIS_CUTSCENE_LOADED, cname))
                         {
                             _hostCutsceneSentName = cname;
+                            SyncHostLiveCutsceneOutfits(true);
                             API.SendCustomEvent(EVT_CUTSCENE_START, cname);
                             if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured cutscene: " + cname);
                             break;
@@ -733,6 +783,7 @@ namespace StoryCoopSync
                 _hostCutsceneActive = false;
                 RestoreHiddenCutsceneEntities();
                 _hostCutsceneSentName = "";
+                _lastHostCutsceneOutfitSigs.Clear();
                 SendHostCutsceneStop();
             }
 
@@ -1180,6 +1231,66 @@ namespace StoryCoopSync
             }
         }
 
+        private static bool IsPedInAircraftOrParachute(Ped p)
+        {
+            if (p == null || !p.Exists()) return false;
+            try
+            {
+                if (p.IsInVehicle() && p.CurrentVehicle != null && p.CurrentVehicle.Exists())
+                {
+                    Vehicle v = p.CurrentVehicle;
+                    if (v.IsPlane || v.IsHelicopter) return true;
+                }
+                int chute = Function.Call<int>(Hash.GET_PED_PARACHUTE_STATE, p.Handle);
+                if (chute > 0) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool TryFindSafeGroundZ(Vector3 refPos, bool allowDeepDrop, out float groundZ)
+        {
+            groundZ = refPos.Z;
+            float[] offsets = allowDeepDrop
+                ? new float[] { 2.5f, 12.0f, 50.0f, 200.0f, 600.0f }
+                : new float[] { 2.5f, 10.0f, 30.0f };
+
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                float probeZ = refPos.Z + offsets[i];
+                if (probeZ > 1200f) probeZ = 1200f;
+                OutputArgument outZ = new OutputArgument();
+                bool ok = Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, refPos.X, refPos.Y, probeZ, outZ, false);
+                if (ok)
+                {
+                    float gz = outZ.GetResult<float>();
+                    if (Math.Abs(gz) < 0.001f && Math.Abs(refPos.Z) > 6.0f) continue;
+                    if (gz > -180f && gz < 1200f)
+                    {
+                        if (!allowDeepDrop && Math.Abs(gz - refPos.Z) > 15f) continue;
+                        groundZ = gz;
+                        return true;
+                    }
+                }
+            }
+
+            if (allowDeepDrop)
+            {
+                OutputArgument outHigh = new OutputArgument();
+                if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, refPos.X, refPos.Y, 900.0f, outHigh, false))
+                {
+                    float gz = outHigh.GetResult<float>();
+                    if (Math.Abs(gz) >= 0.001f && gz > -180f && gz < 1200f)
+                    {
+                        groundZ = gz;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         private void SendHostCutsceneStop()
         {
             if (!_isHost || !_running) return;
@@ -1188,6 +1299,22 @@ namespace StoryCoopSync
             int vehSyncId;
             int freeSeatIdx;
             GetHostPositionAndVehicleSyncInfo(out pos, out inVeh, out vehSyncId, out freeSeatIdx);
+
+            // Guard against transient cutscene staging Z up in the sky if Host is on foot / ground car
+            Ped me = Game.Player.Character;
+            if (me != null && me.Exists() && !IsPedInAircraftOrParachute(me) && !inVeh)
+            {
+                float hAbove = Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle);
+                if (hAbove > 4.0f || Function.Call<bool>(Hash.IS_ENTITY_IN_AIR, me.Handle))
+                {
+                    float gz;
+                    if (TryFindSafeGroundZ(pos, true, out gz))
+                    {
+                        pos.Z = gz + 0.25f;
+                    }
+                }
+            }
+
             API.SendCustomEvent(EVT_CUTSCENE_STOP, pos.X, pos.Y, pos.Z, inVeh, vehSyncId, freeSeatIdx);
         }
 
@@ -1331,10 +1458,16 @@ namespace StoryCoopSync
             bool hadActive = _smoothRegroupPhase != SmoothRegroupPhase.Idle;
             _smoothRegroupPhase = SmoothRegroupPhase.Idle;
 
+            Ped me = Game.Player.Character;
+            if (_smoothRegroupFrozePed)
+            {
+                _smoothRegroupFrozePed = false;
+                if (me != null && me.Exists()) me.IsPositionFrozen = false;
+            }
+
             if (_smoothRegroupProtectApplied)
             {
                 _smoothRegroupProtectApplied = false;
-                Ped me = Game.Player.Character;
                 if (me != null && me.Exists() && !_protectedForHostCutscene && !_buddyDowned && _buddySpawnProtectUntil == DateTime.MinValue)
                 {
                     me.IsInvincible = false;
@@ -1356,12 +1489,18 @@ namespace StoryCoopSync
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
 
-            // Prefer latest live Host position if streamed nearby
+            // Prefer authoritative targetPos; only use live hostPed.Position if Host isn't at a stale airborne cutscene coord!
             Vector3 destPos = _smoothRegroupTargetPos;
             Ped hostPed = GetHostRemotePed();
+            bool hostInAirVeh = IsPedInAircraftOrParachute(hostPed);
             if (hostPed != null && hostPed.Exists() && hostPed.Position.LengthSquared() > 1f)
             {
-                destPos = hostPed.Position;
+                bool hostPedAirborne = !hostInAirVeh && (Function.Call<bool>(Hash.IS_ENTITY_IN_AIR, hostPed.Handle) ||
+                                       Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, hostPed.Handle) > 4.0f);
+                if (!hostPedAirborne && (destPos.LengthSquared() <= 1f || hostPed.Position.DistanceTo(destPos) < 35f))
+                {
+                    destPos = hostPed.Position;
+                }
             }
             else if (_lastSeenHostPos.LengthSquared() > 1f && destPos.LengthSquared() <= 1f)
             {
@@ -1409,30 +1548,39 @@ namespace StoryCoopSync
                 }
             }
 
-            // 2. Clean warp beside Host (safe ground height, exits stale vehicle if needed)
+            // 2. Clean warp beside Host (request collision, probe real ground Z near Host, freeze until collision loads!)
             if (destPos.LengthSquared() > 1f)
             {
                 Vector3 warpPos = destPos;
                 if (hostPed != null && hostPed.Exists())
                 {
-                    warpPos = destPos - hostPed.ForwardVector * 2.4f + new Vector3(0f, 0f, 0.35f);
+                    warpPos = destPos - hostPed.ForwardVector * 2.4f + new Vector3(0f, 0f, 0.25f);
                 }
                 else
                 {
-                    warpPos = destPos + new Vector3(1.8f, 1.8f, 0.35f);
+                    warpPos = destPos + new Vector3(1.8f, 1.8f, 0.25f);
                 }
 
-                float gz = World.GetGroundHeight(new Vector2(warpPos.X, warpPos.Y));
-                if (gz > -100f && Math.Abs(gz - destPos.Z) < 12f)
+                Function.Call(Hash.REQUEST_COLLISION_AT_COORD, warpPos.X, warpPos.Y, warpPos.Z);
+
+                if (!hostInAirVeh)
                 {
-                    warpPos.Z = gz + 0.35f;
+                    float gz;
+                    if (TryFindSafeGroundZ(warpPos, true, out gz))
+                    {
+                        warpPos.Z = gz + 0.20f;
+                    }
                 }
 
-                if (me.IsInVehicle())
-                {
-                    me.Task.ClearAllImmediately();
-                }
+                me.Task.ClearAllImmediately();
+                me.Velocity = Vector3.Zero;
                 me.PositionNoOffset = warpPos;
+                me.Velocity = Vector3.Zero;
+                if (!me.IsInVehicle())
+                {
+                    me.IsPositionFrozen = true;
+                    _smoothRegroupFrozePed = true;
+                }
                 Function.Call(Hash.SET_PLAYER_CONTROL, Game.Player.Handle, true, 0);
                 me.IsVisible = true;
             }
@@ -1454,13 +1602,20 @@ namespace StoryCoopSync
 
             DateTime now = DateTime.UtcNow;
 
-            // HARD SAFETY TIMEOUT: screen can NEVER stay stuck faded out under any circumstance!
+            // HARD SAFETY TIMEOUT: screen can NEVER stay stuck faded out and ped can NEVER stay frozen!
             if ((now - _smoothRegroupStartedAt).TotalMilliseconds >= 2600.0)
             {
+                if (_smoothRegroupFrozePed)
+                {
+                    _smoothRegroupFrozePed = false;
+                    Ped meSafe = Game.Player.Character;
+                    if (meSafe != null && meSafe.Exists()) meSafe.IsPositionFrozen = false;
+                }
                 Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
                 _smoothRegroupPhase = SmoothRegroupPhase.Idle;
                 _smoothRegroupProtectApplied = false;
-                _buddySpawnProtectUntil = now.AddMilliseconds(800);
+                _buddySpawnProtectUntil = now.AddMilliseconds(1200);
+                _postCutsceneGroundWatchUntil = now.AddSeconds(4.5);
                 SendTelemetry("SMOOTH_REGROUP_SAFETY_FADEIN");
                 return;
             }
@@ -1477,8 +1632,36 @@ namespace StoryCoopSync
             }
             else if (_smoothRegroupPhase == SmoothRegroupPhase.WaitingAfterWarp)
             {
-                if ((now - _smoothRegroupPhaseAt).TotalMilliseconds >= 180.0)
+                double waitMs = (now - _smoothRegroupPhaseAt).TotalMilliseconds;
+                Ped me = Game.Player.Character;
+                bool colLoaded = (me == null || !me.Exists()) ||
+                                 Function.Call<bool>(Hash.HAS_COLLISION_LOADED_AROUND_ENTITY, me.Handle);
+
+                if (waitMs >= 160.0 && (colLoaded || waitMs >= 650.0))
                 {
+                    // Now that collision is loaded, re-snap to exact ground Z before unfreezing so Partner NEVER spawns in the sky!
+                    if (me != null && me.Exists() && !me.IsInVehicle())
+                    {
+                        Ped hostPed = GetHostRemotePed();
+                        if (!IsPedInAircraftOrParachute(hostPed))
+                        {
+                            float finalGz;
+                            if (TryFindSafeGroundZ(me.Position, true, out finalGz))
+                            {
+                                if (me.Position.Z > finalGz + 1.2f || me.Position.Z < finalGz - 0.5f)
+                                {
+                                    me.PositionNoOffset = new Vector3(me.Position.X, me.Position.Y, finalGz + 0.15f);
+                                }
+                            }
+                        }
+                        me.Velocity = Vector3.Zero;
+                    }
+                    if (_smoothRegroupFrozePed)
+                    {
+                        _smoothRegroupFrozePed = false;
+                        if (me != null && me.Exists()) me.IsPositionFrozen = false;
+                    }
+                    _postCutsceneGroundWatchUntil = now.AddSeconds(4.5);
                     Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
                     _smoothRegroupPhase = SmoothRegroupPhase.FadingIn;
                     _smoothRegroupPhaseAt = now;
@@ -1492,7 +1675,7 @@ namespace StoryCoopSync
                     if (!fadedIn) Function.Call(Hash.DO_SCREEN_FADE_IN, 250);
                     _smoothRegroupPhase = SmoothRegroupPhase.Idle;
                     _smoothRegroupProtectApplied = false;
-                    _buddySpawnProtectUntil = now.AddSeconds(1.0);
+                    _buddySpawnProtectUntil = now.AddSeconds(1.5);
                 }
             }
         }
@@ -1501,18 +1684,20 @@ namespace StoryCoopSync
         {
             if (_isHost) return;
 
-            // While cutscene is playing on Buddy, hide RAGECOOP synced clones so actors/cars are NEVER doubled!
+            // While cutscene is playing on Buddy, hide RAGECOOP synced clones & enforce exact Host actor clothes!
             if (_buddyPlayingCutscene)
             {
                 if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
                 {
                     HideSyncedEntitiesDuringCutscene();
+                    ApplyLiveCutsceneActorOutfits();
                 }
                 else
                 {
                     _buddyPlayingCutscene = false;
                     RestoreHiddenCutsceneEntities();
                     _buddyRegroupAt = DateTime.UtcNow.AddMilliseconds(900);
+                    _postCutsceneGroundWatchUntil = DateTime.UtcNow.AddSeconds(4.5);
                 }
             }
 
@@ -1651,6 +1836,50 @@ namespace StoryCoopSync
                 return;
             }
 
+            // Post-cutscene airborne safety net: if GTA V drops Partner high in the air after a cutscene ends,
+            // snap them cleanly down onto safe ground beside Host before they plummet!
+            if (_postCutsceneGroundWatchUntil != DateTime.MinValue && now < _postCutsceneGroundWatchUntil &&
+                _smoothRegroupPhase == SmoothRegroupPhase.Idle && !_buddyPlayingCutscene &&
+                !me.IsInVehicle() && !IsPedInAircraftOrParachute(me) &&
+                (now - _lastAirSnapAt).TotalMilliseconds >= 350.0)
+            {
+                float hAbove = Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle);
+                bool airborne = hAbove > 3.8f || (Function.Call<bool>(Hash.IS_ENTITY_IN_AIR, me.Handle) && hAbove > 2.2f);
+                if (airborne)
+                {
+                    Ped hp = GetHostRemotePed();
+                    if (!IsPedInAircraftOrParachute(hp))
+                    {
+                        _lastAirSnapAt = now;
+                        Vector3 anchor = me.Position;
+                        if (hp != null && hp.Exists() && !Function.Call<bool>(Hash.IS_ENTITY_IN_AIR, hp.Handle) &&
+                            Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, hp.Handle) < 3.0f &&
+                            hp.Position.LengthSquared() > 1f)
+                        {
+                            anchor = hp.Position - hp.ForwardVector * 2.2f;
+                        }
+                        else if (_lastSeenHostPos.LengthSquared() > 1f)
+                        {
+                            anchor = _lastSeenHostPos + new Vector3(1.5f, 1.5f, 0f);
+                        }
+
+                        Function.Call(Hash.REQUEST_COLLISION_AT_COORD, anchor.X, anchor.Y, anchor.Z);
+                        float gz;
+                        if (TryFindSafeGroundZ(anchor, true, out gz))
+                        {
+                            anchor.Z = gz + 0.20f;
+                        }
+                        me.Task.ClearAllImmediately();
+                        me.Velocity = Vector3.Zero;
+                        me.PositionNoOffset = anchor;
+                        me.Velocity = Vector3.Zero;
+                        me.IsInvincible = true;
+                        _buddySpawnProtectUntil = now.AddSeconds(2.0);
+                        SendTelemetry("POST_CS_AIR_SNAP z=" + anchor.Z.ToString("F1", CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+
             // Fallback post-cutscene regroup if Buddy's cutscene finished before EVT_CUTSCENE_STOP arrived
             if (_buddyRegroupAt != DateTime.MinValue && now >= _buddyRegroupAt)
             {
@@ -1679,7 +1908,9 @@ namespace StoryCoopSync
                                 }
                             }
                         }
-                        if (hostPos.Length() > 1f && me.Position.DistanceTo(hostPos) > 45f)
+                        float myHeightAbove = Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle);
+                        bool badHeight = myHeightAbove > 3.5f || (hostPos.Length() > 1f && Math.Abs(me.Position.Z - hostPos.Z) > 6.5f);
+                        if (hostPos.Length() > 1f && (me.Position.DistanceTo(hostPos) > 45f || badHeight))
                         {
                             BeginSmoothRegroup(hostPos, false, 0, -1, "cutscene_fallback");
                         }
@@ -1933,6 +2164,7 @@ namespace StoryCoopSync
 
             DrawMenuIfOpen();
             TickSyncStabilizer();
+            TickVehicleRadioSync();
             CheckLocalMeleeSwing();
             TickRemoteMeleeAnim();
 
@@ -2258,9 +2490,10 @@ namespace StoryCoopSync
                         continue;
                     }
 
-                    // Local un-synced ped on Buddy (including stray SP family_scene / leftover cutscene MISSION_ENTITY peds!)
+                    // Local un-synced ped on Buddy (NEVER delete shopkeepers/mechanics/clerks so shops stay open!)
                     if (!_cleanWorldEnabled || buddyInCutscene) continue;
                     if (p.IsInVehicle() && p.CurrentVehicle == me.CurrentVehicle) continue;
+                    if (ProtectedShopClerkModels.Contains(p.Model.Hash)) continue;
 
                     if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle))
                     {

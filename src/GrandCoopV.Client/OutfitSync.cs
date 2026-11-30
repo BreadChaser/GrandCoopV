@@ -28,6 +28,20 @@ namespace StoryCoopSync
         private bool _syncHostOutfitToBuddy = true;
 
         // Cached Host outfit for Buddy cutscene actor clothes + optional gameplay outfit sync
+        private sealed class StoredPedOutfit
+        {
+            public int ModelHash;
+            public int[] Draw = new int[12];
+            public int[] Tex = new int[12];
+            public int[] Pal = new int[12];
+            public int[] PropIdx = new int[] { -1, -1, -1, -1, -1 };
+            public int[] PropTex = new int[5];
+        }
+
+        private static readonly string[] MichaelCutsceneSlots = new string[] { "Michael", "Player_Zero", "Michael_1", "Zero" };
+        private static readonly string[] FranklinCutsceneSlots = new string[] { "Franklin", "Player_One", "Franklin_1", "One" };
+        private static readonly string[] TrevorCutsceneSlots = new string[] { "Trevor", "Player_Two", "Trevor_1", "Two" };
+
         private int _hostModelHash = 0;
         private int[] _hostDraw = new int[12];
         private int[] _hostTex = new int[12];
@@ -35,6 +49,14 @@ namespace StoryCoopSync
         private int[] _hostPropIdx = new int[] { -1, -1, -1, -1, -1 };
         private int[] _hostPropTex = new int[5];
         private bool _hasHostOutfit = false;
+
+        // Per-protagonist outfit cache (so Michael, Franklin, AND Trevor all wear their exact Host clothes in cutscenes!)
+        private readonly Dictionary<int, StoredPedOutfit> _hostOutfitsByModel = new Dictionary<int, StoredPedOutfit>();
+        private readonly Dictionary<string, StoredPedOutfit> _cutsceneSlotOutfits = new Dictionary<string, StoredPedOutfit>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _lastHostCutsceneOutfitSigs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<int, string> _lastHostNearbyProtagSigs = new Dictionary<int, string>();
+        private DateTime _lastHostCutsceneOutfitScan = DateTime.MinValue;
+        private DateTime _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
 
         // Cached remote player props (applied to remote player's SyncedPed so hats/glasses/helmets show!)
         private readonly Dictionary<int, int[]> _remotePropIdx = new Dictionary<int, int[]>();
@@ -84,6 +106,68 @@ namespace StoryCoopSync
             return false;
         }
 
+        private static void CapturePedHandleOutfitStrings(int pedHandle, out string compStr, out string propStr)
+        {
+            StringBuilder compSb = new StringBuilder();
+            for (int c = 0; c < 12; c++)
+            {
+                int d = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, pedHandle, c);
+                int t = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, pedHandle, c);
+                int p = Function.Call<int>(Hash.GET_PED_PALETTE_VARIATION, pedHandle, c);
+                if (c > 0) compSb.Append(';');
+                compSb.Append(d).Append(',').Append(t).Append(',').Append(p);
+            }
+
+            StringBuilder propSb = new StringBuilder();
+            for (int i = 0; i < SyncedPropSlots.Length; i++)
+            {
+                int slot = SyncedPropSlots[i];
+                int idx = Function.Call<int>(Hash.GET_PED_PROP_INDEX, pedHandle, slot);
+                int tex = idx >= 0 ? Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, pedHandle, slot) : 0;
+                if (i > 0) propSb.Append(';');
+                propSb.Append(idx).Append(',').Append(tex);
+            }
+
+            compStr = compSb.ToString();
+            propStr = propSb.ToString();
+        }
+
+        private static StoredPedOutfit ParseStoredPedOutfit(int modelHash, string compStr, string propStr)
+        {
+            StoredPedOutfit o = new StoredPedOutfit { ModelHash = modelHash };
+            string[] cParts = (compStr ?? "").Split(';');
+            for (int i = 0; i < 12 && i < cParts.Length; i++)
+            {
+                string[] vals = cParts[i].Split(',');
+                if (vals.Length >= 3)
+                {
+                    int.TryParse(vals[0], out o.Draw[i]);
+                    int.TryParse(vals[1], out o.Tex[i]);
+                    int.TryParse(vals[2], out o.Pal[i]);
+                }
+            }
+
+            string[] pParts = (propStr ?? "").Split(';');
+            for (int i = 0; i < SyncedPropSlots.Length && i < pParts.Length; i++)
+            {
+                string[] vals = pParts[i].Split(',');
+                if (vals.Length >= 2)
+                {
+                    int.TryParse(vals[0], out o.PropIdx[i]);
+                    int.TryParse(vals[1], out o.PropTex[i]);
+                }
+            }
+            return o;
+        }
+
+        private static string[] GetCutsceneSlotAliasesForModel(int modelHash)
+        {
+            if (modelHash == unchecked((int)PedHash.Michael)) return MichaelCutsceneSlots;
+            if (modelHash == unchecked((int)PedHash.Franklin)) return FranklinCutsceneSlots;
+            if (modelHash == unchecked((int)PedHash.Trevor)) return TrevorCutsceneSlots;
+            return null;
+        }
+
         private void CheckAndSendLocalOutfit()
         {
             Ped me = Game.Player.Character;
@@ -97,34 +181,130 @@ namespace StoryCoopSync
             }
 
             int modelHash = me.Model.Hash;
-            StringBuilder compSb = new StringBuilder();
-            for (int c = 0; c < 12; c++)
-            {
-                int d = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, me.Handle, c);
-                int t = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, me.Handle, c);
-                int p = Function.Call<int>(Hash.GET_PED_PALETTE_VARIATION, me.Handle, c);
-                if (c > 0) compSb.Append(';');
-                compSb.Append(d).Append(',').Append(t).Append(',').Append(p);
-            }
-
-            StringBuilder propSb = new StringBuilder();
-            for (int i = 0; i < SyncedPropSlots.Length; i++)
-            {
-                int slot = SyncedPropSlots[i];
-                int idx = Function.Call<int>(Hash.GET_PED_PROP_INDEX, me.Handle, slot);
-                int tex = idx >= 0 ? Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, me.Handle, slot) : 0;
-                if (i > 0) propSb.Append(';');
-                propSb.Append(idx).Append(',').Append(tex);
-            }
-
-            string compStr = compSb.ToString();
-            string propStr = propSb.ToString();
+            string compStr, propStr;
+            CapturePedHandleOutfitStrings(me.Handle, out compStr, out propStr);
             string sig = modelHash + "|" + compStr + "|" + propStr;
 
             if (sig != _lastLocalOutfitSig)
             {
                 _lastLocalOutfitSig = sig;
                 API.SendCustomEvent(EVT_OUTFIT_SYNC, API.LocalPlayerID, modelHash, compStr, propStr, _isHost);
+            }
+
+            // On Host: also track any other nearby Story Protagonist NPCs (Michael/Franklin/Trevor)
+            // so multi-protagonist cutscenes ALWAYS dress ALL protagonists in Host's exact outfits!
+            if (_isHost)
+            {
+                try
+                {
+                    Ped[] near = World.GetNearbyPeds(me, 80f);
+                    for (int i = 0; i < near.Length; i++)
+                    {
+                        Ped p = near[i];
+                        if (p == null || !p.Exists() || p == me) continue;
+                        int mh = p.Model.Hash;
+                        if (mh == modelHash || !IsStoryProtagonistModel(mh)) continue;
+
+                        string cStr, pStr;
+                        CapturePedHandleOutfitStrings(p.Handle, out cStr, out pStr);
+                        string pSig = mh + "|" + cStr + "|" + pStr;
+                        string prev;
+                        if (!_lastHostNearbyProtagSigs.TryGetValue(mh, out prev) || prev != pSig)
+                        {
+                            _lastHostNearbyProtagSigs[mh] = pSig;
+                            string[] aliases = GetCutsceneSlotAliasesForModel(mh);
+                            string primarySlot = aliases != null && aliases.Length > 0 ? aliases[0] : "";
+                            API.SendCustomEvent(EVT_COOP_CMD, "CS_OUTFIT", primarySlot, mh, cStr, pStr);
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // On Host: capture the EXACT live outfits of every protagonist actor inside the active cutscene
+        // (including mission-scripted outfits applied the frame the cutscene starts!) and stream to Partners.
+        private void SyncHostLiveCutsceneOutfits(bool force)
+        {
+            if (!_isHost || !_running) return;
+            DateTime now = DateTime.UtcNow;
+            if (!force && (now - _lastHostCutsceneOutfitScan).TotalMilliseconds < 350.0) return;
+            _lastHostCutsceneOutfitScan = now;
+
+            if (force)
+            {
+                _lastHostCutsceneOutfitSigs.Clear();
+                _lastLocalOutfitSig = "";
+                CheckAndSendLocalOutfit();
+            }
+
+            int[] protagModels = new int[]
+            {
+                unchecked((int)PedHash.Michael),
+                unchecked((int)PedHash.Franklin),
+                unchecked((int)PedHash.Trevor)
+            };
+
+            for (int m = 0; m < protagModels.Length; m++)
+            {
+                int mh = protagModels[m];
+                string[] aliases = GetCutsceneSlotAliasesForModel(mh);
+                if (aliases == null) continue;
+
+                for (int a = 0; a < aliases.Length; a++)
+                {
+                    string slot = aliases[a];
+                    int ent = 0;
+                    try
+                    {
+                        ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, slot, mh);
+                        if (ent == 0)
+                        {
+                            ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, slot, 0);
+                        }
+                    }
+                    catch { ent = 0; }
+
+                    if (ent == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ent) || !Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent))
+                        continue;
+
+                    int actualModel = Function.Call<int>(Hash.GET_ENTITY_MODEL, ent);
+                    if (actualModel == 0) actualModel = mh;
+
+                    string cStr, pStr;
+                    CapturePedHandleOutfitStrings(ent, out cStr, out pStr);
+                    string sig = actualModel + "|" + cStr + "|" + pStr;
+                    string prev;
+                    if (force || !_lastHostCutsceneOutfitSigs.TryGetValue(slot, out prev) || prev != sig)
+                    {
+                        _lastHostCutsceneOutfitSigs[slot] = sig;
+                        API.SendCustomEvent(EVT_COOP_CMD, "CS_OUTFIT", slot, actualModel, cStr, pStr);
+                    }
+                    break;
+                }
+            }
+        }
+
+        private void HandleCutsceneOutfitReceived(string slotName, int modelHash, string compStr, string propStr)
+        {
+            if (_isHost || !_running) return;
+            if (IsFreemodePedModel(modelHash)) return;
+
+            StoredPedOutfit outfit = ParseStoredPedOutfit(modelHash, compStr, propStr);
+            if (modelHash != 0)
+            {
+                _hostOutfitsByModel[modelHash] = outfit;
+            }
+            if (!string.IsNullOrEmpty(slotName))
+            {
+                _cutsceneSlotOutfits[slotName] = outfit;
+            }
+
+            // If a cutscene is currently playing on Partner, apply directly onto the live cutscene actor right away!
+            if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+            {
+                _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
+                ApplyLiveCutsceneActorOutfits();
             }
         }
 
@@ -141,33 +321,12 @@ namespace StoryCoopSync
             {
                 if (!_running) return;
 
-                int[] draw = new int[12];
-                int[] tex = new int[12];
-                int[] pal = new int[12];
-                string[] cParts = compStr.Split(';');
-                for (int i = 0; i < 12 && i < cParts.Length; i++)
-                {
-                    string[] vals = cParts[i].Split(',');
-                    if (vals.Length >= 3)
-                    {
-                        int.TryParse(vals[0], out draw[i]);
-                        int.TryParse(vals[1], out tex[i]);
-                        int.TryParse(vals[2], out pal[i]);
-                    }
-                }
-
-                int[] pIdx = new int[] { -1, -1, -1, -1, -1 };
-                int[] pTex = new int[5];
-                string[] pParts = propStr.Split(';');
-                for (int i = 0; i < SyncedPropSlots.Length && i < pParts.Length; i++)
-                {
-                    string[] vals = pParts[i].Split(',');
-                    if (vals.Length >= 2)
-                    {
-                        int.TryParse(vals[0], out pIdx[i]);
-                        int.TryParse(vals[1], out pTex[i]);
-                    }
-                }
+                StoredPedOutfit parsed = ParseStoredPedOutfit(modelHash, compStr, propStr);
+                int[] draw = parsed.Draw;
+                int[] tex = parsed.Tex;
+                int[] pal = parsed.Pal;
+                int[] pIdx = parsed.PropIdx;
+                int[] pTex = parsed.PropTex;
 
                 // If sender uses a custom Freemode character, CharacterCreator owns their full look — yield cleanly!
                 Ped remotePed = GetRemotePlayerPed(senderId);
@@ -199,6 +358,7 @@ namespace StoryCoopSync
                     _hostPropIdx = pIdx;
                     _hostPropTex = pTex;
                     _hasHostOutfit = true;
+                    _hostOutfitsByModel[modelHash] = parsed;
 
                     // If Buddy currently shares the same Story protagonist as Host (never override Online Freemode!), mirror Host's outfit automatically!
                     if (_syncHostOutfitToBuddy)
@@ -209,6 +369,12 @@ namespace StoryCoopSync
                             ApplyComponentsToPed(me, _hostDraw, _hostTex, _hostPal);
                             ApplyPropsToPed(me, _hostPropIdx, _hostPropTex);
                         }
+                    }
+
+                    if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                    {
+                        _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
+                        ApplyLiveCutsceneActorOutfits();
                     }
                 }
             });
@@ -226,52 +392,131 @@ namespace StoryCoopSync
             }
         }
 
+        private static void ApplyComponentsToPedHandle(int pedHandle, int[] draw, int[] tex, int[] pal)
+        {
+            if (pedHandle == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle)) return;
+            for (int c = 0; c < 12; c++)
+            {
+                int curD = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, pedHandle, c);
+                int curT = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, pedHandle, c);
+                if (curD != draw[c] || curT != tex[c])
+                {
+                    Function.Call(Hash.SET_PED_COMPONENT_VARIATION, pedHandle, c, draw[c], tex[c], pal[c]);
+                }
+            }
+        }
+
+        private static void ApplyPropsToPedHandle(int pedHandle, int[] pIdx, int[] pTex)
+        {
+            if (pedHandle == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle)) return;
+            for (int i = 0; i < SyncedPropSlots.Length && i < pIdx.Length; i++)
+            {
+                int slot = SyncedPropSlots[i];
+                int cur = Function.Call<int>(Hash.GET_PED_PROP_INDEX, pedHandle, slot);
+                if (pIdx[i] < 0)
+                {
+                    if (cur >= 0) Function.Call(Hash.CLEAR_PED_PROP, pedHandle, slot);
+                }
+                else if (cur != pIdx[i] || Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, pedHandle, slot) != pTex[i])
+                {
+                    Function.Call(Hash.SET_PED_PROP_INDEX, pedHandle, slot, pIdx[i], pTex[i], true);
+                }
+            }
+        }
+
         private static void ApplyComponentsToPed(Ped ped, int[] draw, int[] tex, int[] pal)
         {
             if (ped == null || !ped.Exists()) return;
-            for (int c = 0; c < 12; c++)
-            {
-                Function.Call(Hash.SET_PED_COMPONENT_VARIATION, ped.Handle, c, draw[c], tex[c], pal[c]);
-            }
+            ApplyComponentsToPedHandle(ped.Handle, draw, tex, pal);
         }
 
         private static void ApplyPropsToPed(Ped ped, int[] pIdx, int[] pTex)
         {
             if (ped == null || !ped.Exists()) return;
-            for (int i = 0; i < SyncedPropSlots.Length && i < pIdx.Length; i++)
+            ApplyPropsToPedHandle(ped.Handle, pIdx, pTex);
+        }
+
+        private static void ApplyPreStartCutsceneOutfitToSlot(string slotName, StoredPedOutfit outfit)
+        {
+            if (string.IsNullOrEmpty(slotName) || outfit == null) return;
+            Function.Call(Hash.SET_CUTSCENE_ENTITY_STREAMING_FLAGS, slotName, 0, 1);
+            for (int c = 0; c < 12; c++)
             {
-                int slot = SyncedPropSlots[i];
-                int cur = Function.Call<int>(Hash.GET_PED_PROP_INDEX, ped.Handle, slot);
-                if (pIdx[i] < 0)
+                Function.Call(Hash.SET_CUTSCENE_PED_COMPONENT_VARIATION, slotName, c, outfit.Draw[c], outfit.Tex[c], outfit.ModelHash);
+            }
+            for (int i = 0; i < SyncedPropSlots.Length; i++)
+            {
+                if (outfit.PropIdx[i] >= 0)
                 {
-                    if (cur >= 0) Function.Call(Hash.CLEAR_PED_PROP, ped.Handle, slot);
-                }
-                else if (cur != pIdx[i] || Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, ped.Handle, slot) != pTex[i])
-                {
-                    Function.Call(Hash.SET_PED_PROP_INDEX, ped.Handle, slot, pIdx[i], pTex[i], true);
+                    Function.Call(Hash.SET_CUTSCENE_PED_PROP_VARIATION, slotName, SyncedPropSlots[i], outfit.PropIdx[i], outfit.PropTex[i], outfit.ModelHash);
                 }
             }
         }
 
         private void ApplyHostOutfitToCutsceneProtagonist()
         {
-            if (!_hasHostOutfit) return;
-
-            string actorName = null;
-            if (_hostModelHash == unchecked((int)PedHash.Michael)) actorName = "Michael";
-            else if (_hostModelHash == unchecked((int)PedHash.Franklin)) actorName = "Franklin";
-            else if (_hostModelHash == unchecked((int)PedHash.Trevor)) actorName = "Trevor";
-            if (actorName == null) return;
-
-            for (int c = 0; c < 12; c++)
+            // Apply cached outfits for ALL 3 protagonists across all common Rockstar cutscene slot names
+            foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
             {
-                Function.Call(Hash.SET_CUTSCENE_PED_COMPONENT_VARIATION, actorName, c, _hostDraw[c], _hostTex[c], 0);
-            }
-            for (int i = 0; i < SyncedPropSlots.Length; i++)
-            {
-                if (_hostPropIdx[i] >= 0)
+                string[] aliases = GetCutsceneSlotAliasesForModel(kv.Key);
+                if (aliases == null) continue;
+                for (int a = 0; a < aliases.Length; a++)
                 {
-                    Function.Call(Hash.SET_CUTSCENE_PED_PROP_VARIATION, actorName, SyncedPropSlots[i], _hostPropIdx[i], _hostPropTex[i], 0);
+                    ApplyPreStartCutsceneOutfitToSlot(aliases[a], kv.Value);
+                }
+            }
+
+            foreach (KeyValuePair<string, StoredPedOutfit> kv in _cutsceneSlotOutfits)
+            {
+                ApplyPreStartCutsceneOutfitToSlot(kv.Key, kv.Value);
+            }
+        }
+
+        // While cutscene is actively playing on Partner, directly enforce Host's exact clothes & props
+        // onto every live protagonist actor (including clearing unwanted default hats/glasses!).
+        private void ApplyLiveCutsceneActorOutfits()
+        {
+            if (_isHost || !_running) return;
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastBuddyLiveCutsceneOutfitApply).TotalMilliseconds < 150.0) return;
+            _lastBuddyLiveCutsceneOutfitApply = now;
+
+            HashSet<int> appliedHandles = new HashSet<int>();
+
+            foreach (KeyValuePair<string, StoredPedOutfit> kv in _cutsceneSlotOutfits)
+            {
+                StoredPedOutfit o = kv.Value;
+                if (o == null) continue;
+                int ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, kv.Key, o.ModelHash);
+                if (ent == 0) ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, kv.Key, 0);
+                if (ent != 0 && !appliedHandles.Contains(ent) &&
+                    Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ent) &&
+                    Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent))
+                {
+                    appliedHandles.Add(ent);
+                    ApplyComponentsToPedHandle(ent, o.Draw, o.Tex, o.Pal);
+                    ApplyPropsToPedHandle(ent, o.PropIdx, o.PropTex);
+                }
+            }
+
+            foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
+            {
+                StoredPedOutfit o = kv.Value;
+                string[] aliases = GetCutsceneSlotAliasesForModel(kv.Key);
+                if (o == null || aliases == null) continue;
+                for (int a = 0; a < aliases.Length; a++)
+                {
+                    int ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, aliases[a], kv.Key);
+                    if (ent == 0) ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, aliases[a], 0);
+                    if (ent != 0 && !appliedHandles.Contains(ent) &&
+                        Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ent) &&
+                        Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent))
+                    {
+                        appliedHandles.Add(ent);
+                        ApplyComponentsToPedHandle(ent, o.Draw, o.Tex, o.Pal);
+                        ApplyPropsToPedHandle(ent, o.PropIdx, o.PropTex);
+                        break;
+                    }
                 }
             }
         }

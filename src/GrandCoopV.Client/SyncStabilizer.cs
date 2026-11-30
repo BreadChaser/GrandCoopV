@@ -49,10 +49,22 @@ namespace StoryCoopSync
         private readonly HashSet<int> _buddyProtectedVehHandles = new HashSet<int>();
         private readonly HashSet<int> _markedPersistentVehHandles = new HashSet<int>();
 
-        // Gun flashlight toggle sync across players
-        private bool _lastLocalFlashlightOn = false;
+        // Gun flashlight + weapon attachment & tint sync across players
+        private sealed class RemoteWeaponLoadout
+        {
+            public bool FlashlightOn;
+            public uint WeaponHash;
+            public int Tint;
+            public uint[] Components;
+            public int LastAppliedPedHandle;
+            public uint LastAppliedWeaponHash;
+            public string Signature;
+        }
+        private static uint[] _stabWeaponComponentsCache = null;
+        private string _lastLocalWeaponSig = "";
+        private DateTime _lastWeaponBroadcastAt = DateTime.MinValue;
         private DateTime _lastFlashlightCheck = DateTime.MinValue;
-        private readonly Dictionary<int, bool> _remotePlayerFlashlight = new Dictionary<int, bool>();
+        private readonly Dictionary<int, RemoteWeaponLoadout> _remotePlayerWeapons = new Dictionary<int, RemoteWeaponLoadout>();
 
         // Telemetry counters for live verification
         private int _stabVehVelocityClamps = 0;
@@ -111,7 +123,8 @@ namespace StoryCoopSync
             _vehLightTracks.Clear();
             _buddyProtectedVehHandles.Clear();
             _markedPersistentVehHandles.Clear();
-            _remotePlayerFlashlight.Clear();
+            _remotePlayerWeapons.Clear();
+            _lastLocalWeaponSig = "";
         }
 
         private ulong GetRageCoopTicked()
@@ -612,44 +625,133 @@ namespace StoryCoopSync
         }
 
         // ============================================================
-        // PLAYER GUN FLASHLIGHT TOGGLE SYNC (EVT_FLASHLIGHT_SYNC)
+        // PLAYER WEAPON ATTACHMENTS, TINT & FLASHLIGHT SYNC (EVT_FLASHLIGHT_SYNC)
         // ============================================================
+        private static uint[] GetWeaponComponentsCache()
+        {
+            if (_stabWeaponComponentsCache != null) return _stabWeaponComponentsCache;
+            try
+            {
+                Array raw = Enum.GetValues(typeof(WeaponComponentHash));
+                List<uint> list = new List<uint>(raw.Length);
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    uint ch = unchecked((uint)(WeaponComponentHash)raw.GetValue(i));
+                    if (ch == 0 || ch == unchecked((uint)WeaponComponentHash.Invalid)) continue;
+                    list.Add(ch);
+                }
+                _stabWeaponComponentsCache = list.ToArray();
+            }
+            catch
+            {
+                _stabWeaponComponentsCache = new uint[0];
+            }
+            return _stabWeaponComponentsCache;
+        }
+
         private void TickLocalAndRemoteFlashlight()
         {
             DateTime now = DateTime.UtcNow;
-            if ((now - _lastFlashlightCheck).TotalMilliseconds < 150.0) return;
+            if ((now - _lastFlashlightCheck).TotalMilliseconds < 200.0) return;
             _lastFlashlightCheck = now;
 
             Ped me = Game.Player.Character;
             if (me != null && me.Exists())
             {
                 bool on = false;
-                try { on = Function.Call<bool>(Hash.IS_FLASH_LIGHT_ON, me.Handle); }
-                catch { }
-                if (on != _lastLocalFlashlightOn)
+                uint curWep = 0xA2719263u;
+                int tint = 0;
+                string compsCsv = "";
+                try
                 {
-                    _lastLocalFlashlightOn = on;
-                    API.SendCustomEvent(EVT_FLASHLIGHT_SYNC, API.LocalPlayerID, on);
+                    int h = me.Handle;
+                    curWep = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, h);
+                    on = Function.Call<bool>(Hash.IS_FLASH_LIGHT_ON, h);
+                    if (curWep != 0 && curWep != 0xA2719263u)
+                    {
+                        tint = Function.Call<int>(Hash.GET_PED_WEAPON_TINT_INDEX, h, curWep);
+                        uint[] allComps = GetWeaponComponentsCache();
+                        System.Text.StringBuilder sb = null;
+                        for (int i = 0; i < allComps.Length; i++)
+                        {
+                            uint ch = allComps[i];
+                            if (Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON_COMPONENT, h, curWep, ch))
+                            {
+                                if (sb == null) sb = new System.Text.StringBuilder(64);
+                                else sb.Append(',');
+                                sb.Append(ch.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                            }
+                        }
+                        if (sb != null) compsCsv = sb.ToString();
+                    }
+                }
+                catch { }
+
+                string sig = (on ? "1" : "0") + "|" + curWep + "|" + tint + "|" + compsCsv;
+                bool periodicRefresh = (now - _lastWeaponBroadcastAt).TotalSeconds >= 6.0;
+                if (sig != _lastLocalWeaponSig || periodicRefresh)
+                {
+                    _lastLocalWeaponSig = sig;
+                    _lastWeaponBroadcastAt = now;
+                    API.SendCustomEvent(EVT_FLASHLIGHT_SYNC, API.LocalPlayerID, on, unchecked((int)curWep), tint, compsCsv);
                 }
             }
 
-            if (_remotePlayerFlashlight.Count > 0)
+            if (_remotePlayerWeapons.Count > 0)
             {
-                foreach (KeyValuePair<int, bool> kv in _remotePlayerFlashlight)
+                foreach (KeyValuePair<int, RemoteWeaponLoadout> kv in _remotePlayerWeapons)
                 {
-                    Ped rp = GetRemotePlayerPed(kv.Key);
-                    if (rp == null || !rp.Exists() || rp.IsDead) continue;
-                    try
-                    {
-                        bool cur = Function.Call<bool>(Hash.IS_FLASH_LIGHT_ON, rp.Handle);
-                        if (cur != kv.Value)
-                        {
-                            Function.Call(Hash.SET_FLASH_LIGHT_ACTIVE_HISTORY, rp.Handle, kv.Value);
-                        }
-                    }
-                    catch { }
+                    ApplyRemoteWeaponLoadout(kv.Key, kv.Value);
                 }
             }
+        }
+
+        private void ApplyRemoteWeaponLoadout(int playerId, RemoteWeaponLoadout loadout)
+        {
+            if (loadout == null) return;
+            Ped rp = GetRemotePlayerPed(playerId);
+            if (rp == null || !rp.Exists() || rp.IsDead) return;
+
+            try
+            {
+                int h = rp.Handle;
+                uint curWep = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, h);
+                if (loadout.WeaponHash != 0 && loadout.WeaponHash != 0xA2719263u && curWep == loadout.WeaponHash)
+                {
+                    bool needApplyComps = (loadout.LastAppliedPedHandle != h || loadout.LastAppliedWeaponHash != curWep);
+                    if (loadout.Components != null)
+                    {
+                        for (int i = 0; i < loadout.Components.Length; i++)
+                        {
+                            uint ch = loadout.Components[i];
+                            if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON_COMPONENT, h, curWep, ch))
+                            {
+                                Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, h, curWep, ch);
+                                needApplyComps = true;
+                            }
+                        }
+                    }
+
+                    if (needApplyComps || loadout.Tint > 0)
+                    {
+                        int curTint = Function.Call<int>(Hash.GET_PED_WEAPON_TINT_INDEX, h, curWep);
+                        if (curTint != loadout.Tint)
+                        {
+                            Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, h, curWep, loadout.Tint);
+                        }
+                    }
+
+                    loadout.LastAppliedPedHandle = h;
+                    loadout.LastAppliedWeaponHash = curWep;
+                }
+
+                bool curFlash = Function.Call<bool>(Hash.IS_FLASH_LIGHT_ON, h);
+                if (curFlash != loadout.FlashlightOn)
+                {
+                    Function.Call(Hash.SET_FLASH_LIGHT_ACTIVE_HISTORY, h, loadout.FlashlightOn);
+                }
+            }
+            catch { }
         }
 
         private void OnFlashlightSyncReceived(CustomEventReceivedArgs e)
@@ -657,17 +759,62 @@ namespace StoryCoopSync
             if (!_running || e.Args == null || e.Args.Length < 2) return;
             int senderId = Convert.ToInt32(e.Args[0]);
             bool on = Convert.ToBoolean(e.Args[1]);
+            uint wepHash = 0;
+            int tint = 0;
+            string compsCsv = "";
+            if (e.Args.Length >= 3)
+            {
+                try { wepHash = unchecked((uint)Convert.ToInt32(e.Args[2])); } catch { }
+            }
+            if (e.Args.Length >= 4)
+            {
+                try { tint = Convert.ToInt32(e.Args[3]); } catch { }
+            }
+            if (e.Args.Length >= 5)
+            {
+                compsCsv = e.Args[4] as string ?? "";
+            }
+
+            uint[] comps = null;
+            if (!string.IsNullOrEmpty(compsCsv))
+            {
+                string[] parts = compsCsv.Split(',');
+                List<uint> parsed = new List<uint>(parts.Length);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    uint ch;
+                    if (uint.TryParse(parts[i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out ch) && ch != 0)
+                    {
+                        parsed.Add(ch);
+                    }
+                }
+                if (parsed.Count > 0) comps = parsed.ToArray();
+            }
+
+            string sig = (on ? "1" : "0") + "|" + wepHash + "|" + tint + "|" + compsCsv;
 
             API.QueueAction(() =>
             {
                 if (!_running) return;
-                _remotePlayerFlashlight[senderId] = on;
-                Ped rp = GetRemotePlayerPed(senderId);
-                if (rp != null && rp.Exists() && !rp.IsDead)
+                RemoteWeaponLoadout existing;
+                if (_remotePlayerWeapons.TryGetValue(senderId, out existing) && existing.Signature == sig)
                 {
-                    try { Function.Call(Hash.SET_FLASH_LIGHT_ACTIVE_HISTORY, rp.Handle, on); }
-                    catch { }
+                    ApplyRemoteWeaponLoadout(senderId, existing);
+                    return;
                 }
+
+                RemoteWeaponLoadout loadout = new RemoteWeaponLoadout
+                {
+                    FlashlightOn = on,
+                    WeaponHash = wepHash,
+                    Tint = tint,
+                    Components = comps,
+                    LastAppliedPedHandle = 0,
+                    LastAppliedWeaponHash = 0,
+                    Signature = sig
+                };
+                _remotePlayerWeapons[senderId] = loadout;
+                ApplyRemoteWeaponLoadout(senderId, loadout);
             });
         }
     }

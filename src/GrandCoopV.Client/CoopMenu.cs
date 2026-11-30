@@ -540,6 +540,35 @@ namespace StoryCoopSync
                         Notification.PostTicker("~y~Grand Coop V:~w~ " + msg, false);
                     }
                 }
+                else if (cmd == "CS_OUTFIT" && e.Args.Length >= 5)
+                {
+                    string slotName = e.Args[1] as string ?? "";
+                    int modelHash = Convert.ToInt32(e.Args[2]);
+                    string compStr = e.Args[3] as string ?? "";
+                    string propStr = e.Args[4] as string ?? "";
+                    HandleCutsceneOutfitReceived(slotName, modelHash, compStr, propStr);
+                }
+                else if (cmd == "RADIO_SYNC" && e.Args.Length >= 8)
+                {
+                    int senderId = Convert.ToInt32(e.Args[1]);
+                    int vehSyncId = Convert.ToInt32(e.Args[2]);
+                    int vehModelHash = Convert.ToInt32(e.Args[3]);
+                    float rx = Convert.ToSingle(e.Args[4]);
+                    float ry = Convert.ToSingle(e.Args[5]);
+                    float rz = Convert.ToSingle(e.Args[6]);
+                    string stationName = e.Args[7] as string ?? "OFF";
+                    HandleRadioSyncReceived(senderId, vehSyncId, vehModelHash, new Vector3(rx, ry, rz), stationName);
+                }
+                else if (cmd == "RADIO_REQ" && e.Args.Length >= 7)
+                {
+                    int reqId = Convert.ToInt32(e.Args[1]);
+                    int vehSyncId = Convert.ToInt32(e.Args[2]);
+                    int vehModelHash = Convert.ToInt32(e.Args[3]);
+                    float rx = Convert.ToSingle(e.Args[4]);
+                    float ry = Convert.ToSingle(e.Args[5]);
+                    float rz = Convert.ToSingle(e.Args[6]);
+                    HandleRadioReqReceived(reqId, vehSyncId, vehModelHash, new Vector3(rx, ry, rz));
+                }
             });
         }
 
