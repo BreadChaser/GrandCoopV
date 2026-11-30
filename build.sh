@@ -68,7 +68,8 @@ if [ "${GRANDCOOP_DEVTOOLS:-0}" != "1" ]; then
 fi
 
 echo "==> Bundling setup tools and server-template..."
-cp -r "$ROOT_DIR/tools" "$ROOT_DIR/dist/tools"
+mkdir -p "$ROOT_DIR/dist/tools"
+cp "$ROOT_DIR"/tools/setup-*.sh "$ROOT_DIR"/tools/setup-*.ps1 "$ROOT_DIR"/tools/setup-*.bat "$ROOT_DIR/dist/tools/"
 cp -r "$ROOT_DIR/server-template" "$ROOT_DIR/dist/server-template"
 
 echo "==> Packaging deterministic dist/GrandCoopV-${CLIENT_VER}.zip..."
@@ -115,6 +116,9 @@ expected_dlls = {
 actual_dlls = {n for n in names if n.endswith(".dll")}
 if actual_dlls != expected_dlls:
     print("FAIL: zip DLL manifest mismatch.\nExpected:", sorted(expected_dlls), "\nActual:", sorted(actual_dlls))
+    sys.exit(1)
+if len(names) != 12:
+    print(f"FAIL: expected exactly 12 files in release zip, found {len(names)}:", names)
     sys.exit(1)
 print(f"Manifest OK ({len(names)} files, 4 DLLs).")
 PYEOF
