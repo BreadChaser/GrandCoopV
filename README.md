@@ -305,9 +305,10 @@ automatically and syncs to everyone else.
 ## Architecture and verification
 
 - Code map and layer rules: [docs/architecture.md](docs/architecture.md)
-- v1.0.4 verification record (automated checks & pending live items): [docs/verification/v1.0.4.md](docs/verification/v1.0.4.md)
+- `v1.0.4-beta` verification record (reproducible CI hashes, real-server wire suite, single-PC live GTA V verification; 2-human-PC mission playtest and native Windows `.ps1` runs still pending before stable `v1.0.4`): [docs/verification/v1.0.4.md](docs/verification/v1.0.4.md)
 - Prior 2-player live playtest record (`v1.0.3` / `v53`): [docs/verification/v1.0.3-live.md](docs/verification/v1.0.3-live.md)
 - Automated test & invariant check script: `bash scripts/check.sh`
+- Real-server multi-peer wire integration test: `bash scripts/wire-test-server.sh`
 
 ## Building from source
 
