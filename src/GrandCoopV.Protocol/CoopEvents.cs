@@ -1,12 +1,5 @@
 namespace GrandCoopV.Protocol
 {
-    public static class CoopVersion
-    {
-        public const string DisplayVersion = "1.0.4";
-        public const string ClientDllSuffix = "v1_0_4";
-        public const int ProtocolVersion = 54;
-    }
-
     public static class CoopEvents
     {
         public const int Role = 0x53430001;

@@ -14,6 +14,9 @@ if [ "${GRANDCOOP_DEVTOOLS:-0}" = "1" ]; then
   DEVTOOLS_PROP="-p:DefineConstants=GRANDCOOP_DEVTOOLS"
 fi
 
+mkdir -p /tmp/grandcoopv-nuget
+DOCKER_USER_FLAGS=(--user "$(id -u):$(id -g)" -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e NUGET_PACKAGES=/tmp/.nuget/packages -v /tmp/grandcoopv-nuget:/tmp/.nuget/packages)
+
 OUT_SRV="$ROOT_DIR/dist/Resources/Server/GrandCoopV"
 OUT_CLI="$ROOT_DIR/dist/Resources/Client/GrandCoopV"
 rm -rf "$ROOT_DIR/dist"
@@ -23,26 +26,36 @@ echo "==> Running check gate & unit tests (v${PROPS_VER})..."
 bash "$ROOT_DIR/scripts/check.sh"
 
 echo "==> Building GrandCoopV.Server (.NET 6.0)..."
-docker run --rm \
+docker run --rm "${DOCKER_USER_FLAGS[@]}" \
   -v "$ROOT_DIR:/repo" \
   -v "$SERVER_REFS_DIR:/refs:ro" \
   -w /repo/src/GrandCoopV.Server \
   mcr.microsoft.com/dotnet/sdk:6.0 \
-  dotnet build -c Release -p:RageCoopServerRefsDir=/refs -o /repo/dist/Resources/Server/GrandCoopV
+  dotnet build -c Release -p:RageCoopServerRefsDir=/refs -p:DebugType=none -p:DebugSymbols=false -o /repo/dist/Resources/Server/GrandCoopV
+
+# Keep only the clean runtime assemblies in the server resource folder
+find "$OUT_SRV" -maxdepth 1 -type f ! -name "GrandCoopV.Server.dll" ! -name "GrandCoopV.Core.dll" ! -name "GrandCoopV.Protocol.dll" -delete
 
 echo "==> Building GrandCoopV.Client (.NET Framework 4.8 via dotnet SDK)..."
 LEMON_DIR="$(dirname "$LEMONUI_DLL")"
 LEMON_FILE="$(basename "$LEMONUI_DLL")"
-docker run --rm \
+docker run --rm "${DOCKER_USER_FLAGS[@]}" \
   -v "$ROOT_DIR:/repo" \
   -v "$GTAV_DIR:/gtav:ro" \
   -v "$LEMON_DIR:/lemon:ro" \
   -w /repo/src/GrandCoopV.Client \
   mcr.microsoft.com/dotnet/sdk:6.0 \
-  dotnet build -c Release -p:GtaVDir=/gtav -p:LemonUiDll="/lemon/${LEMON_FILE}" $DEVTOOLS_PROP -o /repo/dist/Resources/Client/GrandCoopV
+  dotnet build -c Release -p:GtaVDir=/gtav -p:LemonUiDll="/lemon/${LEMON_FILE}" -p:DebugType=none -p:DebugSymbols=false $DEVTOOLS_PROP -o /repo/dist/Resources/Client/GrandCoopV
 
 # Keep only the canonical client DLL in the streamed folder
 find "$OUT_CLI" -maxdepth 1 -type f ! -name "GrandCoopV_Client_${CLIENT_VER}.dll" -delete
+
+if [ "${GRANDCOOP_DEVTOOLS:-0}" != "1" ]; then
+  if strings "$OUT_CLI/GrandCoopV_Client_${CLIENT_VER}.dll" | grep -q "OnClientHotReloadChunk"; then
+    echo "FAIL: Release client DLL contains dev-only hot-reload symbol!"
+    exit 1
+  fi
+fi
 
 echo "==> Bundling setup tools and server-template..."
 cp -r "$ROOT_DIR/tools" "$ROOT_DIR/dist/tools"
@@ -50,4 +63,28 @@ cp -r "$ROOT_DIR/server-template" "$ROOT_DIR/dist/server-template"
 
 echo "==> Packaging dist/GrandCoopV-${CLIENT_VER}.zip..."
 (cd "$ROOT_DIR/dist" && python3 -m zipfile -c "GrandCoopV-${CLIENT_VER}.zip" Resources tools server-template)
+
+echo "==> Verifying zip manifest..."
+python3 - "$ROOT_DIR/dist/GrandCoopV-${CLIENT_VER}.zip" "$CLIENT_VER" <<'PYEOF'
+import sys, zipfile
+zip_path, suffix = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(zip_path, "r") as zf:
+    names = sorted(n for n in zf.namelist() if not n.endswith("/"))
+bad = [n for n in names if n.endswith(".pdb") or n.endswith(".deps.json")]
+if bad:
+    print("FAIL: unexpected debug/deps files in zip:", bad)
+    sys.exit(1)
+expected_dlls = {
+    "Resources/Server/GrandCoopV/GrandCoopV.Server.dll",
+    "Resources/Server/GrandCoopV/GrandCoopV.Core.dll",
+    "Resources/Server/GrandCoopV/GrandCoopV.Protocol.dll",
+    f"Resources/Client/GrandCoopV/GrandCoopV_Client_{suffix}.dll",
+}
+actual_dlls = {n for n in names if n.endswith(".dll")}
+if actual_dlls != expected_dlls:
+    print("FAIL: zip DLL manifest mismatch.\nExpected:", sorted(expected_dlls), "\nActual:", sorted(actual_dlls))
+    sys.exit(1)
+print(f"Manifest OK ({len(names)} files, 4 DLLs).")
+PYEOF
+
 ls -lh "$OUT_SRV" "$OUT_CLI" "$ROOT_DIR/dist/GrandCoopV-${CLIENT_VER}.zip"

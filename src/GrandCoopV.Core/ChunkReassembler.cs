@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace GrandCoopV.Core
 {
@@ -37,18 +35,9 @@ namespace GrandCoopV.Core
             _expiry = TimeSpan.FromSeconds(expirySeconds);
         }
 
-        public static string ComputeShortSha256Upper(byte[] data)
+        public static string ComputeFullSha256Upper(byte[] data)
         {
-            using (SHA256 sha = SHA256.Create())
-            {
-                byte[] digest = sha.ComputeHash(data ?? Array.Empty<byte>());
-                var sb = new StringBuilder(16);
-                for (int i = 0; i < 8 && i < digest.Length; i++)
-                {
-                    sb.Append(digest[i].ToString("X2"));
-                }
-                return sb.ToString();
-            }
+            return HashHelper.ComputeSha256Hex(data, byteCount: 32, upperCase: true);
         }
 
         public bool AddChunk(
@@ -125,7 +114,7 @@ namespace GrandCoopV.Core
 
             if (!string.IsNullOrEmpty(buf.ExpectedHash))
             {
-                string computed = ComputeShortSha256Upper(output);
+                string computed = ComputeFullSha256Upper(output);
                 if (!string.Equals(computed, buf.ExpectedHash, StringComparison.OrdinalIgnoreCase))
                     return false;
             }

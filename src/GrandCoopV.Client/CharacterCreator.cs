@@ -17,13 +17,13 @@ namespace StoryCoopSync
 {
     public class StoryCoopCharacterStudio : ClientScript
     {
-        private const int CHAR_STUDIO_VER = 53;
+        private const int CHAR_STUDIO_VER = CoopVersion.ProtocolVersion;
 
-        private const int EVT_ROLE = 0x53430001;
-        private const int EVT_CHAR_SAVE = 0x53430010;
-        private const int EVT_CHAR_REQ = 0x53430011;
-        private const int EVT_CHAR_LOAD = 0x53430012;
-        private const int EVT_CHAR_SYNC = 0x53430013;
+        private const int EVT_ROLE = CoopEvents.Role;
+        private const int EVT_CHAR_SAVE = CoopEvents.CharSave;
+        private const int EVT_CHAR_REQ = CoopEvents.CharReq;
+        private const int EVT_CHAR_LOAD = CoopEvents.CharLoad;
+        private const int EVT_CHAR_SYNC = CoopEvents.CharSync;
 
         private static readonly int HashFreemodeMale = unchecked((int)PedHash.FreemodeMale01);
         private static readonly int HashFreemodeFemale = unchecked((int)PedHash.FreemodeFemale01);

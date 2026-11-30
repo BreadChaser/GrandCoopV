@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace GrandCoopV.Core
@@ -17,7 +16,7 @@ namespace GrandCoopV.Core
                 normalized = "player";
 
             string slug = SanitizeSlug(normalized);
-            string suffix = ComputeShortHashHex(Encoding.UTF8.GetBytes(normalized), 4);
+            string suffix = HashHelper.ComputeSha256Hex(Encoding.UTF8.GetBytes(normalized), byteCount: 4, upperCase: false);
             return slug + "_" + suffix + ".json";
         }
 
@@ -50,21 +49,6 @@ namespace GrandCoopV.Core
 
             string result = sb.ToString().Trim('_', '-');
             return string.IsNullOrEmpty(result) ? "player" : result;
-        }
-
-        public static string ComputeShortHashHex(byte[] data, int byteCount)
-        {
-            using (SHA256 sha = SHA256.Create())
-            {
-                byte[] digest = sha.ComputeHash(data ?? Array.Empty<byte>());
-                int take = Math.Min(byteCount, digest.Length);
-                var sb = new StringBuilder(take * 2);
-                for (int i = 0; i < take; i++)
-                {
-                    sb.Append(digest[i].ToString("x2"));
-                }
-                return sb.ToString();
-            }
         }
 
         public static void WriteTextAtomically(string path, string content)

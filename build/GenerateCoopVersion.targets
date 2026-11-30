@@ -1,0 +1,23 @@
+<Project>
+  <Target Name="GenerateCoopVersion" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_CoopVersionFile>$(IntermediateOutputPath)CoopVersion.g.cs</_CoopVersionFile>
+      <_CoopVersionContent>// &lt;auto-generated from Version.props /&gt;
+namespace GrandCoopV.Protocol
+{
+    public static class CoopVersion
+    {
+        public const string DisplayVersion = "$(GrandCoopVersion)"%3B
+        public const string ClientDllSuffix = "$(GrandCoopDllSuffix)"%3B
+        public const int ProtocolVersion = $(GrandCoopProtocolVersion)%3B
+    }
+}
+</_CoopVersionContent>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_CoopVersionFile)" Lines="$(_CoopVersionContent)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(_CoopVersionFile)" />
+      <FileWrites Include="$(_CoopVersionFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

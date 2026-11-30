@@ -177,7 +177,7 @@ namespace StoryCoopSync
                     byte[] bytes = File.ReadAllBytes(dllPath);
                     if (bytes.Length >= 4096)
                     {
-                        string hash = ChunkReassembler.ComputeShortSha256Upper(bytes);
+                        string hash = ChunkReassembler.ComputeFullSha256Upper(bytes);
                         string name = Path.GetFileName(dllPath);
                         lock (_hotReloadLock)
                         {
@@ -215,7 +215,7 @@ namespace StoryCoopSync
 
                 byte[] bytes = await File.ReadAllBytesAsync(dllPath).ConfigureAwait(false);
                 if (bytes.Length < 4096) return;
-                string newHash = ChunkReassembler.ComputeShortSha256Upper(bytes);
+                string newHash = ChunkReassembler.ComputeFullSha256Upper(bytes);
 
                 string prevHash;
                 lock (_hotReloadLock) { prevHash = _clientDllHash; }
@@ -225,7 +225,7 @@ namespace StoryCoopSync
                 await Task.Delay(250).ConfigureAwait(false);
                 byte[] stableBytes = await File.ReadAllBytesAsync(dllPath).ConfigureAwait(false);
                 if (stableBytes.Length < 4096) return;
-                string stableHash = ChunkReassembler.ComputeShortSha256Upper(stableBytes);
+                string stableHash = ChunkReassembler.ComputeFullSha256Upper(stableBytes);
                 if (!string.Equals(stableHash, newHash, StringComparison.OrdinalIgnoreCase))
                     return;
 

@@ -99,7 +99,7 @@ namespace GrandCoopV.Tests
         {
             var reassembler = new ChunkReassembler(maxTotalBytes: 1024, maxChunks: 8);
             byte[] payload = Encoding.UTF8.GetBytes("GrandCoopV-verified-payload-123456");
-            string hash = ChunkReassembler.ComputeShortSha256Upper(payload);
+            string hash = ChunkReassembler.ComputeFullSha256Upper(payload);
             byte[] part0 = new byte[16];
             byte[] part1 = new byte[payload.Length - 16];
             Buffer.BlockCopy(payload, 0, part0, 0, 16);
