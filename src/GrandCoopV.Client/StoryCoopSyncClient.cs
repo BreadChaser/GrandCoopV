@@ -203,6 +203,13 @@ namespace StoryCoopSync
         private readonly List<Vehicle> _collisionDisabledCutsceneVehs = new List<Vehicle>();
         private readonly HashSet<int> _hostOriginatedVehIds = new HashSet<int>();
         private readonly HashSet<int> _hostOriginatedVehHandles = new HashSet<int>();
+        private readonly HashSet<int> _boostedAllyVehHandles = new HashSet<int>();
+        private readonly HashSet<int> _reportedDeadAllyVehHandles = new HashSet<int>();
+        private readonly Dictionary<string, DateTime> _diagCooldowns = new Dictionary<string, DateTime>();
+        private int _dupVehKillsCount = 0;
+        private int _dupNoColPairsCount = 0;
+        private int _buddyHijackDropsCount = 0;
+        private int _airSnapsCount = 0;
         private DateTime _buddyRegroupAt = DateTime.MinValue;
         private bool _buddyDowned = false;
         private DateTime _buddyDownedAt = DateTime.MinValue;
@@ -363,6 +370,27 @@ namespace StoryCoopSync
                 {
                     API.SendCustomEvent(EVT_DEBUG_LOG, msg);
                 }
+            }
+            catch { }
+        }
+
+        // High-signal live incident telemetry (visible immediately on server console even when DebugTelemetry=false)
+        private void SendDiag(string tag, string detail, double cooldownSec = 1.5)
+        {
+            try
+            {
+                if (!_running || !API.IsOnServer) return;
+                DateTime now = DateTime.UtcNow;
+                string key = tag + "|" + (detail.Length > 36 ? detail.Substring(0, 36) : detail);
+                DateTime last;
+                if (cooldownSec > 0.0 && _diagCooldowns.TryGetValue(key, out last) && (now - last).TotalSeconds < cooldownSec)
+                    return;
+                _diagCooldowns[key] = now;
+                if (_diagCooldowns.Count > 120) _diagCooldowns.Clear();
+
+                string line = "DIAG:" + tag + " " + detail;
+                SendTelemetry(line);
+                API.SendCustomEvent(EVT_COOP_CMD, line);
             }
             catch { }
         }
@@ -1875,7 +1903,9 @@ namespace StoryCoopSync
                         me.Velocity = Vector3.Zero;
                         me.IsInvincible = true;
                         _buddySpawnProtectUntil = now.AddSeconds(2.0);
-                        SendTelemetry("POST_CS_AIR_SNAP z=" + anchor.Z.ToString("F1", CultureInfo.InvariantCulture));
+                        _airSnapsCount++;
+                        SendDiag("AIR_SNAP", string.Format(CultureInfo.InvariantCulture,
+                            "hAbove={0:F1} -> z={1:F1} tot={2}", hAbove, anchor.Z, _airSnapsCount), 0.5);
                     }
                 }
             }
@@ -2195,6 +2225,8 @@ namespace StoryCoopSync
                 TickHostWingmanSpawn();
                 CheckHostProtagonistSwitch();
                 TickHostWorldStateScan(now);
+                // EVERY FRAME on Host: stop double vehicles & physics clipping BEFORE GTA V resolves a single crash impulse!
+                GuardHostAgainstDuplicateRemoteVehicles();
             }
 
             // On Buddy: zero local spawn densities every frame (replaces buggy RAGECOOP WorldThread.Traffic!)
@@ -2220,12 +2252,12 @@ namespace StoryCoopSync
                 DrawBuddyMissionHud();
             }
 
-            // Every 200ms on Host: fast detection of dialogue lines, cutscenes & duplicate remote vehicle shield
+            // Every 200ms on Host: fast detection of dialogue lines, cutscenes & ally mission vehicle durability shield
             if (_roleKnown && _isHost && (now - _lastTick200).TotalMilliseconds >= 200)
             {
                 _lastTick200 = now;
                 CheckHostDialogueAndCutscene();
-                GuardHostAgainstDuplicateRemoteVehicles();
+                ProtectHostAllyMissionVehicles();
             }
 
             // Every 500ms: relationships, combat targeting, Buddy EntityPool-safe clean world, mission vehicle guard
@@ -2583,8 +2615,30 @@ namespace StoryCoopSync
         }
 
         // ============================================================
-        // HOST: ANTI-DUPLICATE & ANTI-PHYSICS-EXPLOSION VEHICLE SHIELD
+        // HOST: PER-FRAME ANTI-DOUBLE-VEHICLE & ZERO-COLLISION SHIELD
         // ============================================================
+        private static float GetVehicleNoColRadius(Vehicle v)
+        {
+            if (v == null || !v.Exists()) return 9.0f;
+            if (v.IsPlane || v.IsHelicopter) return 24.0f;
+            if (v.IsBoat) return 16.0f;
+            VehicleClass vc = v.ClassType;
+            if (vc == VehicleClass.Commercial || vc == VehicleClass.Industrial || vc == VehicleClass.Military || vc == VehicleClass.Utility)
+                return 14.0f;
+            return 9.0f;
+        }
+
+        private static float GetVehicleDuplicateRadius(Vehicle v)
+        {
+            if (v == null || !v.Exists()) return 6.5f;
+            if (v.IsPlane || v.IsHelicopter) return 20.0f;
+            if (v.IsBoat) return 14.0f;
+            VehicleClass vc = v.ClassType;
+            if (vc == VehicleClass.Commercial || vc == VehicleClass.Industrial || vc == VehicleClass.Military || vc == VehicleClass.Utility)
+                return 10.0f;
+            return 6.5f;
+        }
+
         private void GuardHostAgainstDuplicateRemoteVehicles()
         {
             if (!_isHost || !_running || _vehsByIdField == null) return;
@@ -2593,8 +2647,11 @@ namespace StoryCoopSync
                 Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
                 if (dv == null || dv.Count == 0) return;
 
+                Ped me = Game.Player.Character;
+                Vehicle myVeh = (me != null && me.Exists() && me.IsInVehicle()) ? me.CurrentVehicle : null;
+                int myVehHandle = (myVeh != null && myVeh.Exists()) ? myVeh.Handle : 0;
+
                 HashSet<int> remotePlayerHandles = new HashSet<int>();
-                List<Vector3> remotePlayerPositions = new List<Vector3>();
                 Dictionary<int, RageCoop.Client.Player> players = API.Players;
                 if (players != null)
                 {
@@ -2605,7 +2662,6 @@ namespace StoryCoopSync
                         if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
                         {
                             remotePlayerHandles.Add(pl.Character.MainPed.Handle);
-                            remotePlayerPositions.Add(pl.Character.MainPed.Position);
                         }
                     }
                 }
@@ -2613,12 +2669,10 @@ namespace StoryCoopSync
                 foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
                 {
                     if (sv == null || sv.IsLocal) continue;
-                    // NEVER delete any active Co-op Wingman vehicle!
-                    if (_activeWingmanSyncIds.Contains(sv.ID)) continue;
-
                     Vehicle rv = sv.MainVehicle;
                     if (rv == null || !rv.Exists()) continue;
 
+                    bool isWingman = _activeWingmanSyncIds.Contains(sv.ID);
                     bool hasRemotePlayer = false;
                     Ped drv = rv.Driver;
                     if (drv != null && drv.Exists() && remotePlayerHandles.Contains(drv.Handle))
@@ -2641,18 +2695,8 @@ namespace StoryCoopSync
                         }
                     }
 
-                    // Also protect if Buddy is within 15m of this vehicle (never despawn a parked car Buddy is using!)
-                    bool buddyNextToVeh = false;
-                    for (int rp = 0; rp < remotePlayerPositions.Count; rp++)
-                    {
-                        if (rv.Position.DistanceTo(remotePlayerPositions[rp]) < 15.0f)
-                        {
-                            buddyNextToVeh = true;
-                            break;
-                        }
-                    }
-
-                    Vehicle[] nearbyLocal = World.GetNearbyVehicles(rv.Position, 12f);
+                    float scanRadius = GetVehicleNoColRadius(rv);
+                    Vehicle[] nearbyLocal = World.GetNearbyVehicles(rv.Position, scanRadius);
                     if (nearbyLocal == null) continue;
 
                     for (int i = 0; i < nearbyLocal.Length; i++)
@@ -2661,29 +2705,205 @@ namespace StoryCoopSync
                         if (lv == null || !lv.Exists() || lv.Handle == rv.Handle) continue;
                         if (IsRemoteSyncedVehicle(lv.Handle)) continue;
 
-                        bool localIsMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle);
-                        if (!localIsMission) continue; // Only shield genuine Host mission vehicles/props — NEVER normal traffic!
+                        bool localIsMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle) ||
+                                              (myVehHandle != 0 && lv.Handle == myVehHandle) ||
+                                              _boostedAllyVehHandles.Contains(lv.Handle);
+                        if (!localIsMission) continue; // Only shield Host mission/ally vehicles — NEVER normal traffic!
 
+                        float noColRad = Math.Max(scanRadius, GetVehicleNoColRadius(lv));
+                        float dupRad = Math.Max(GetVehicleDuplicateRadius(rv), GetVehicleDuplicateRadius(lv));
                         float dist = rv.Position.DistanceTo(lv.Position);
                         bool sameModel = (rv.Model.Hash == lv.Model.Hash);
 
-                        if (dist < 3.5f)
+                        if (dist < noColRad)
                         {
-                            // Always prevent violent physics clipping between a remote vehicle and Host's mission vehicle
-                            // WITHOUT deleting Buddy's actively-synced vehicle (which previously caused despawn/respawn flicker!)
+                            // Bidirectional zero-collision on frame 0: makes it physically impossible for a remote/duplicate
+                            // vehicle or aircraft to clip, smash, or detonate Ron's plane or any Host mission vehicle!
                             Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
+                            Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, rv.Handle, false);
+                            _dupNoColPairsCount++;
+                            SendDiag("DUP_NOCOL", string.Format(CultureInfo.InvariantCulture,
+                                "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
+                                sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, hasRemotePlayer ? 1 : 0, isWingman ? 1 : 0), 4.0);
                         }
 
-                        if (!hasRemotePlayer && !buddyNextToVeh && sameModel && dist < 1.2f && rv.Speed < 0.5f)
+                        // Delete ANY unoccupied duplicate clone overlapping a Host mission vehicle (even if moving or Buddy is nearby!)
+                        if (!hasRemotePlayer && !isWingman && sameModel && dist < dupRad)
                         {
-                            // Only remove a truly abandoned exact-overlap same-model duplicate with no player anywhere nearby
+                            int killedId = sv.ID;
+                            int killedModel = rv.Model.Hash;
+                            float killedSpeed = rv.Speed;
                             Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
                             Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
+                            rv.IsPositionFrozen = true;
+                            rv.PositionNoOffset = new Vector3(0f, 0f, -500f);
                             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, rv.Handle, true, true);
                             rv.Delete();
                             _delVehsCount++;
+                            _dupVehKillsCount++;
+                            SendDiag("DUP_VEH_KILL", string.Format(CultureInfo.InvariantCulture,
+                                "rvId={0} model=0x{1:X} d={2:F1}m spd={3:F1} lvHP={4} lvEng={5:F0} total={6}",
+                                killedId, killedModel, dist, killedSpeed, lv.Health, lv.EngineHealth, _dupVehKillsCount), 0.5);
                             break;
                         }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // ============================================================
+        // HOST: ALLY MISSION VEHICLE DURABILITY & ANTI-EXPLOSION SHIELD
+        // (Protects ally rides like Ron's plane / Lamar's van from co-op
+        // bumps & physics glitches while keeping enemy vehicles 100% destroyable!)
+        // ============================================================
+        private void ProtectHostAllyMissionVehicles()
+        {
+            if (!_isHost || !_running) return;
+            if (!Game.IsMissionActive)
+            {
+                if (_boostedAllyVehHandles.Count > 0) _boostedAllyVehHandles.Clear();
+                if (_reportedDeadAllyVehHandles.Count > 0) _reportedDeadAllyVehHandles.Clear();
+                return;
+            }
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            try
+            {
+                HashSet<int> remotePlayerHandles = new HashSet<int>();
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null)
+                {
+                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                    {
+                        if (kv.Key == API.LocalPlayerID) continue;
+                        RageCoop.Client.Player pl = kv.Value;
+                        if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                        {
+                            remotePlayerHandles.Add(pl.Character.MainPed.Handle);
+                        }
+                    }
+                }
+
+                Vehicle myVeh = me.IsInVehicle() ? me.CurrentVehicle : null;
+                int myVehHandle = (myVeh != null && myVeh.Exists()) ? myVeh.Handle : 0;
+
+                Vehicle[] nearby = World.GetNearbyVehicles(me.Position, 220f);
+                if (nearby == null) return;
+
+                for (int i = 0; i < nearby.Length; i++)
+                {
+                    Vehicle v = nearby[i];
+                    if (v == null || !v.Exists()) continue;
+                    if (IsRemoteSyncedVehicle(v.Handle)) continue;
+                    if (!Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle)) continue;
+
+                    // Log immediately if a previously shielded ally mission vehicle ever dies/explodes!
+                    if (v.IsDead)
+                    {
+                        if (_boostedAllyVehHandles.Contains(v.Handle) && _reportedDeadAllyVehHandles.Add(v.Handle))
+                        {
+                            SendDiag("ALLY_VEH_DEAD", string.Format(CultureInfo.InvariantCulture,
+                                "h={0} model=0x{1:X} eng={2:F0} body={3:F0} pos=({4:F0},{5:F0},{6:F0})",
+                                v.Handle, v.Model.Hash, v.EngineHealth, v.BodyHealth, v.Position.X, v.Position.Y, v.Position.Z), 0.2);
+                        }
+                        continue;
+                    }
+
+                    bool isHostVeh = (myVehHandle != 0 && v.Handle == myVehHandle);
+                    bool hasAllyNpc = false;
+                    bool hasHostileNpc = false;
+
+                    Ped[] occ = v.Occupants;
+                    if (occ != null)
+                    {
+                        for (int o = 0; o < occ.Length; o++)
+                        {
+                            Ped p = occ[o];
+                            if (p == null || !p.Exists() || p.IsDead || p == me) continue;
+                            if (remotePlayerHandles.Contains(p.Handle)) continue;
+
+                            int rel = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
+                            int grpRel = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_GROUPS, p.RelationshipGroup.Hash, me.RelationshipGroup.Hash);
+                            if (rel >= 4 || grpRel >= 4)
+                            {
+                                hasHostileNpc = true;
+                                break;
+                            }
+                            if ((rel >= 0 && rel <= 2) || (grpRel >= 0 && grpRel <= 2))
+                            {
+                                hasAllyNpc = true;
+                            }
+                        }
+                    }
+
+                    // NEVER buff enemy vehicles!
+                    if (hasHostileNpc) continue;
+                    if (!hasAllyNpc && !isHostVeh) continue;
+
+                    bool firstBoost = _boostedAllyVehHandles.Add(v.Handle);
+
+                    Function.Call(Hash.SET_VEHICLE_STRONG, v.Handle, true);
+                    Function.Call(Hash.SET_VEHICLE_EXPLODES_ON_HIGH_EXPLOSION_DAMAGE, v.Handle, false);
+
+                    if (hasAllyNpc)
+                    {
+                        // AI-driven ally mission vehicles (Ron's plane, Lamar's van, etc.):
+                        // collision-proof + fire-proof + 4x HP so co-op bumps/desync NEVER blow them up!
+                        Function.Call(Hash.SET_ENTITY_PROOFS, v.Handle, false, true, false, true, true, false, false, false);
+                        if (firstBoost)
+                        {
+                            if (v.MaxHealth < 4000) v.MaxHealth = 4000;
+                            if (v.Health < 4000) v.Health = 4000;
+                            if (v.BodyHealth < 2500f) v.BodyHealth = 2500f;
+                            if (v.EngineHealth < 2500f) v.EngineHealth = 2500f;
+                            if (v.PetrolTankHealth < 1500f) v.PetrolTankHealth = 1500f;
+                            SendDiag("ALLY_SHIELD", string.Format(CultureInfo.InvariantCulture,
+                                "h={0} model=0x{1:X} air={2} hp={3} eng={4:F0}",
+                                v.Handle, v.Model.Hash, (v.IsPlane || v.IsHelicopter) ? 1 : 0, v.Health, v.EngineHealth), 1.0);
+                        }
+                        else
+                        {
+                            // Prevent spontaneous fuel-tank / engine fire detonation from minor clips
+                            if (v.PetrolTankHealth > 0f && v.PetrolTankHealth < 1000f)
+                            {
+                                SendDiag("ALLY_SAVE", string.Format(CultureInfo.InvariantCulture,
+                                    "h={0} model=0x{1:X} petrol={2:F0}->1200 eng={3:F0}",
+                                    v.Handle, v.Model.Hash, v.PetrolTankHealth, v.EngineHealth), 3.0);
+                                v.PetrolTankHealth = 1200f;
+                            }
+                            if (v.EngineHealth > 0f && v.EngineHealth < 650f)
+                            {
+                                SendDiag("ALLY_SAVE", string.Format(CultureInfo.InvariantCulture,
+                                    "h={0} model=0x{1:X} eng={2:F0}->1000 hp={3}",
+                                    v.Handle, v.Model.Hash, v.EngineHealth, v.Health), 3.0);
+                                v.EngineHealth = 1000f;
+                            }
+                        }
+
+                        // Keep ally NPCs inside the vehicle safe from collision/fire bumps
+                        if (occ != null)
+                        {
+                            for (int o = 0; o < occ.Length; o++)
+                            {
+                                Ped p = occ[o];
+                                if (p == null || !p.Exists() || p.IsDead || p == me || remotePlayerHandles.Contains(p.Handle)) continue;
+                                Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, false, true, false, false, false, false);
+                                if (p.MaxHealth < 500) p.MaxHealth = 500;
+                                if (p.Health < 350) p.Health = 500;
+                            }
+                        }
+                    }
+                    else if (isHostVeh && firstBoost)
+                    {
+                        // Host's own mission vehicle: 2x health & strong chassis without removing normal crash feel
+                        if (v.MaxHealth < 2500) v.MaxHealth = 2500;
+                        if (v.Health < 2500) v.Health = 2500;
+                        if (v.BodyHealth < 1800f) v.BodyHealth = 1800f;
+                        if (v.EngineHealth < 1800f) v.EngineHealth = 1800f;
+                        if (v.PetrolTankHealth < 1200f) v.PetrolTankHealth = 1200f;
                     }
                 }
             }

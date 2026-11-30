@@ -266,19 +266,63 @@ namespace StoryCoopSync
                 }
                 else
                 {
-                    // Local vehicle owned by Buddy (e.g., Wingman car or car Buddy is driving): keep persistent
-                    // so SET_VEHICLE_POPULATION_BUDGET(0) on Buddy NEVER garbage-collects it when Buddy steps out!
-                    if (!_isHost && (_hostOriginatedVehIds.Contains(sv.ID) || _buddyProtectedVehHandles.Contains(v.Handle) || sv.ID == _buddyMyWingmanSyncId))
+                    if (!_isHost)
                     {
-                        try
+                        bool buddyInThisVeh = (myCurVehHandle != 0 && v.Handle == myCurVehHandle);
+                        bool isWingmanVeh = (sv.ID == _buddyMyWingmanSyncId);
+
+                        // CRITICAL ANTI-DOUBLE-VEHICLE GUARD ON PARTNER (frame 0):
+                        // 1. If RAGECOOP accidentally flipped ownership (IsLocal=true) of an NPC-driven vehicle
+                        //    (like Ron's Cuban 800!) onto Partner while Partner isn't even inside it, immediately drop
+                        //    Partner's hijacked local copy so Partner NEVER bounces a duplicate plane back onto Host!
+                        if (!buddyInThisVeh && !isWingmanVeh)
                         {
-                            if (!v.IsPersistent)
+                            Ped drv = null;
+                            try { drv = v.Driver; } catch { }
+                            bool npcDriver = (drv != null && drv.Exists() && drv != me &&
+                                              (remotePlayerHandles == null || !remotePlayerHandles.Contains(drv.Handle)));
+                            bool strayNonHostVeh = _cleanWorldEnabled &&
+                                                   !_buddyPlayingCutscene &&
+                                                   !_hostOriginatedVehIds.Contains(sv.ID) &&
+                                                   !_hostOriginatedVehHandles.Contains(v.Handle) &&
+                                                   !_buddyProtectedVehHandles.Contains(v.Handle) &&
+                                                   (me == null || !me.Exists() || me.LastVehicle == null || !me.LastVehicle.Exists() || v.Handle != me.LastVehicle.Handle);
+
+                            if (npcDriver || strayNonHostVeh)
                             {
-                                v.IsPersistent = true;
-                                _markedPersistentVehHandles.Add(v.Handle);
+                                try
+                                {
+                                    int dropId = sv.ID;
+                                    int dropModel = v.Model.Hash;
+                                    bool isAir = v.IsPlane || v.IsHelicopter;
+                                    Function.Call(Hash.SET_ENTITY_COLLISION, v.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, v.Handle, true, true);
+                                    v.Delete();
+                                    _delVehsCount++;
+                                    _buddyHijackDropsCount++;
+                                    SendDiag("BUDDY_DROP_VEH", string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                                        "id={0} m=0x{1:X} air={2} npcDrv={3} stray={4} tot={5}",
+                                        dropId, dropModel, isAir ? 1 : 0, npcDriver ? 1 : 0, strayNonHostVeh ? 1 : 0, _buddyHijackDropsCount), 1.0);
+                                }
+                                catch { }
+                                continue;
                             }
                         }
-                        catch { }
+
+                        // Local vehicle owned by Buddy (e.g., Wingman car or car Buddy is driving): keep persistent
+                        // so SET_VEHICLE_POPULATION_BUDGET(0) on Buddy NEVER garbage-collects it when Buddy steps out!
+                        if (_hostOriginatedVehIds.Contains(sv.ID) || _buddyProtectedVehHandles.Contains(v.Handle) || isWingmanVeh)
+                        {
+                            try
+                            {
+                                if (!v.IsPersistent)
+                                {
+                                    v.IsPersistent = true;
+                                    _markedPersistentVehHandles.Add(v.Handle);
+                                }
+                            }
+                            catch { }
+                        }
                     }
                     continue;
                 }

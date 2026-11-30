@@ -985,9 +985,9 @@ namespace StoryCoopSync
                 MaintainLocalFreemodeAppearance();
             }
 
-            // Auto-persist Partner's weapons + attachments + tints every 10s when loadout changes
+            // Auto-persist Partner's weapons + attachments + tints every 30s when loadout changes
             if (!_isHostRole && _roleKnown && _profileLoadedFromServer && !_pendingLocalApply &&
-                _profile != null && (now - _lastWeaponPersistCheck).TotalSeconds >= 10.0)
+                _profile != null && (now - _lastWeaponPersistCheck).TotalSeconds >= 30.0)
             {
                 _lastWeaponPersistCheck = now;
                 if (me != null && me.Exists() && !me.IsDead && Game.Player.IsAlive)

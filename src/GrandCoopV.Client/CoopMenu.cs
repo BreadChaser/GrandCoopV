@@ -420,6 +420,7 @@ namespace StoryCoopSync
         {
             if (!_running || e.Args == null || e.Args.Length < 1) return;
             string cmd = e.Args[0] as string ?? "";
+            if (cmd.StartsWith("DIAG:", StringComparison.Ordinal)) return;
 
             API.QueueAction(() =>
             {

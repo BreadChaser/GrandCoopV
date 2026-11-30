@@ -496,6 +496,7 @@ namespace StoryCoopSync
                     appliedHandles.Add(ent);
                     ApplyComponentsToPedHandle(ent, o.Draw, o.Tex, o.Pal);
                     ApplyPropsToPedHandle(ent, o.PropIdx, o.PropTex);
+                    SendDiag("CS_CLOTHES", "slot=" + kv.Key + " m=0x" + o.ModelHash.ToString("X"), 5.0);
                 }
             }
 
