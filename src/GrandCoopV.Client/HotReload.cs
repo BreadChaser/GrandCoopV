@@ -10,6 +10,9 @@ namespace StoryCoopSync
 {
     public partial class StoryCoopSyncClient
     {
+        private bool _skipPartnerRestoreOnStop = false;
+
+#if GRANDCOOP_DEVTOOLS
         private const string APPDOMAIN_ACTIVE_GEN_KEY = "StoryCoopSync_ActiveGen";
         private const string APPDOMAIN_LOADED_HASH_KEY = "StoryCoopSync_LoadedHash";
         private const string APPDOMAIN_LOADED_ASM_KEY = "StoryCoopSync_LoadedAsm";
@@ -45,11 +48,6 @@ namespace StoryCoopSync
             {
                 object g = AppDomain.CurrentDomain.GetData(APPDOMAIN_ACTIVE_GEN_KEY);
                 if (g is int && _myGen > 0 && (int)g > _myGen)
-                {
-                    return true;
-                }
-                object v = AppDomain.CurrentDomain.GetData("StoryCoopSync_ActiveVer");
-                if (v is int && (int)v > SCRIPT_VER)
                 {
                     return true;
                 }
@@ -133,7 +131,7 @@ namespace StoryCoopSync
             if (!_running || IsSuperseded() || _hotReloadInProgress) return;
             if (e == null || e.Args == null || e.Args.Length < 5) return;
 
-            if (!SafeArgs.TryGetString(e.Args, 0, out string rawHash, 64) || string.IsNullOrWhiteSpace(rawHash)) return;
+            if (!SafeArgs.TryGetString(e.Args, 0, out string rawHash, 128) || string.IsNullOrWhiteSpace(rawHash)) return;
             string hash = rawHash.Trim().ToUpperInvariant();
             if (string.Equals(hash, GetLoadedClientHash(), StringComparison.OrdinalIgnoreCase)) return;
 
@@ -181,13 +179,14 @@ namespace StoryCoopSync
                 return;
             }
 
+            bool stoppedOld = false;
+            var startedNew = new List<ClientScript>();
             try
             {
                 ClientResource resRef = CurrentResource;
                 Assembly oldAsm = typeof(StoryCoopSyncClient).Assembly;
 
-                // 1. Validate, load, and instantiate the replacement assembly BEFORE stopping the live client!
-                //    If loading or reflection fails, the current client stays running cleanly.
+                // 1. Validate, load, instantiate, and start replacement scripts BEFORE stopping the live client.
                 Assembly newAsm = Assembly.Load(dllBytes);
                 Type[] types = newAsm.GetTypes();
                 List<ClientScript> newScripts = new List<ClientScript>();
@@ -218,7 +217,19 @@ namespace StoryCoopSync
                     return;
                 }
 
-                // 2. Replacement assembly is verified and instantiated -> now cleanly stop the old scripts
+                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_ASM_KEY, newAsm);
+                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_HASH_KEY, hash);
+
+                for (int i = 0; i < newScripts.Count; i++)
+                {
+                    newScripts[i].OnStart();
+                    startedNew.Add(newScripts[i]);
+                }
+
+                // 2. Replacement scripts are running -> now stop the old instance without restoring Partner inventory.
+                stoppedOld = true;
+                _skipPartnerRestoreOnStop = true;
+
                 try
                 {
                     Action stopStudio = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_StopAction") as Action;
@@ -231,9 +242,6 @@ namespace StoryCoopSync
 
                 this.OnStop();
 
-                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_ASM_KEY, newAsm);
-                AppDomain.CurrentDomain.SetData(APPDOMAIN_LOADED_HASH_KEY, hash);
-
                 if (resRef != null && resRef.Scripts != null)
                 {
                     resRef.Scripts.RemoveAll(s => s != null && s.GetType().Assembly == oldAsm);
@@ -243,19 +251,33 @@ namespace StoryCoopSync
                     }
                 }
 
-                for (int i = 0; i < newScripts.Count; i++)
-                {
-                    newScripts[i].OnStart();
-                }
-
                 Notification.PostTicker("~g~Grand Coop V:~w~ Hot-reloaded client live (" + CoopVersion.DisplayVersion + ")", false);
             }
             catch (Exception ex)
             {
                 _hotReloadInProgress = false;
-                API.Logger?.Error("[GrandCoopV] Live hot-reload failed (kept previous client active): " + ex.Message);
+                if (!stoppedOld)
+                {
+                    for (int i = 0; i < startedNew.Count; i++)
+                    {
+                        try { startedNew[i].OnStop(); }
+                        catch (Exception stopEx)
+                        {
+                            API.Logger?.Warning("[GrandCoopV] Rollback stop failed: " + stopEx.Message);
+                        }
+                    }
+                    API.Logger?.Error("[GrandCoopV] Live hot-reload aborted before stopping previous client: " + ex.Message);
+                }
+                else
+                {
+                    API.Logger?.Error("[GrandCoopV] Live hot-reload failed after stopping previous client (reconnect to recover): " + ex.Message);
+                }
                 Notification.PostTicker("~r~Grand Coop V:~w~ Hot-reload failed: " + ex.Message, false);
             }
         }
+#else
+        private bool IsSuperseded() => false;
+        private static string GetLoadedClientHash() => string.Empty;
+#endif
     }
 }

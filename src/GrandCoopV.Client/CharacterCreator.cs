@@ -593,7 +593,9 @@ namespace StoryCoopSync
             }
             catch { }
 
+#if GRANDCOOP_DEVTOOLS
             StoryCoopSyncClient.UnregisterScriptHandlersFromRageCoop(typeof(StoryCoopCharacterStudio));
+#endif
 
             try
             {

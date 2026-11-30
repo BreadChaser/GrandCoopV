@@ -245,8 +245,10 @@ namespace StoryCoopSync
         public override void OnStart()
         {
             _running = true;
+            _skipPartnerRestoreOnStop = false;
+#if GRANDCOOP_DEVTOOLS
             _myGen = BumpActiveGen();
-            try { AppDomain.CurrentDomain.SetData("StoryCoopSync_ActiveVer", SCRIPT_VER); } catch { }
+#endif
 
             InitEntityPoolReflection();
             InitSyncStabilizerReflection();
@@ -265,7 +267,9 @@ namespace StoryCoopSync
             API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamageReceived);
             API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSyncReceived);
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSyncReceived);
+#if GRANDCOOP_DEVTOOLS
             API.RegisterCustomEventHandler(EVT_CLIENT_HOTRELOAD, OnClientHotReloadChunk);
+#endif
 
             API.QueueAction(() =>
             {
@@ -331,7 +335,10 @@ namespace StoryCoopSync
                 API.Events.OnKeyDown -= OnKeyDown;
             }
             catch { }
+#if GRANDCOOP_DEVTOOLS
             UnregisterScriptHandlersFromRageCoop(typeof(StoryCoopSyncClient));
+#endif
+            bool skipRestore = _skipPartnerRestoreOnStop;
 
             API.QueueAction(() =>
             {
@@ -344,7 +351,7 @@ namespace StoryCoopSync
                 Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
                 if (!_isHost)
                 {
-                    _partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend);
+                    _partnerSaveGuard.ExitPartnerSession(_partnerSaveBackend, skipRestore: skipRestore);
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
