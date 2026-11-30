@@ -33,6 +33,7 @@ namespace StoryCoopSync
 
         private readonly object _hostLock = new object();
         private readonly HostElectionEngine _hostElection = new HostElectionEngine();
+        private readonly CoopWalletEngine _walletEngine = new CoopWalletEngine();
         private readonly object _hotReloadLock = new object();
         private readonly object _snapshotLock = new object();
         private readonly ChunkReassembler _snapshotReassembler =
@@ -396,6 +397,7 @@ namespace StoryCoopSync
             _lastHostState = null;
             _lastWorldState = null;
             _lastHostOutfit = null;
+            _walletEngine.Reset();
 
             int hostIdInt = hostId.HasValue ? unchecked((int)hostId.Value) : 0;
             var notified = new List<Client>();
@@ -433,17 +435,20 @@ namespace StoryCoopSync
             object[] hostState;
             object[] worldState;
             object[] hostOutfit;
+            int walletBalance;
 
             lock (_hostLock)
             {
                 hostState = _lastHostState;
                 worldState = _lastWorldState;
                 hostOutfit = _lastHostOutfit;
+                walletBalance = _walletEngine.CurrentBalance;
             }
 
             if (hostState != null) client.SendCustomEvent(CoopEvents.HostState, hostState);
             if (worldState != null) client.SendCustomEvent(CoopEvents.WorldState, worldState);
             if (hostOutfit != null) client.SendCustomEvent(CoopEvents.OutfitSync, hostOutfit);
+            if (walletBalance >= 0) client.SendCustomEvent(CoopEvents.CoopCmd, "WALLET_SYNC", walletBalance);
         }
 
         private void AssignRoleAndSync(Client client, string sourceTag, int clientProtoVer = 0, string clientHash = "")
@@ -575,10 +580,27 @@ namespace StoryCoopSync
         private void OnHostState(CustomEventReceivedArgs e)
         {
             if (!IsHostClient(e?.Client) || e.Args == null || e.Args.Length < 9) return;
-            lock (_hostLock) { _lastHostState = e.Args; }
+            bool walletChanged = false;
+            int walletBalance = -1;
+            lock (_hostLock)
+            {
+                _lastHostState = e.Args;
+                if (SafeArgs.TryGetInt(e.Args, 2, out int hostMoney, 0, int.MaxValue))
+                {
+                    walletChanged = _walletEngine.SyncHostBalance(hostMoney);
+                    walletBalance = _walletEngine.CurrentBalance;
+                }
+            }
 
             var partners = GetPartners();
-            if (partners.Count > 0) API.SendCustomEvent(partners, CoopEvents.HostState, e.Args);
+            if (partners.Count > 0)
+            {
+                API.SendCustomEvent(partners, CoopEvents.HostState, e.Args);
+                if (walletChanged && walletBalance >= 0)
+                {
+                    API.SendCustomEvent(partners, CoopEvents.CoopCmd, "WALLET_SYNC", walletBalance);
+                }
+            }
         }
 
         private void OnBuddyWanted(CustomEventReceivedArgs e)
@@ -638,9 +660,16 @@ namespace StoryCoopSync
         {
             if (e?.Client == null) return;
 
-            SafeArgs.TryGetInt(e.Args, 0, out int clientProtoVer, 0, 10000);
-            SafeArgs.TryGetString(e.Args, 1, out string rawHash, 64);
-            string clientHash = (rawHash ?? string.Empty).Trim().ToUpperInvariant();
+            ClientHelloMessage.TryDecode(e.Args, out ClientHelloMessage hello);
+            int clientProtoVer = hello.ProtocolVersion;
+            string clientHash = hello.ClientHash;
+
+            if (clientProtoVer > 0 && clientProtoVer != CoopVersion.ProtocolVersion)
+            {
+                Logger?.Warning(
+                    $"[GrandCoopV] Protocol mismatch from '{e.Client.Username}': client proto={clientProtoVer}, server proto={CoopVersion.ProtocolVersion} (v{CoopVersion.DisplayVersion})");
+                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "PROTOCOL_MISMATCH", CoopVersion.ProtocolVersion, clientProtoVer);
+            }
 
             AssignRoleAndSync(e.Client, "Client HELLO", clientProtoVer, clientHash);
 
@@ -695,28 +724,43 @@ namespace StoryCoopSync
 
         private void OnVehDamage(CustomEventReceivedArgs e)
         {
-            if (e?.Client == null || e.Args == null || e.Args.Length < 6) return;
-            BroadcastToOtherReadyClients(e.Client, CoopEvents.VehDamage, e.Args);
+            if (e?.Client == null) return;
+            if (!VehDamageMessage.TryDecode(e.Args, out VehDamageMessage msg))
+            {
+                Logger?.Warning($"[GrandCoopV] Dropped malformed VehDamage event from '{e.Client.Username}'");
+                return;
+            }
+            BroadcastToOtherReadyClients(e.Client, CoopEvents.VehDamage, msg.Encode());
         }
 
         private void OnOutfitSync(CustomEventReceivedArgs e)
         {
-            if (e?.Client == null || e.Args == null || e.Args.Length < 4) return;
-            if (IsHostClient(e.Client))
+            if (e?.Client == null) return;
+            int? senderId = GetAuthoritativeClientId(e.Client);
+            if (!senderId.HasValue) return;
+            if (!OutfitSyncMessage.TryDecode(e.Args, out OutfitSyncMessage msg))
             {
-                lock (_hostLock) { _lastHostOutfit = e.Args; }
+                Logger?.Warning($"[GrandCoopV] Dropped malformed OutfitSync event from '{e.Client.Username}'");
+                return;
             }
-            BroadcastToOtherReadyClients(e.Client, CoopEvents.OutfitSync, e.Args);
+
+            bool isHost = IsHostClient(e.Client);
+            object[] stamped = msg.WithAuthoritativeSender(senderId.Value, isHost).Encode();
+            if (isHost)
+            {
+                lock (_hostLock) { _lastHostOutfit = stamped; }
+            }
+            BroadcastToOtherReadyClients(e.Client, CoopEvents.OutfitSync, stamped);
         }
 
         private void OnFlashlightSync(CustomEventReceivedArgs e)
         {
-            if (e?.Client == null || e.Args == null || e.Args.Length < 2) return;
+            if (e?.Client == null) return;
             int? senderId = GetAuthoritativeClientId(e.Client);
             if (!senderId.HasValue) return;
+            if (!FlashlightSyncMessage.TryDecode(e.Args, out FlashlightSyncMessage msg)) return;
 
-            object[] stamped = (object[])e.Args.Clone();
-            stamped[0] = senderId.Value;
+            object[] stamped = msg.WithAuthoritativeSender(senderId.Value).Encode();
             BroadcastToOtherReadyClients(e.Client, CoopEvents.FlashlightSync, stamped);
         }
 
@@ -729,6 +773,7 @@ namespace StoryCoopSync
             if (route == CommandRoute.Reject)
             {
                 Logger?.Warning($"[GrandCoopV] Rejected unauthorized command '{cmd}' from '{e.Client.Username}' (isHost={senderIsHost})");
+                e.Client.SendCustomEvent(CoopEvents.CoopCmd, "CMD_REJECTED", cmd, senderIsHost ? "Command not permitted for Host." : "Host-only command.");
                 return;
             }
 
@@ -744,6 +789,36 @@ namespace StoryCoopSync
             int? senderId = GetAuthoritativeClientId(e.Client);
             if (!senderId.HasValue) return;
 
+            if (route == CommandRoute.ServerHandled)
+            {
+                if (cmd == "WALLET_SPEND")
+                {
+                    if (!SafeArgs.TryGetInt(e.Args, 1, out int price, 1, 50000000))
+                    {
+                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "CMD_REJECTED", cmd, "Invalid purchase amount.");
+                        return;
+                    }
+                    bool ok;
+                    int balance;
+                    lock (_hostLock)
+                    {
+                        ok = _walletEngine.TrySpend(price, out balance);
+                    }
+                    if (!ok)
+                    {
+                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "WALLET_SYNC", balance);
+                        e.Client.SendCustomEvent(CoopEvents.CoopCmd, "CMD_REJECTED", cmd, "Insufficient shared co-op wallet funds.");
+                        return;
+                    }
+                    var partners = GetPartners();
+                    if (partners.Count > 0)
+                    {
+                        API.SendCustomEvent(partners, CoopEvents.CoopCmd, "WALLET_SYNC", balance);
+                    }
+                }
+                return;
+            }
+
             if (route == CommandRoute.PartnerToHost)
             {
                 SafeArgs.TryGetInt(e.Args, 1, out int forceW, 0, 1);
@@ -758,10 +833,17 @@ namespace StoryCoopSync
             }
 
             object[] payload = e.Args;
-            if (CommandPermissions.OverwritesSenderIdAtArg1(cmd) && e.Args.Length >= 2)
+            if (CommandPermissions.OverwritesSenderIdAtArg1(cmd))
             {
-                payload = (object[])e.Args.Clone();
-                payload[1] = senderId.Value;
+                if (e.Args.Length >= 2)
+                {
+                    payload = (object[])e.Args.Clone();
+                    payload[1] = senderId.Value;
+                }
+                else
+                {
+                    payload = new object[] { cmd, senderId.Value };
+                }
             }
 
             if (route == CommandRoute.HostToPartners)

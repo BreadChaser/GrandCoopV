@@ -254,9 +254,9 @@ namespace StoryCoopSync
 
         private void OnWorldStateReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 2) return;
-            string iplStr = e.Args[0] as string ?? "";
-            long propMask = Convert.ToInt64(e.Args[1]);
+            if (!_running || !GrandCoopV.Protocol.WorldStateMessage.TryDecode(e?.Args, out GrandCoopV.Protocol.WorldStateMessage msg)) return;
+            string iplStr = msg.IplCsv;
+            long propMask = msg.PropMask;
 
             API.QueueAction(() =>
             {
@@ -415,15 +415,15 @@ namespace StoryCoopSync
 
         private void OnVehDamageReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 7) return;
-            int syncId = Convert.ToInt32(e.Args[0]);
-            int doorMask = Convert.ToInt32(e.Args[1]);
-            int winMask = Convert.ToInt32(e.Args[2]);
-            int tyreMask = Convert.ToInt32(e.Args[3]);
-            float bodyHp = Convert.ToSingle(e.Args[4]);
-            float engHp = Convert.ToSingle(e.Args[5]);
-            float dirt = Convert.ToSingle(e.Args[6]);
-            float delta = e.Args.Length >= 8 ? Convert.ToSingle(e.Args[7]) : 0f;
+            if (!_running || !GrandCoopV.Protocol.VehDamageMessage.TryDecode(e?.Args, out GrandCoopV.Protocol.VehDamageMessage msg)) return;
+            int syncId = msg.SyncId;
+            int doorMask = msg.DoorMask;
+            int winMask = msg.WindowMask;
+            int tyreMask = msg.TyreMask;
+            float bodyHp = msg.BodyHealth;
+            float engHp = msg.EngineHealth;
+            float dirt = msg.DirtLevel;
+            float delta = msg.BodyDelta;
 
             API.QueueAction(() =>
             {

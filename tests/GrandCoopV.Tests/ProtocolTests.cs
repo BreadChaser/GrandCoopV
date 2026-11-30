@@ -83,5 +83,56 @@ namespace GrandCoopV.Tests
             Assert.True(SafeArgs.TryGetLong(good, 4, out long l));
             Assert.Equal(9999999999L, l);
         }
+
+        [Fact]
+        public void TypedMessages_RoundTripAndStampAuthoritativeSender()
+        {
+            var role = new RoleAssignMessage(true, 7);
+            Assert.True(RoleAssignMessage.TryDecode(role.Encode(), out RoleAssignMessage decRole));
+            Assert.True(decRole.IsHost);
+            Assert.Equal(7, decRole.HostPlayerId);
+            Assert.False(RoleAssignMessage.TryDecode(new object[] { "bad" }, out _));
+
+            var outfit = new OutfitSyncMessage(999, 0x1234, "0:1:0", "0:2:1", true);
+            OutfitSyncMessage stamped = outfit.WithAuthoritativeSender(senderId: 42, fromHost: false);
+            Assert.True(OutfitSyncMessage.TryDecode(stamped.Encode(), out OutfitSyncMessage decOutfit));
+            Assert.Equal(42, decOutfit.SenderId);
+            Assert.False(decOutfit.FromHost);
+            Assert.Equal(0x1234, decOutfit.ModelHash);
+            Assert.False(OutfitSyncMessage.TryDecode(new object[] { "spoof" }, out _));
+
+            var vehDmg = new VehDamageMessage(15, 3, 2, 1, 850.5f, 910f, 4.2f, 12.5f);
+            Assert.True(VehDamageMessage.TryDecode(vehDmg.Encode(), out VehDamageMessage decVeh));
+            Assert.Equal(15, decVeh.SyncId);
+            Assert.Equal(850.5f, decVeh.BodyHealth);
+            Assert.False(VehDamageMessage.TryDecode(new object[] { 15, 0, 0, 0, float.NaN, 100f, 1f }, out _));
+
+            var flash = new FlashlightSyncMessage(999, true, 0x1B06D571u, 3, "100,200");
+            Assert.True(FlashlightSyncMessage.TryDecode(flash.WithAuthoritativeSender(8).Encode(), out FlashlightSyncMessage decFlash));
+            Assert.Equal(8, decFlash.SenderId);
+            Assert.True(decFlash.IsOn);
+            Assert.Equal(0x1B06D571u, decFlash.WeaponHash);
+
+            var world = new WorldStateMessage("1,2,3", 1024L);
+            Assert.True(WorldStateMessage.TryDecode(world.Encode(), out WorldStateMessage decWorld));
+            Assert.Equal("1,2,3", decWorld.IplCsv);
+            Assert.Equal(1024L, decWorld.PropMask);
+
+            var melee = new MeleeSwingMessage(5, "short_0_punch", true);
+            Assert.True(MeleeSwingMessage.TryDecode(melee.Encode(), out MeleeSwingMessage decMelee));
+            Assert.Equal(5, decMelee.SenderId);
+            Assert.True(decMelee.Heavy);
+
+            var csStop = CutsceneStopMessage.Decode(new object[] { 10f, 20f, 30f, true, 99, 2 });
+            Assert.True(csStop.HasCoords);
+            Assert.Equal(99, csStop.HostVehSyncId);
+            Assert.Equal(2, csStop.FreeSeatIdx);
+            Assert.False(CutsceneStopMessage.Decode(null).HasCoords);
+
+            var charSync = new CharSyncMessage(12, "v=2;en=1;g=0");
+            Assert.True(CharSyncMessage.TryDecode(charSync.Encode(), out CharSyncMessage decChar));
+            Assert.Equal(12, decChar.SenderId);
+            Assert.Equal("v=2;en=1;g=0", decChar.ProfileData);
+        }
     }
 }

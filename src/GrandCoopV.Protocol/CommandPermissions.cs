@@ -8,7 +8,8 @@ namespace GrandCoopV.Protocol
         HostToPartners = 1,
         PartnerToHost = 2,
         PeerToOthers = 3,
-        ServerLogOnly = 4
+        ServerLogOnly = 4,
+        ServerHandled = 5
     }
 
     public static class CommandPermissions
@@ -42,11 +43,16 @@ namespace GrandCoopV.Protocol
                 case "SPAWN_WINGMAN_RIDE":
                     return senderIsHost ? CommandRoute.Reject : CommandRoute.PartnerToHost;
 
-                // Peer-scoped state broadcasts (server stamps sender ID)
+                // Partner-to-Server authoritative wallet spends
+                case "WALLET_SPEND":
+                    return senderIsHost ? CommandRoute.Reject : CommandRoute.ServerHandled;
+
+                // Peer-scoped state broadcasts (server stamps authoritative sender ID at arg 1)
                 case "COVER_SYNC":
                 case "BIKE_SEAT_SYNC":
                 case "RADIO_SYNC":
                 case "RADIO_REQ":
+                case "TAKE_DRIVER_SEAT":
                     return CommandRoute.PeerToOthers;
 
                 // Dev-only diagnostic commands (rejected unless explicitly enabled on server)
@@ -63,7 +69,8 @@ namespace GrandCoopV.Protocol
             return command == "COVER_SYNC" ||
                    command == "BIKE_SEAT_SYNC" ||
                    command == "RADIO_SYNC" ||
-                   command == "RADIO_REQ";
+                   command == "RADIO_REQ" ||
+                   command == "TAKE_DRIVER_SEAT";
         }
     }
 }

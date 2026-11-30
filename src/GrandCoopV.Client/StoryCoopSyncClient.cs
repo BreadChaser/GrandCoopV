@@ -611,9 +611,9 @@ namespace StoryCoopSync
 
         private void OnRoleReceived(CustomEventReceivedArgs e)
         {
-            if (e.Args == null || e.Args.Length < 1) return;
-            bool isHost = Convert.ToBoolean(e.Args[0]);
-            int hostPlayerId = e.Args.Length >= 2 ? Convert.ToInt32(e.Args[1]) : 0;
+            if (!RoleAssignMessage.TryDecode(e?.Args, out RoleAssignMessage roleMsg)) return;
+            bool isHost = roleMsg.IsHost;
+            int hostPlayerId = roleMsg.HostPlayerId;
             API.QueueAction(() =>
             {
                 if (!_running) return;
@@ -697,7 +697,7 @@ namespace StoryCoopSync
                     SendTelemetry((roleChanged ? "SWAP_TO_HOST" : "INIT_HOST") + " dlgBase=" + _dialogueBase + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
                     Notification.PostTicker(
                         "~g~Grand Coop V v" + CoopVersion.DisplayVersion + " (HOST):~w~ You are the Mission Host!\n" +
-                        "~y~F7~w~=Menu | ~y~F8~w~=Wingman | ~y~F12~w~=Unfreeze",
+                        "~y~F7~w~=Menu | ~y~F8~w~=Wingman | ~y~Shift+F11~w~=Unfreeze",
                         false
                     );
                 }
@@ -1708,13 +1708,12 @@ namespace StoryCoopSync
         {
             if (!_running) return;
 
-            bool hasCoords = e.Args != null && e.Args.Length >= 3;
-            Vector3 hostPos = hasCoords
-                ? new Vector3(Convert.ToSingle(e.Args[0]), Convert.ToSingle(e.Args[1]), Convert.ToSingle(e.Args[2]))
-                : Vector3.Zero;
-            bool hostInVeh = e.Args != null && e.Args.Length >= 4 && Convert.ToBoolean(e.Args[3]);
-            int hostVehSyncId = e.Args != null && e.Args.Length >= 5 ? Convert.ToInt32(e.Args[4]) : 0;
-            int freeSeatIdx = e.Args != null && e.Args.Length >= 6 ? Convert.ToInt32(e.Args[5]) : -1;
+            CutsceneStopMessage msg = CutsceneStopMessage.Decode(e?.Args);
+            bool hasCoords = msg.HasCoords;
+            Vector3 hostPos = hasCoords ? new Vector3(msg.X, msg.Y, msg.Z) : Vector3.Zero;
+            bool hostInVeh = msg.HostInVehicle;
+            int hostVehSyncId = msg.HostVehSyncId;
+            int freeSeatIdx = msg.FreeSeatIdx;
 
             API.QueueAction(() =>
             {
@@ -2436,8 +2435,8 @@ namespace StoryCoopSync
 
         private void OnBuddyWantedReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 1) return;
-            int buddyWanted = Convert.ToInt32(e.Args[0]);
+            if (!_running || !BuddyWantedMessage.TryDecode(e?.Args, out BuddyWantedMessage msg)) return;
+            int buddyWanted = msg.WantedLevel;
             API.QueueAction(() =>
             {
                 if (!_isHost || !_running) return;
@@ -3657,10 +3656,10 @@ namespace StoryCoopSync
 
         private void OnMeleeSwingReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 2) return;
-            int senderId = Convert.ToInt32(e.Args[0]);
-            string anim = e.Args[1] as string ?? "short_0_punch";
-            bool heavy = e.Args.Length >= 3 && Convert.ToInt32(e.Args[2]) != 0;
+            if (!_running || !MeleeSwingMessage.TryDecode(e?.Args, out MeleeSwingMessage msg)) return;
+            int senderId = msg.SenderId;
+            string anim = msg.Anim;
+            bool heavy = msg.Heavy;
 
             API.QueueAction(() =>
             {
@@ -3894,13 +3893,13 @@ namespace StoryCoopSync
             {
                 KillSelfForRetry();
             }
+            else if (e.KeyCode == Keys.F11 && e.Shift)
+            {
+                UnfreezePlayer();
+            }
             else if (e.KeyCode == Keys.F11)
             {
                 TeleportToBuddy(true);
-            }
-            else if (e.KeyCode == Keys.F12)
-            {
-                UnfreezePlayer();
             }
         }
 

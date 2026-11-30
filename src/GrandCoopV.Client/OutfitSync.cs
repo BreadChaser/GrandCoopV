@@ -311,12 +311,12 @@ namespace StoryCoopSync
 
         private void OnOutfitSyncReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 5) return;
-            int senderId = Convert.ToInt32(e.Args[0]);
-            int modelHash = Convert.ToInt32(e.Args[1]);
-            string compStr = e.Args[2] as string ?? "";
-            string propStr = e.Args[3] as string ?? "";
-            bool fromHost = Convert.ToBoolean(e.Args[4]);
+            if (!_running || !GrandCoopV.Protocol.OutfitSyncMessage.TryDecode(e?.Args, out GrandCoopV.Protocol.OutfitSyncMessage msg)) return;
+            int senderId = msg.SenderId;
+            int modelHash = msg.ModelHash;
+            string compStr = msg.CompStr;
+            string propStr = msg.PropStr;
+            bool fromHost = msg.FromHost;
 
             API.QueueAction(() =>
             {

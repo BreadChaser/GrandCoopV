@@ -1,0 +1,298 @@
+using System;
+
+namespace GrandCoopV.Protocol
+{
+    public readonly struct RoleAssignMessage
+    {
+        public bool IsHost { get; }
+        public int HostPlayerId { get; }
+
+        public RoleAssignMessage(bool isHost, int hostPlayerId)
+        {
+            IsHost = isHost;
+            HostPlayerId = hostPlayerId;
+        }
+
+        public static bool TryDecode(object[] args, out RoleAssignMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetBool(args, 0, out bool isHost)) return false;
+            SafeArgs.TryGetInt(args, 1, out int hostId);
+            message = new RoleAssignMessage(isHost, hostId);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { IsHost, HostPlayerId };
+    }
+
+    public readonly struct ClientHelloMessage
+    {
+        public int ProtocolVersion { get; }
+        public string ClientHash { get; }
+
+        public ClientHelloMessage(int protocolVersion, string clientHash)
+        {
+            ProtocolVersion = protocolVersion;
+            ClientHash = clientHash ?? string.Empty;
+        }
+
+        public static bool TryDecode(object[] args, out ClientHelloMessage message)
+        {
+            SafeArgs.TryGetInt(args, 0, out int proto, 0, 100000);
+            SafeArgs.TryGetString(args, 1, out string rawHash, 128);
+            message = new ClientHelloMessage(proto, (rawHash ?? string.Empty).Trim().ToUpperInvariant());
+            return true;
+        }
+
+        public object[] Encode() => new object[] { ProtocolVersion, ClientHash };
+    }
+
+    public readonly struct BuddyWantedMessage
+    {
+        public int WantedLevel { get; }
+
+        public BuddyWantedMessage(int wantedLevel)
+        {
+            WantedLevel = wantedLevel;
+        }
+
+        public static bool TryDecode(object[] args, out BuddyWantedMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetInt(args, 0, out int wanted, 0, 5)) return false;
+            message = new BuddyWantedMessage(wanted);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { WantedLevel };
+    }
+
+    public readonly struct WorldStateMessage
+    {
+        public string IplCsv { get; }
+        public long PropMask { get; }
+
+        public WorldStateMessage(string iplCsv, long propMask)
+        {
+            IplCsv = iplCsv ?? string.Empty;
+            PropMask = propMask;
+        }
+
+        public static bool TryDecode(object[] args, out WorldStateMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetString(args, 0, out string ipls, 4096)) return false;
+            if (!SafeArgs.TryGetLong(args, 1, out long propMask)) return false;
+            message = new WorldStateMessage(ipls, propMask);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { IplCsv, PropMask };
+    }
+
+    public readonly struct CutsceneStopMessage
+    {
+        public bool HasCoords { get; }
+        public float X { get; }
+        public float Y { get; }
+        public float Z { get; }
+        public bool HostInVehicle { get; }
+        public int HostVehSyncId { get; }
+        public int FreeSeatIdx { get; }
+
+        public CutsceneStopMessage(bool hasCoords, float x, float y, float z, bool hostInVeh, int hostVehSyncId, int freeSeatIdx)
+        {
+            HasCoords = hasCoords;
+            X = x;
+            Y = y;
+            Z = z;
+            HostInVehicle = hostInVeh;
+            HostVehSyncId = hostVehSyncId;
+            FreeSeatIdx = freeSeatIdx;
+        }
+
+        public static CutsceneStopMessage Decode(object[] args)
+        {
+            bool hasCoords = args != null && args.Length >= 3 &&
+                             SafeArgs.TryGetFloat(args, 0, out float x) &&
+                             SafeArgs.TryGetFloat(args, 1, out float y) &&
+                             SafeArgs.TryGetFloat(args, 2, out float z);
+            if (!hasCoords)
+            {
+                return new CutsceneStopMessage(false, 0f, 0f, 0f, false, 0, -1);
+            }
+
+            SafeArgs.TryGetFloat(args, 0, out float cx);
+            SafeArgs.TryGetFloat(args, 1, out float cy);
+            SafeArgs.TryGetFloat(args, 2, out float cz);
+            SafeArgs.TryGetBool(args, 3, out bool inVeh);
+            SafeArgs.TryGetInt(args, 4, out int vehId);
+            int freeSeat = SafeArgs.TryGetInt(args, 5, out int seat, -2, 16) ? seat : -1;
+            return new CutsceneStopMessage(true, cx, cy, cz, inVeh, vehId, freeSeat);
+        }
+    }
+
+    public readonly struct MeleeSwingMessage
+    {
+        public int SenderId { get; }
+        public string Anim { get; }
+        public bool Heavy { get; }
+
+        public MeleeSwingMessage(int senderId, string anim, bool heavy)
+        {
+            SenderId = senderId;
+            Anim = string.IsNullOrEmpty(anim) ? "short_0_punch" : anim;
+            Heavy = heavy;
+        }
+
+        public static bool TryDecode(object[] args, out MeleeSwingMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetInt(args, 0, out int senderId)) return false;
+            if (!SafeArgs.TryGetString(args, 1, out string anim, 96)) return false;
+            bool heavy = SafeArgs.TryGetInt(args, 2, out int h, 0, 1) && h != 0;
+            message = new MeleeSwingMessage(senderId, anim, heavy);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { SenderId, Anim, Heavy ? 1 : 0 };
+    }
+
+    public readonly struct VehDamageMessage
+    {
+        public int SyncId { get; }
+        public int DoorMask { get; }
+        public int WindowMask { get; }
+        public int TyreMask { get; }
+        public float BodyHealth { get; }
+        public float EngineHealth { get; }
+        public float DirtLevel { get; }
+        public float BodyDelta { get; }
+
+        public VehDamageMessage(int syncId, int doorMask, int windowMask, int tyreMask, float bodyHealth, float engineHealth, float dirtLevel, float bodyDelta)
+        {
+            SyncId = syncId;
+            DoorMask = doorMask;
+            WindowMask = windowMask;
+            TyreMask = tyreMask;
+            BodyHealth = bodyHealth;
+            EngineHealth = engineHealth;
+            DirtLevel = dirtLevel;
+            BodyDelta = bodyDelta;
+        }
+
+        public static bool TryDecode(object[] args, out VehDamageMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetInt(args, 0, out int syncId)) return false;
+            if (!SafeArgs.TryGetInt(args, 1, out int doorMask, 0, 0xFFFF)) return false;
+            if (!SafeArgs.TryGetInt(args, 2, out int winMask, 0, 0xFFFF)) return false;
+            if (!SafeArgs.TryGetInt(args, 3, out int tyreMask, 0, 0xFFFF)) return false;
+            if (!SafeArgs.TryGetFloat(args, 4, out float bodyHp, -5000f, 5000f)) return false;
+            if (!SafeArgs.TryGetFloat(args, 5, out float engHp, -5000f, 5000f)) return false;
+            if (!SafeArgs.TryGetFloat(args, 6, out float dirt, 0f, 20f)) return false;
+            float delta = SafeArgs.TryGetFloat(args, 7, out float d, -5000f, 5000f) ? d : 0f;
+            message = new VehDamageMessage(syncId, doorMask, winMask, tyreMask, bodyHp, engHp, dirt, delta);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { SyncId, DoorMask, WindowMask, TyreMask, BodyHealth, EngineHealth, DirtLevel, BodyDelta };
+    }
+
+    public readonly struct OutfitSyncMessage
+    {
+        public int SenderId { get; }
+        public int ModelHash { get; }
+        public string CompStr { get; }
+        public string PropStr { get; }
+        public bool FromHost { get; }
+
+        public OutfitSyncMessage(int senderId, int modelHash, string compStr, string propStr, bool fromHost)
+        {
+            SenderId = senderId;
+            ModelHash = modelHash;
+            CompStr = compStr ?? string.Empty;
+            PropStr = propStr ?? string.Empty;
+            FromHost = fromHost;
+        }
+
+        public static bool TryDecode(object[] args, out OutfitSyncMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetInt(args, 0, out int senderId)) return false;
+            if (!SafeArgs.TryGetInt(args, 1, out int modelHash)) return false;
+            if (!SafeArgs.TryGetString(args, 2, out string compStr, 1024)) return false;
+            if (!SafeArgs.TryGetString(args, 3, out string propStr, 512)) return false;
+            bool fromHost = SafeArgs.TryGetBool(args, 4, out bool fh) && fh;
+            message = new OutfitSyncMessage(senderId, modelHash, compStr, propStr, fromHost);
+            return true;
+        }
+
+        public OutfitSyncMessage WithAuthoritativeSender(int senderId, bool fromHost)
+        {
+            return new OutfitSyncMessage(senderId, ModelHash, CompStr, PropStr, fromHost);
+        }
+
+        public object[] Encode() => new object[] { SenderId, ModelHash, CompStr, PropStr, FromHost };
+    }
+
+    public readonly struct FlashlightSyncMessage
+    {
+        public int SenderId { get; }
+        public bool IsOn { get; }
+        public uint WeaponHash { get; }
+        public int TintIndex { get; }
+        public string ComponentsCsv { get; }
+
+        public FlashlightSyncMessage(int senderId, bool isOn, uint weaponHash, int tintIndex, string componentsCsv)
+        {
+            SenderId = senderId;
+            IsOn = isOn;
+            WeaponHash = weaponHash;
+            TintIndex = tintIndex;
+            ComponentsCsv = componentsCsv ?? string.Empty;
+        }
+
+        public static bool TryDecode(object[] args, out FlashlightSyncMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetInt(args, 0, out int senderId)) return false;
+            if (!SafeArgs.TryGetBool(args, 1, out bool isOn)) return false;
+            uint wepHash = SafeArgs.TryGetInt(args, 2, out int wh) ? unchecked((uint)wh) : 0u;
+            int tint = SafeArgs.TryGetInt(args, 3, out int t, 0, 64) ? t : 0;
+            SafeArgs.TryGetString(args, 4, out string compsCsv, 512);
+            message = new FlashlightSyncMessage(senderId, isOn, wepHash, tint, compsCsv);
+            return true;
+        }
+
+        public FlashlightSyncMessage WithAuthoritativeSender(int senderId)
+        {
+            return new FlashlightSyncMessage(senderId, IsOn, WeaponHash, TintIndex, ComponentsCsv);
+        }
+
+        public object[] Encode() => new object[] { SenderId, IsOn, unchecked((int)WeaponHash), TintIndex, ComponentsCsv };
+    }
+
+    public readonly struct CharSyncMessage
+    {
+        public int SenderId { get; }
+        public string ProfileData { get; }
+
+        public CharSyncMessage(int senderId, string profileData)
+        {
+            SenderId = senderId;
+            ProfileData = profileData ?? string.Empty;
+        }
+
+        public static bool TryDecode(object[] args, out CharSyncMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetInt(args, 0, out int senderId)) return false;
+            if (!SafeArgs.TryGetString(args, 1, out string raw, 8192)) return false;
+            message = new CharSyncMessage(senderId, raw);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { SenderId, ProfileData };
+    }
+}

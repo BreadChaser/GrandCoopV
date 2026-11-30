@@ -714,14 +714,9 @@ namespace StoryCoopSync
 
         private void OnRoleReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e == null || e.Args == null || e.Args.Length < 1) return;
-            bool isHost = false;
-            int hostId = 0;
-            try { isHost = Convert.ToBoolean(e.Args[0]); } catch { return; }
-            if (e.Args.Length >= 2)
-            {
-                try { hostId = Convert.ToInt32(e.Args[1]); } catch { }
-            }
+            if (!_running || !RoleAssignMessage.TryDecode(e?.Args, out RoleAssignMessage roleMsg)) return;
+            bool isHost = roleMsg.IsHost;
+            int hostId = roleMsg.HostPlayerId;
 
             API.QueueAction(() =>
             {
@@ -856,18 +851,9 @@ namespace StoryCoopSync
 
         private void OnCharSyncReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e == null || e.Args == null || e.Args.Length < 2) return;
-
-            int senderId;
-            try
-            {
-                senderId = Convert.ToInt32(e.Args[0]);
-            }
-            catch
-            {
-                return;
-            }
-            string raw = e.Args[1] as string ?? "";
+            if (!_running || !CharSyncMessage.TryDecode(e?.Args, out CharSyncMessage msg)) return;
+            int senderId = msg.SenderId;
+            string raw = msg.ProfileData;
 
             API.QueueAction(() =>
             {

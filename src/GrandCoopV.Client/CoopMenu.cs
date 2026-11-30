@@ -5,6 +5,7 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Protocol;
 using LemonUI;
 using LemonUI.Menus;
 using RageCoop.Client;
@@ -26,6 +27,10 @@ namespace StoryCoopSync
 
         private NativeItem _hostSwapItem = null;
         private NativeItem _charStudioItem = null;
+        private NativeItem _summonItem = null;
+        private NativeItem _healItem = null;
+        private NativeItem _clearWantedItem = null;
+        private NativeItem _skipCsItem = null;
         private NativeCheckboxItem _chkCleanWorld = null;
         private NativeCheckboxItem _chkMediaSync = null;
         private NativeCheckboxItem _chkOutfitSync = null;
@@ -118,7 +123,7 @@ namespace StoryCoopSync
             NativeItem itemUnfreeze = new NativeItem(
                 "Unfreeze Player / Car / Camera",
                 "Fixes frozen controls, locked mission vehicles, stuck cameras, or black screens.",
-                "F12"
+                "Shift+F11"
             );
             itemUnfreeze.Activated += (s, e) => RunMenuAction(UnfreezePlayer);
             _mainMenu.Add(itemUnfreeze);
@@ -136,12 +141,12 @@ namespace StoryCoopSync
             itemTpHost.Activated += (s, e) => RunMenuAction(() => TeleportToBuddy(true));
             _squadMenu.Add(itemTpHost);
 
-            NativeItem itemSummon = new NativeItem(
+            _summonItem = new NativeItem(
                 "Summon All Players To Me",
-                "Pulls all connected teammates straight to your location (or into your vehicle's free seats)."
+                "Host only: pulls all connected teammates straight to your location (or into your vehicle's free seats)."
             );
-            itemSummon.Activated += (s, e) => RunMenuAction(SummonBuddyToMe);
-            _squadMenu.Add(itemSummon);
+            _summonItem.Activated += (s, e) => RunMenuAction(SummonBuddyToMe);
+            _squadMenu.Add(_summonItem);
 
             NativeItem itemWarpObj = new NativeItem(
                 "Warp To Mission Objective",
@@ -158,19 +163,19 @@ namespace StoryCoopSync
             _squadMenu.Add(itemPullVeh);
 
             // ---- SUBMENU: MISSION RECOVERY ----
-            NativeItem itemHeal = new NativeItem(
+            _healItem = new NativeItem(
                 "Heal + Full Armor (All Players)",
-                "Restores full health and 100 armor for everyone on the server."
+                "Restores full health and 100 armor for everyone on the server (Host) or yourself (Partner)."
             );
-            itemHeal.Activated += (s, e) => RunMenuAction(HealBothPlayers);
-            _recoveryMenu.Add(itemHeal);
+            _healItem.Activated += (s, e) => RunMenuAction(HealBothPlayers);
+            _recoveryMenu.Add(_healItem);
 
-            NativeItem itemClearWanted = new NativeItem(
+            _clearWantedItem = new NativeItem(
                 "Clear Wanted Level (All Players)",
-                "Removes police stars for all players immediately."
+                "Removes police stars for all players (Host) or yourself (Partner)."
             );
-            itemClearWanted.Activated += (s, e) => RunMenuAction(ClearWantedBoth);
-            _recoveryMenu.Add(itemClearWanted);
+            _clearWantedItem.Activated += (s, e) => RunMenuAction(ClearWantedBoth);
+            _recoveryMenu.Add(_clearWantedItem);
 
             NativeItem itemRepair = new NativeItem(
                 "Repair & Flip Current Vehicle",
@@ -186,12 +191,12 @@ namespace StoryCoopSync
             itemClearEnemies.Activated += (s, e) => RunMenuAction(ClearStuckMissionEnemies);
             _recoveryMenu.Add(itemClearEnemies);
 
-            NativeItem itemSkipCs = new NativeItem(
+            _skipCsItem = new NativeItem(
                 "Skip Stuck Cutscene (All Players)",
-                "Cancels any frozen cutscene on every PC and restores player control."
+                "Cancels any frozen cutscene for all players (Host) or on your PC (Partner)."
             );
-            itemSkipCs.Activated += (s, e) => RunMenuAction(SkipCutsceneBoth);
-            _recoveryMenu.Add(itemSkipCs);
+            _skipCsItem.Activated += (s, e) => RunMenuAction(SkipCutsceneBoth);
+            _recoveryMenu.Add(_skipCsItem);
 
             NativeItem itemResync = new NativeItem(
                 "Force Re-Sync Nearby Cars & NPCs",
@@ -360,9 +365,35 @@ namespace StoryCoopSync
                     }
                 }
 
+                if (_summonItem != null)
+                {
+                    _summonItem.Enabled = _isHost;
+                    _summonItem.AltTitle = _isHost ? "" : "Host Only";
+                }
+                if (_healItem != null)
+                {
+                    _healItem.Title = _isHost ? "Heal + Full Armor (All Players)" : "Heal + Full Armor (Self)";
+                }
+                if (_clearWantedItem != null)
+                {
+                    _clearWantedItem.Title = _isHost ? "Clear Wanted Level (All Players)" : "Clear Wanted Level (Self)";
+                }
+                if (_skipCsItem != null)
+                {
+                    _skipCsItem.Title = _isHost ? "Skip Stuck Cutscene (All Players)" : "Skip Stuck Cutscene (Self)";
+                }
+
                 _syncingCheckboxes = true;
-                if (_chkCleanWorld != null) _chkCleanWorld.Checked = _cleanWorldEnabled;
-                if (_chkMediaSync != null) _chkMediaSync.Checked = _mediaSyncEnabled;
+                if (_chkCleanWorld != null)
+                {
+                    _chkCleanWorld.Checked = _cleanWorldEnabled;
+                    _chkCleanWorld.Enabled = _isHost;
+                }
+                if (_chkMediaSync != null)
+                {
+                    _chkMediaSync.Checked = _mediaSyncEnabled;
+                    _chkMediaSync.Enabled = _isHost;
+                }
                 if (_chkOutfitSync != null) _chkOutfitSync.Checked = _syncHostOutfitToBuddy;
                 if (_chkBuddyHud != null) _chkBuddyHud.Checked = _coopHudEnabled;
                 if (_chkAutoFollowSwitch != null) _chkAutoFollowSwitch.Checked = _autoFollowHostSwitches;
@@ -446,229 +477,271 @@ namespace StoryCoopSync
         // ============================================================
         private void OnCoopCmdReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 1) return;
-            string cmd = e.Args[0] as string ?? "";
+            if (!_running || !SafeArgs.TryGetString(e?.Args, 0, out string cmd, 160)) return;
             if (cmd.StartsWith("DIAG:", StringComparison.Ordinal)) return;
+            object[] args = e.Args;
 
             API.QueueAction(() =>
             {
                 if (!_running) return;
-                Ped me = Game.Player.Character;
-                if (me == null || !me.Exists()) return;
+                DispatchCoopCmd(cmd, args);
+            });
+        }
 
-                if (cmd == "SUMMON")
+        private void DispatchCoopCmd(string cmd, object[] args)
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            switch (cmd)
+            {
+                case "SUMMON":
                 {
-                    int senderId = e.Args.Length >= 2 ? Convert.ToInt32(e.Args[1]) : 0;
+                    SafeArgs.TryGetInt(args, 1, out int senderId);
                     TeleportToBuddy(true, senderId);
                     Notification.PostTicker("~g~Grand Coop V:~w~ Summoned to squad!", false);
+                    return;
                 }
-                else if (cmd == "HEAL")
-                {
+                case "HEAL":
                     me.Health = me.MaxHealth;
                     me.Armor = 100;
                     Notification.PostTicker("~g~Grand Coop V:~w~ Health & Armor restored!", false);
-                }
-                else if (cmd == "CLEAR_WANTED")
-                {
+                    return;
+
+                case "CLEAR_WANTED":
                     Game.Player.WantedLevel = 0;
                     Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
                     Notification.PostTicker("~g~Grand Coop V:~w~ Wanted level cleared!", false);
-                }
-                else if (cmd == "SKIP_CUTSCENE")
-                {
+                    return;
+
+                case "SKIP_CUTSCENE":
                     _pendingCutscene = "";
                     _buddyPlayingCutscene = false;
                     Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
                     Function.Call(Hash.REMOVE_CUTSCENE);
                     UnfreezePlayer();
-                }
-                else if (cmd == "CLEAN_WORLD" && e.Args.Length >= 2)
-                {
-                    SetCleanWorld(Convert.ToBoolean(e.Args[1]), false);
-                }
-                else if (cmd == "MEDIA_SYNC" && e.Args.Length >= 2)
-                {
-                    SetMediaSync(Convert.ToBoolean(e.Args[1]), false);
-                }
-                else if (cmd == "SPAWN_WINGMAN_RIDE")
-                {
+                    return;
+
+                case "CLEAN_WORLD":
+                    if (SafeArgs.TryGetBool(args, 1, out bool cleanVal))
+                        SetCleanWorld(cleanVal, false);
+                    return;
+
+                case "MEDIA_SYNC":
+                    if (SafeArgs.TryGetBool(args, 1, out bool mediaVal))
+                        SetMediaSync(mediaVal, false);
+                    return;
+
+                case "WALLET_SYNC":
+                    if (!_isHost && SafeArgs.TryGetInt(args, 1, out int walletBal, 0, int.MaxValue))
+                        _partnerSaveGuard.UpdateAuthoritativeWalletBalance(walletBal);
+                    return;
+
+                case "CMD_REJECTED":
+                    if (SafeArgs.TryGetString(args, 2, out string rejectReason, 256) && !string.IsNullOrEmpty(rejectReason))
+                        Notification.PostTicker("~y~Grand Coop V:~w~ " + rejectReason, false);
+                    return;
+
+                case "PROFILE_SAVE_ERR":
+                    if (SafeArgs.TryGetString(args, 1, out string saveErr, 256) && !string.IsNullOrEmpty(saveErr))
+                        Notification.PostTicker("~r~Character Studio:~w~ Save failed (" + saveErr + ")", false);
+                    return;
+
+                case "PROTOCOL_MISMATCH":
+                    if (SafeArgs.TryGetInt(args, 1, out int serverProto) && SafeArgs.TryGetInt(args, 2, out int clientProto))
+                        Notification.PostTicker("~r~Grand Coop V:~w~ Version mismatch (client proto " + clientProto + ", server proto " + serverProto + "). Reconnect to update.", false);
+                    return;
+
+                case "SPAWN_WINGMAN_RIDE":
                     if (_isHost)
                     {
-                        bool forceW = e.Args.Length >= 2 && Convert.ToInt32(e.Args[1]) != 0;
-                        int requesterId = e.Args.Length >= 3 ? Convert.ToInt32(e.Args[2]) : 0;
+                        bool forceW = SafeArgs.TryGetInt(args, 1, out int fw, 0, 1) && fw != 0;
+                        SafeArgs.TryGetInt(args, 2, out int requesterId);
                         StartHostWingmanSpawn(forceW, requesterId);
                     }
-                }
-                else if (cmd == "SEAT_IN_HOST_VEH" && e.Args.Length >= 6)
-                {
-                    if (!_isHost)
-                    {
-                        int syncId = Convert.ToInt32(e.Args[1]);
-                        int seatIdx = Convert.ToInt32(e.Args[2]);
-                        float wx = Convert.ToSingle(e.Args[3]);
-                        float wy = Convert.ToSingle(e.Args[4]);
-                        float wz = Convert.ToSingle(e.Args[5]);
-                        int targetPlayerId = e.Args.Length >= 7 ? Convert.ToInt32(e.Args[6]) : 0;
-                        if (syncId != 0) _hostOriginatedVehIds.Add(syncId);
-                        if (targetPlayerId != 0 && targetPlayerId != API.LocalPlayerID) return;
-                        HandleBuddySeatInHostVeh(syncId, seatIdx, new Vector3(wx, wy, wz));
-                    }
-                }
-                else if (cmd == "WINGMAN_READY" && e.Args.Length >= 5)
-                {
-                    if (!_isHost)
-                    {
-                        int syncId = Convert.ToInt32(e.Args[1]);
-                        float wx = Convert.ToSingle(e.Args[2]);
-                        float wy = Convert.ToSingle(e.Args[3]);
-                        float wz = Convert.ToSingle(e.Args[4]);
-                        int targetPlayerId = e.Args.Length >= 6 ? Convert.ToInt32(e.Args[5]) : 0;
-                        if (syncId != 0) _hostOriginatedVehIds.Add(syncId);
-                        if (targetPlayerId != 0 && targetPlayerId != API.LocalPlayerID) return;
-                        HandleBuddyWingmanReady(syncId, new Vector3(wx, wy, wz));
-                    }
-                }
-                else if (cmd == "TAKE_DRIVER_SEAT")
-                {
+                    return;
+
+                case "SEAT_IN_HOST_VEH":
+                    HandleSeatInHostVehCmd(args);
+                    return;
+
+                case "WINGMAN_READY":
+                    HandleWingmanReadyCmd(args);
+                    return;
+
+                case "TAKE_DRIVER_SEAT":
                     HandleTakeDriverSeat();
-                }
-                else if (cmd == "HOST_CONTROL_REGROUP" && e.Args.Length >= 4)
-                {
-                    if (!_isHost && !_buddyDowned)
-                    {
-                        float sx = Convert.ToSingle(e.Args[1]);
-                        float sy = Convert.ToSingle(e.Args[2]);
-                        float sz = Convert.ToSingle(e.Args[3]);
-                        bool inVeh = e.Args.Length >= 5 && Convert.ToBoolean(e.Args[4]);
-                        int vehSyncId = e.Args.Length >= 6 ? Convert.ToInt32(e.Args[5]) : 0;
-                        int freeSeatIdx = e.Args.Length >= 7 ? Convert.ToInt32(e.Args[6]) : -1;
-                        Vector3 destPos = new Vector3(sx, sy, sz);
+                    return;
 
-                        if (destPos.LengthSquared() > 1f)
-                        {
-                            // Stop any lingering cutscene on Buddy now that Host has full gameplay control
-                            if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
-                            {
-                                _pendingCutscene = "";
-                                _buddyPlayingCutscene = false;
-                                Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
-                                Function.Call(Hash.REMOVE_CUTSCENE);
-                                RestoreHiddenCutsceneEntities();
-                            }
+                case "HOST_CONTROL_REGROUP":
+                    HandleHostControlRegroupCmd(me, args);
+                    return;
 
-                            float dist = me.Position.DistanceTo(destPos);
-                            float dz = Math.Abs(me.Position.Z - destPos.Z);
-                            bool needSeat = inVeh && freeSeatIdx >= 0 && !me.IsInVehicle();
-                            if (dist > 8.0f || dz > 3.5f || needSeat)
-                            {
-                                SendDiag("BUDDY_CTRL_WARP", string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                    "d={0:F1}m dz={1:F1}m inVeh={2}", dist, dz, inVeh ? 1 : 0), 0.5);
-                                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_got_control");
-                            }
-                        }
-                    }
-                }
-                else if (cmd == "HOST_SWITCH_REGROUP" && e.Args.Length >= 4)
-                {
-                    if (!_isHost && _autoFollowHostSwitches && !_buddyPlayingCutscene && !_buddyDowned)
-                    {
-                        float sx = Convert.ToSingle(e.Args[1]);
-                        float sy = Convert.ToSingle(e.Args[2]);
-                        float sz = Convert.ToSingle(e.Args[3]);
-                        bool inVeh = e.Args.Length >= 5 && Convert.ToBoolean(e.Args[4]);
-                        int vehSyncId = e.Args.Length >= 6 ? Convert.ToInt32(e.Args[5]) : 0;
-                        int freeSeatIdx = e.Args.Length >= 7 ? Convert.ToInt32(e.Args[6]) : -1;
-                        Vector3 destPos = new Vector3(sx, sy, sz);
+                case "HOST_SWITCH_REGROUP":
+                    HandleHostSwitchRegroupCmd(me, args);
+                    return;
 
-                        if (destPos.LengthSquared() > 1f)
-                        {
-                            float dist = me.Position.DistanceTo(destPos);
-                            if (dist > 25f || (inVeh && !me.IsInVehicle() && freeSeatIdx >= 0))
-                            {
-                                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_switch");
-                                Notification.PostTicker("~g~Grand Coop V:~w~ Host switched character — regrouping!", false);
-                            }
-                        }
-                    }
-                }
-                else if (cmd == "HOST_CHANGED" && e.Args.Length >= 2)
-                {
-                    string newHostName = e.Args[1] as string ?? "Host";
-                    RefreshMenuState();
-                    Notification.PostTicker("~g~Grand Coop V:~w~ " + newHostName + " is now the Mission Host!", false);
-                }
-                else if (cmd == "HOST_SWAP_MSG" && e.Args.Length >= 2)
-                {
-                    string msg = e.Args[1] as string ?? "";
-                    if (!string.IsNullOrEmpty(msg))
+                case "HOST_CHANGED":
+                    if (SafeArgs.TryGetString(args, 1, out string newHostName, 64))
                     {
-                        Notification.PostTicker("~y~Grand Coop V:~w~ " + msg, false);
+                        RefreshMenuState();
+                        Notification.PostTicker("~g~Grand Coop V:~w~ " + (string.IsNullOrEmpty(newHostName) ? "Host" : newHostName) + " is now the Mission Host!", false);
                     }
-                }
-                else if (cmd == "CS_OUTFIT" && e.Args.Length >= 5)
-                {
-                    string slotName = e.Args[1] as string ?? "";
-                    int modelHash = Convert.ToInt32(e.Args[2]);
-                    string compStr = e.Args[3] as string ?? "";
-                    string propStr = e.Args[4] as string ?? "";
-                    HandleCutsceneOutfitReceived(slotName, modelHash, compStr, propStr);
-                }
-                else if (cmd == "RADIO_SYNC" && e.Args.Length >= 8)
-                {
-                    int senderId = Convert.ToInt32(e.Args[1]);
-                    int vehSyncId = Convert.ToInt32(e.Args[2]);
-                    int vehModelHash = Convert.ToInt32(e.Args[3]);
-                    float rx = Convert.ToSingle(e.Args[4]);
-                    float ry = Convert.ToSingle(e.Args[5]);
-                    float rz = Convert.ToSingle(e.Args[6]);
-                    string stationName = e.Args[7] as string ?? "OFF";
-                    HandleRadioSyncReceived(senderId, vehSyncId, vehModelHash, new Vector3(rx, ry, rz), stationName);
-                }
-                else if (cmd == "RADIO_REQ" && e.Args.Length >= 7)
-                {
-                    int reqId = Convert.ToInt32(e.Args[1]);
-                    int vehSyncId = Convert.ToInt32(e.Args[2]);
-                    int vehModelHash = Convert.ToInt32(e.Args[3]);
-                    float rx = Convert.ToSingle(e.Args[4]);
-                    float ry = Convert.ToSingle(e.Args[5]);
-                    float rz = Convert.ToSingle(e.Args[6]);
-                    HandleRadioReqReceived(reqId, vehSyncId, vehModelHash, new Vector3(rx, ry, rz));
-                }
-                else if (cmd == "COVER_SYNC" && e.Args.Length >= 7)
-                {
-                    int senderId = Convert.ToInt32(e.Args[1]);
-                    bool inCov = Convert.ToBoolean(e.Args[2]);
-                    bool hiCov = Convert.ToBoolean(e.Args[3]);
-                    bool faceL = Convert.ToBoolean(e.Args[4]);
-                    bool aimCov = Convert.ToBoolean(e.Args[5]);
-                    float hdg = Convert.ToSingle(e.Args[6]);
-                    HandleCoverSyncReceived(senderId, inCov, hiCov, faceL, aimCov, hdg);
-                }
-                else if (cmd == "BIKE_SEAT_SYNC" && e.Args.Length >= 5)
-                {
-                    int senderId = Convert.ToInt32(e.Args[1]);
-                    int vehSyncId = Convert.ToInt32(e.Args[2]);
-                    int seatIdx = Convert.ToInt32(e.Args[3]);
-                    bool onBike = Convert.ToBoolean(e.Args[4]);
-                    HandleBikeSeatSyncReceived(senderId, vehSyncId, seatIdx, onBike);
-                }
-                else if (cmd == "KILL_DUP_VEH" && e.Args.Length >= 2)
-                {
-                    if (GrandCoopV.Protocol.SafeArgs.TryGetInt(e.Args, 1, out int syncId))
+                    return;
+
+                case "HOST_SWAP_MSG":
+                    if (SafeArgs.TryGetString(args, 1, out string swapMsg, 256) && !string.IsNullOrEmpty(swapMsg))
+                        Notification.PostTicker("~y~Grand Coop V:~w~ " + swapMsg, false);
+                    return;
+
+                case "CS_OUTFIT":
+                    if (SafeArgs.TryGetString(args, 1, out string slotName, 64) &&
+                        SafeArgs.TryGetInt(args, 2, out int modelHash) &&
+                        SafeArgs.TryGetString(args, 3, out string compStr, 1024) &&
+                        SafeArgs.TryGetString(args, 4, out string propStr, 512))
                     {
-                        HandleKillDupVehCommand(syncId);
+                        HandleCutsceneOutfitReceived(slotName, modelHash, compStr, propStr);
                     }
-                }
+                    return;
+
+                case "RADIO_SYNC":
+                    if (SafeArgs.TryGetInt(args, 1, out int radioSenderId) &&
+                        SafeArgs.TryGetInt(args, 2, out int radioVehId) &&
+                        SafeArgs.TryGetInt(args, 3, out int radioModel) &&
+                        SafeArgs.TryGetFloat(args, 4, out float rx) &&
+                        SafeArgs.TryGetFloat(args, 5, out float ry) &&
+                        SafeArgs.TryGetFloat(args, 6, out float rz) &&
+                        SafeArgs.TryGetString(args, 7, out string stationName, 96))
+                    {
+                        HandleRadioSyncReceived(radioSenderId, radioVehId, radioModel, new Vector3(rx, ry, rz), stationName);
+                    }
+                    return;
+
+                case "RADIO_REQ":
+                    if (SafeArgs.TryGetInt(args, 1, out int reqId) &&
+                        SafeArgs.TryGetInt(args, 2, out int reqVehId) &&
+                        SafeArgs.TryGetInt(args, 3, out int reqModel) &&
+                        SafeArgs.TryGetFloat(args, 4, out float qx) &&
+                        SafeArgs.TryGetFloat(args, 5, out float qy) &&
+                        SafeArgs.TryGetFloat(args, 6, out float qz))
+                    {
+                        HandleRadioReqReceived(reqId, reqVehId, reqModel, new Vector3(qx, qy, qz));
+                    }
+                    return;
+
+                case "COVER_SYNC":
+                    if (SafeArgs.TryGetInt(args, 1, out int covSenderId) &&
+                        SafeArgs.TryGetBool(args, 2, out bool inCov) &&
+                        SafeArgs.TryGetBool(args, 3, out bool hiCov) &&
+                        SafeArgs.TryGetBool(args, 4, out bool faceL) &&
+                        SafeArgs.TryGetBool(args, 5, out bool aimCov) &&
+                        SafeArgs.TryGetFloat(args, 6, out float hdg, -360f, 720f))
+                    {
+                        HandleCoverSyncReceived(covSenderId, inCov, hiCov, faceL, aimCov, hdg);
+                    }
+                    return;
+
+                case "BIKE_SEAT_SYNC":
+                    if (SafeArgs.TryGetInt(args, 1, out int bikeSenderId) &&
+                        SafeArgs.TryGetInt(args, 2, out int bikeVehId) &&
+                        SafeArgs.TryGetInt(args, 3, out int bikeSeatIdx, -2, 16) &&
+                        SafeArgs.TryGetBool(args, 4, out bool onBike))
+                    {
+                        HandleBikeSeatSyncReceived(bikeSenderId, bikeVehId, bikeSeatIdx, onBike);
+                    }
+                    return;
+
+                case "KILL_DUP_VEH":
+                    if (SafeArgs.TryGetInt(args, 1, out int dupSyncId))
+                        HandleKillDupVehCommand(dupSyncId);
+                    return;
+
 #if GRANDCOOP_DEVTOOLS
-                else if (cmd == "CAPTURE_SYNC_SNAP" && e.Args.Length >= 2)
-                {
-                    if (GrandCoopV.Protocol.SafeArgs.TryGetString(e.Args, 1, out string tag, 64))
-                    {
-                        HandleRemoteDebugSnapshotRequest(tag);
-                    }
-                }
+                case "CAPTURE_SYNC_SNAP":
+                    if (SafeArgs.TryGetString(args, 1, out string snapTag, 64))
+                        HandleRemoteDebugSnapshotRequest(snapTag);
+                    return;
 #endif
-            });
+            }
+        }
+
+        private void HandleSeatInHostVehCmd(object[] args)
+        {
+            if (_isHost) return;
+            if (!SafeArgs.TryGetInt(args, 1, out int syncId)) return;
+            if (!SafeArgs.TryGetInt(args, 2, out int seatIdx, -2, 16)) return;
+            if (!SafeArgs.TryGetFloat(args, 3, out float wx)) return;
+            if (!SafeArgs.TryGetFloat(args, 4, out float wy)) return;
+            if (!SafeArgs.TryGetFloat(args, 5, out float wz)) return;
+            SafeArgs.TryGetInt(args, 6, out int targetPlayerId);
+            if (syncId != 0) _hostOriginatedVehIds.Add(syncId);
+            if (targetPlayerId != 0 && targetPlayerId != API.LocalPlayerID) return;
+            HandleBuddySeatInHostVeh(syncId, seatIdx, new Vector3(wx, wy, wz));
+        }
+
+        private void HandleWingmanReadyCmd(object[] args)
+        {
+            if (_isHost) return;
+            if (!SafeArgs.TryGetInt(args, 1, out int syncId)) return;
+            if (!SafeArgs.TryGetFloat(args, 2, out float wx)) return;
+            if (!SafeArgs.TryGetFloat(args, 3, out float wy)) return;
+            if (!SafeArgs.TryGetFloat(args, 4, out float wz)) return;
+            SafeArgs.TryGetInt(args, 5, out int targetPlayerId);
+            if (syncId != 0) _hostOriginatedVehIds.Add(syncId);
+            if (targetPlayerId != 0 && targetPlayerId != API.LocalPlayerID) return;
+            HandleBuddyWingmanReady(syncId, new Vector3(wx, wy, wz));
+        }
+
+        private void HandleHostControlRegroupCmd(Ped me, object[] args)
+        {
+            if (_isHost || _buddyDowned) return;
+            if (!SafeArgs.TryGetFloat(args, 1, out float sx)) return;
+            if (!SafeArgs.TryGetFloat(args, 2, out float sy)) return;
+            if (!SafeArgs.TryGetFloat(args, 3, out float sz)) return;
+            SafeArgs.TryGetBool(args, 4, out bool inVeh);
+            SafeArgs.TryGetInt(args, 5, out int vehSyncId);
+            int freeSeatIdx = SafeArgs.TryGetInt(args, 6, out int seat, -2, 16) ? seat : -1;
+            Vector3 destPos = new Vector3(sx, sy, sz);
+            if (destPos.LengthSquared() <= 1f) return;
+
+            if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
+            {
+                _pendingCutscene = "";
+                _buddyPlayingCutscene = false;
+                Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
+                Function.Call(Hash.REMOVE_CUTSCENE);
+                RestoreHiddenCutsceneEntities();
+            }
+
+            float dist = me.Position.DistanceTo(destPos);
+            float dz = Math.Abs(me.Position.Z - destPos.Z);
+            bool needSeat = inVeh && freeSeatIdx >= 0 && !me.IsInVehicle();
+            if (dist > 8.0f || dz > 3.5f || needSeat)
+            {
+                SendDiag("BUDDY_CTRL_WARP", string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "d={0:F1}m dz={1:F1}m inVeh={2}", dist, dz, inVeh ? 1 : 0), 0.5);
+                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_got_control");
+            }
+        }
+
+        private void HandleHostSwitchRegroupCmd(Ped me, object[] args)
+        {
+            if (_isHost || !_autoFollowHostSwitches || _buddyPlayingCutscene || _buddyDowned) return;
+            if (!SafeArgs.TryGetFloat(args, 1, out float sx)) return;
+            if (!SafeArgs.TryGetFloat(args, 2, out float sy)) return;
+            if (!SafeArgs.TryGetFloat(args, 3, out float sz)) return;
+            SafeArgs.TryGetBool(args, 4, out bool inVeh);
+            SafeArgs.TryGetInt(args, 5, out int vehSyncId);
+            int freeSeatIdx = SafeArgs.TryGetInt(args, 6, out int seat, -2, 16) ? seat : -1;
+            Vector3 destPos = new Vector3(sx, sy, sz);
+            if (destPos.LengthSquared() <= 1f) return;
+
+            float dist = me.Position.DistanceTo(destPos);
+            if (dist > 25f || (inVeh && !me.IsInVehicle() && freeSeatIdx >= 0))
+            {
+                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_switch");
+                Notification.PostTicker("~g~Grand Coop V:~w~ Host switched character — regrouping!", false);
+            }
         }
 
         private void ClaimHostRole()
@@ -685,6 +758,11 @@ namespace StoryCoopSync
 
         private void SummonBuddyToMe()
         {
+            if (!_isHost)
+            {
+                Notification.PostTicker("~y~Grand Coop V:~w~ Only the Mission Host can summon the squad.", false);
+                return;
+            }
             API.SendCustomEvent(EVT_COOP_CMD, "SUMMON", API.LocalPlayerID);
             Notification.PostTicker("~g~Grand Coop V:~w~ Summoning connected players to your location...", false);
         }
@@ -697,16 +775,30 @@ namespace StoryCoopSync
                 me.Health = me.MaxHealth;
                 me.Armor = 100;
             }
-            API.SendCustomEvent(EVT_COOP_CMD, "HEAL");
-            Notification.PostTicker("~g~Grand Coop V:~w~ Healed & armored all players!", false);
+            if (_isHost)
+            {
+                API.SendCustomEvent(EVT_COOP_CMD, "HEAL");
+                Notification.PostTicker("~g~Grand Coop V:~w~ Healed & armored all players!", false);
+            }
+            else
+            {
+                Notification.PostTicker("~g~Grand Coop V:~w~ Restored your health & armor!", false);
+            }
         }
 
         private void ClearWantedBoth()
         {
             Game.Player.WantedLevel = 0;
             Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
-            API.SendCustomEvent(EVT_COOP_CMD, "CLEAR_WANTED");
-            Notification.PostTicker("~g~Grand Coop V:~w~ Cleared police stars for all players!", false);
+            if (_isHost)
+            {
+                API.SendCustomEvent(EVT_COOP_CMD, "CLEAR_WANTED");
+                Notification.PostTicker("~g~Grand Coop V:~w~ Cleared police stars for all players!", false);
+            }
+            else
+            {
+                Notification.PostTicker("~g~Grand Coop V:~w~ Cleared your wanted level!", false);
+            }
         }
 
         private void SkipCutsceneBoth()
@@ -721,9 +813,13 @@ namespace StoryCoopSync
             if (_isHost)
             {
                 SendHostCutsceneStop();
+                API.SendCustomEvent(EVT_COOP_CMD, "SKIP_CUTSCENE");
+                Notification.PostTicker("~g~Grand Coop V:~w~ Skipped cutscene & unfroze all players!", false);
             }
-            API.SendCustomEvent(EVT_COOP_CMD, "SKIP_CUTSCENE");
-            Notification.PostTicker("~g~Grand Coop V:~w~ Skipped cutscene & unfroze all players!", false);
+            else
+            {
+                Notification.PostTicker("~g~Grand Coop V:~w~ Skipped local cutscene & unfroze!", false);
+            }
         }
 
         private void KillSelfForRetry()
@@ -903,7 +999,7 @@ namespace StoryCoopSync
                 Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
             }
             RefreshMenuState();
-            if (broadcast) API.SendCustomEvent(EVT_COOP_CMD, "CLEAN_WORLD", _cleanWorldEnabled);
+            if (broadcast && _isHost) API.SendCustomEvent(EVT_COOP_CMD, "CLEAN_WORLD", _cleanWorldEnabled);
             Notification.PostTicker("~y~Grand Coop V:~w~ Buddy Clean World = " + (_cleanWorldEnabled ? "~g~ON" : "~r~OFF"), false);
         }
 
@@ -916,7 +1012,7 @@ namespace StoryCoopSync
                 _pendingCutscene = "";
             }
             RefreshMenuState();
-            if (broadcast) API.SendCustomEvent(EVT_COOP_CMD, "MEDIA_SYNC", _mediaSyncEnabled);
+            if (broadcast && _isHost) API.SendCustomEvent(EVT_COOP_CMD, "MEDIA_SYNC", _mediaSyncEnabled);
             Notification.PostTicker("~y~Grand Coop V:~w~ Dialogue & Cutscene Sync = " + (_mediaSyncEnabled ? "~g~ON" : "~r~OFF"), false);
         }
     }

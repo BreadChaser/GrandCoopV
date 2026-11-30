@@ -1122,24 +1122,12 @@ namespace StoryCoopSync
 
         private void OnFlashlightSyncReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || e.Args == null || e.Args.Length < 2) return;
-            int senderId = Convert.ToInt32(e.Args[0]);
-            bool on = Convert.ToBoolean(e.Args[1]);
-            uint wepHash = 0;
-            int tint = 0;
-            string compsCsv = "";
-            if (e.Args.Length >= 3)
-            {
-                try { wepHash = unchecked((uint)Convert.ToInt32(e.Args[2])); } catch { }
-            }
-            if (e.Args.Length >= 4)
-            {
-                try { tint = Convert.ToInt32(e.Args[3]); } catch { }
-            }
-            if (e.Args.Length >= 5)
-            {
-                compsCsv = e.Args[4] as string ?? "";
-            }
+            if (!_running || !GrandCoopV.Protocol.FlashlightSyncMessage.TryDecode(e?.Args, out GrandCoopV.Protocol.FlashlightSyncMessage msg)) return;
+            int senderId = msg.SenderId;
+            bool on = msg.IsOn;
+            uint wepHash = msg.WeaponHash;
+            int tint = msg.TintIndex;
+            string compsCsv = msg.ComponentsCsv;
 
             uint[] comps = null;
             if (!string.IsNullOrEmpty(compsCsv))

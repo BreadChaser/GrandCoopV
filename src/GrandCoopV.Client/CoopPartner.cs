@@ -756,7 +756,7 @@ namespace StoryCoopSync
                     return;
                 }
                 me.SetIntoVehicle(v, freeSeat);
-                API.SendCustomEvent(EVT_COOP_CMD, "TAKE_DRIVER_SEAT");
+                API.SendCustomEvent(EVT_COOP_CMD, "TAKE_DRIVER_SEAT", API.LocalPlayerID);
                 Notification.PostTicker("~g~Co-op:~w~ Moved to passenger seat — your buddy can drive!", false);
             }
             else if (v.IsSeatFree(VehicleSeat.Driver))

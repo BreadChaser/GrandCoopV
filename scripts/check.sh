@@ -15,6 +15,14 @@ if grep -rn "Keys\.F9" src/; then
   echo "FAIL: Keys.F9 collides with RAGECOOP menu"
   exit 1
 fi
+if grep -rn "Keys\.F12" src/; then
+  echo "FAIL: Keys.F12 collides with Steam screenshot hotkey"
+  exit 1
+fi
+if grep -rnE "Convert\.To[A-Za-z0-9_]+\(e\.Args" src/; then
+  echo "FAIL: unchecked Convert.To*(e.Args...) found in src/"
+  exit 1
+fi
 
 echo "==> Checking server/core/protocol empty catch blocks..."
 SERVER_EMPTY_CATCH="$(grep -rnE 'catch\s*\{\s*\}' src/GrandCoopV.Server/ src/GrandCoopV.Protocol/ src/GrandCoopV.Core/ || true)"
