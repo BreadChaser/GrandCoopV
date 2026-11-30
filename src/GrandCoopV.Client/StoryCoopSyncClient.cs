@@ -555,8 +555,8 @@ namespace StoryCoopSync
                     RefreshMenuState();
                     SendTelemetry((roleChanged ? "SWAP_TO_HOST" : "INIT_HOST") + " dlgBase=" + _dialogueBase + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
                     Notification.PostTicker(
-                        "~g~Grand Coop V v1.0 (HOST):~w~ You are the Mission Host!\n" +
-                        "~y~F6~w~=Character | ~y~F7~w~=Menu | ~y~F8~w~=Wingman | ~y~F12~w~=Unfreeze",
+                        "~g~Grand Coop V v1.0.3 (HOST):~w~ You are the Mission Host!\n" +
+                        "~y~F7~w~=Menu | ~y~F8~w~=Wingman | ~y~F12~w~=Unfreeze",
                         false
                     );
                 }
@@ -603,7 +603,7 @@ namespace StoryCoopSync
                     RefreshMenuState();
                     SendTelemetry((roleChanged ? "SWAP_TO_BUDDY" : "INIT_BUDDY") + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
                     Notification.PostTicker(
-                        "~g~Grand Coop V v1.0 (PARTNER):~w~ ~y~F6~w~=Online Character | ~y~F7~w~=Menu | ~y~F8~w~=Ride/Join Host",
+                        "~g~Grand Coop V v1.0.3 (PARTNER):~w~ ~y~F6~w~=Online Character | ~y~F7~w~=Menu | ~y~F8~w~=Ride/Join Host",
                         false
                     );
                 }
