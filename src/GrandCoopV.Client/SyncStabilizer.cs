@@ -1378,7 +1378,7 @@ namespace StoryCoopSync
                     byte[] jpegBytes = null;
                     try
                     {
-                        const int maxW = 960;
+                        const int maxW = 640;
                         int tw = captured.Width > maxW ? maxW : captured.Width;
                         int th = Math.Max(180, (int)Math.Round(captured.Height * ((double)tw / captured.Width)));
                         using (Bitmap scaled = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
@@ -1395,7 +1395,7 @@ namespace StoryCoopSync
                                 {
                                     using (EncoderParameters ep = new EncoderParameters(1))
                                     {
-                                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 70L);
+                                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
                                         scaled.Save(ms, enc, ep);
                                     }
                                 }
@@ -1412,44 +1412,24 @@ namespace StoryCoopSync
                         try { captured.Dispose(); } catch { }
                     }
 
-                    string roleLabel = _isHost ? "HOST" : "BUDDY";
-                    if (_isHost)
-                    {
-                        try
-                        {
-                            string snapDir = GetLocalSnapshotsDir();
-                            string baseName = SanitizeSnapToken(tag, "snap") + "_HOST_local";
-                            if (jpegBytes != null && jpegBytes.Length > 0)
-                            {
-                                File.WriteAllBytes(Path.Combine(snapDir, baseName + ".jpg"), jpegBytes);
-                            }
-                            File.WriteAllText(Path.Combine(snapDir, baseName + ".txt"), stateText ?? "");
-                            SendDiag("SNAP_SAVED", baseName + ".jpg (" + (jpegBytes != null ? jpegBytes.Length / 1024 : 0) + "KB)", 0.2);
-                        }
-                        catch { }
-                    }
-
                     if (jpegBytes == null || jpegBytes.Length == 0)
                     {
                         API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, 0, 0, "", stateText, false);
-                        if (!_isHost) API.SendCustomEvent(EVT_COOP_CMD, "SNAP_CHUNK", tag, API.LocalPlayerID, roleLabel, 0, 0, "", stateText, false);
                         return;
                     }
 
+                    // Send gently paced 8 KB chunks over EVT_SNAPSHOT_CHUNK ONLY so Lidgren UDP never stalls/disconnects!
                     string b64 = Convert.ToBase64String(jpegBytes);
-                    const int chunkChars = 18000;
+                    const int chunkChars = 8000;
                     int totalChunks = (b64.Length + chunkChars - 1) / chunkChars;
                     for (int idx = 0; idx < totalChunks; idx++)
                     {
+                        if (!_running || !API.IsOnServer) break;
                         int off = idx * chunkChars;
                         int len = Math.Min(chunkChars, b64.Length - off);
                         string part = b64.Substring(off, len);
                         API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, idx, totalChunks, part, idx == 0 ? stateText : "", true);
-                        if (!_isHost)
-                        {
-                            API.SendCustomEvent(EVT_COOP_CMD, "SNAP_CHUNK", tag, API.LocalPlayerID, roleLabel, idx, totalChunks, part, idx == 0 ? stateText : "", true);
-                        }
-                        if (totalChunks > 1) Thread.Sleep(20);
+                        if (totalChunks > 1) Thread.Sleep(85);
                     }
                 }
                 catch { }
