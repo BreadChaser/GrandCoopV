@@ -2,6 +2,8 @@
 bin/
 obj/
 dist/
+.ci-refs/
+ci-dist/
 staged/
 *.dll
 *.pdb

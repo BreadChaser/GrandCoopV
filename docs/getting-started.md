@@ -244,14 +244,18 @@ Loaded 2 script(s)
 
 ### Upgrading from `StoryCoopSync` or `v1.0.3-beta`
 
-If your server previously ran the legacy `StoryCoopSync` resource or `v1.0.3-beta`:
+If your server previously ran the legacy `StoryCoopSync` resource or `v1.0.3-beta`, follow this exact order so your existing config and profiles migrate before you remove the old resource:
 
 1. Stop `RageCoop.Server`.
-2. Remove the old resource directories so two co-op mods do not run side by side:
-   - Delete `Resources/Server/StoryCoopSync/` (after verifying your config/profiles migrated on first start, or back up `StoryCoopConfig.json` and `profiles/` first).
-   - Delete `Resources/Client/StoryCoopSync/` and any cached `Resources/Temp/Client/StoryCoopSync.res`.
-3. Remove any legacy `snapshots/` directory in the server root left over from `v1.0.3-beta` default-on debug captures.
-4. Extract the new `GrandCoopV` release `Resources/` into the server folder and start `RageCoop.Server`. Existing `StoryCoopConfig.json` and `profiles/*.json` files are automatically migrated into `Resources/Server/data/GrandCoopV/`.
+2. Extract the new `GrandCoopV` release `Resources/` into the server folder (leaving `Resources/Server/StoryCoopSync/` temporarily in place so the migration can read it).
+3. Start `RageCoop.Server` once and confirm the console logs:
+   - `Migrated legacy config from '.../StoryCoopSync/StoryCoopConfig.json' -> '.../Resources/Server/data/GrandCoopV/StoryCoopConfig.json'`
+   - `Migrated N legacy profile(s) into '.../Resources/Server/data/GrandCoopV/profiles'`
+4. Stop `RageCoop.Server`, then remove the old resource directories and leftovers so two co-op mods do not run side by side:
+   - Delete `Resources/Server/StoryCoopSync/`
+   - Delete `Resources/Client/StoryCoopSync/` and any cached `Resources/Temp/Client/StoryCoopSync.res`
+   - Delete any legacy `snapshots/` directory in the server root left over from `v1.0.3-beta` default-on captures.
+5. Start `RageCoop.Server` again — only `GrandCoopV` will load and stream to players.
 
 ---
 

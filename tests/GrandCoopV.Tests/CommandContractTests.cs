@@ -9,6 +9,46 @@ namespace GrandCoopV.Tests
 {
     public class CommandContractTests
     {
+        private enum ExpectedSenderRole
+        {
+            HostOnly,
+            PartnerOnly,
+            BothPeers,
+            HostDevOnly
+        }
+
+        private static readonly Dictionary<string, ExpectedSenderRole> ClientSenderRoles =
+            new Dictionary<string, ExpectedSenderRole>(StringComparer.Ordinal)
+            {
+                // Host-only sends
+                ["SUMMON"] = ExpectedSenderRole.HostOnly,
+                ["HEAL"] = ExpectedSenderRole.HostOnly,
+                ["CLEAR_WANTED"] = ExpectedSenderRole.HostOnly,
+                ["SKIP_CUTSCENE"] = ExpectedSenderRole.HostOnly,
+                ["CLEAN_WORLD"] = ExpectedSenderRole.HostOnly,
+                ["MEDIA_SYNC"] = ExpectedSenderRole.HostOnly,
+                ["SEAT_IN_HOST_VEH"] = ExpectedSenderRole.HostOnly,
+                ["WINGMAN_READY"] = ExpectedSenderRole.HostOnly,
+                ["HOST_SWITCH_REGROUP"] = ExpectedSenderRole.HostOnly,
+                ["HOST_CONTROL_REGROUP"] = ExpectedSenderRole.HostOnly,
+                ["CS_OUTFIT"] = ExpectedSenderRole.HostOnly,
+                ["KILL_DUP_VEH"] = ExpectedSenderRole.HostOnly,
+
+                // Partner-only sends
+                ["SPAWN_WINGMAN_RIDE"] = ExpectedSenderRole.PartnerOnly,
+                ["WALLET_SPEND"] = ExpectedSenderRole.PartnerOnly,
+
+                // Peer sends (valid for both Host and Partner, server stamps sender ID)
+                ["COVER_SYNC"] = ExpectedSenderRole.BothPeers,
+                ["BIKE_SEAT_SYNC"] = ExpectedSenderRole.BothPeers,
+                ["RADIO_SYNC"] = ExpectedSenderRole.BothPeers,
+                ["RADIO_REQ"] = ExpectedSenderRole.BothPeers,
+                ["TAKE_DRIVER_SEAT"] = ExpectedSenderRole.BothPeers,
+
+                // DevTools-only Host sends
+                ["CAPTURE_SYNC_SNAP"] = ExpectedSenderRole.HostDevOnly
+            };
+
         private static string FindRepoRoot()
         {
             string dir = AppContext.BaseDirectory;
@@ -25,7 +65,7 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void EveryClientCoopCmdLiteralHasValidNonRejectRouteOnServer()
+        public void EveryClientCoopCmdLiteralMatchesExpectedSendingRoleRouteOnServer()
         {
             string clientDir = Path.Combine(FindRepoRoot(), "src", "GrandCoopV.Client");
             var sendPattern = new Regex(@"SendCustomEvent\s*\(\s*(?:EVT_COOP_CMD|CoopEvents\.CoopCmd)\s*,\s*""([A-Z0-9_]+)""", RegexOptions.Compiled);
@@ -41,35 +81,39 @@ namespace GrandCoopV.Tests
             }
 
             Assert.NotEmpty(foundCommands);
-            Assert.Contains("TAKE_DRIVER_SEAT", foundCommands);
-            Assert.Contains("WALLET_SPEND", foundCommands);
-
             foreach (string cmd in foundCommands)
             {
-                CommandRoute hostRoute = CommandPermissions.Authorize(cmd, senderIsHost: true, devToolsEnabled: true);
+                Assert.True(ClientSenderRoles.TryGetValue(cmd, out ExpectedSenderRole expectedRole),
+                    $"Client sends undocumented EVT_COOP_CMD '{cmd}'; register its expected sender role in CommandContractTests.");
+
+                CommandRoute hostRoute = CommandPermissions.Authorize(cmd, senderIsHost: true, devToolsEnabled: false);
+                CommandRoute hostDevRoute = CommandPermissions.Authorize(cmd, senderIsHost: true, devToolsEnabled: true);
                 CommandRoute partnerRoute = CommandPermissions.Authorize(cmd, senderIsHost: false, devToolsEnabled: false);
-                bool hasValidRoute = hostRoute != CommandRoute.Reject || partnerRoute != CommandRoute.Reject;
-                Assert.True(hasValidRoute, $"Client sends EVT_COOP_CMD '{cmd}' but server CommandPermissions rejects it for every role.");
-            }
-        }
 
-        [Fact]
-        public void PeerCommandsArePermittedForBothHostAndPartnerAndStampSenderId()
-        {
-            string[] peerCommands = { "COVER_SYNC", "BIKE_SEAT_SYNC", "RADIO_SYNC", "RADIO_REQ", "TAKE_DRIVER_SEAT" };
-            foreach (string cmd in peerCommands)
-            {
-                Assert.Equal(CommandRoute.PeerToOthers, CommandPermissions.Authorize(cmd, senderIsHost: true, devToolsEnabled: false));
-                Assert.Equal(CommandRoute.PeerToOthers, CommandPermissions.Authorize(cmd, senderIsHost: false, devToolsEnabled: false));
-                Assert.True(CommandPermissions.OverwritesSenderIdAtArg1(cmd), $"Peer command '{cmd}' must overwrite sender ID at arg 1.");
+                switch (expectedRole)
+                {
+                    case ExpectedSenderRole.HostOnly:
+                        Assert.Equal(CommandRoute.HostToPartners, hostRoute);
+                        Assert.Equal(CommandRoute.Reject, partnerRoute);
+                        break;
+                    case ExpectedSenderRole.PartnerOnly:
+                        Assert.Equal(CommandRoute.Reject, hostRoute);
+                        Assert.True(partnerRoute == CommandRoute.PartnerToHost || partnerRoute == CommandRoute.ServerHandled,
+                            $"Partner-only command '{cmd}' has unexpected route {partnerRoute}.");
+                        break;
+                    case ExpectedSenderRole.BothPeers:
+                        Assert.Equal(CommandRoute.PeerToOthers, hostRoute);
+                        Assert.Equal(CommandRoute.PeerToOthers, partnerRoute);
+                        Assert.True(CommandPermissions.OverwritesSenderIdAtArg1(cmd),
+                            $"Peer command '{cmd}' must stamp sender ID at arg 1.");
+                        break;
+                    case ExpectedSenderRole.HostDevOnly:
+                        Assert.Equal(CommandRoute.Reject, hostRoute);
+                        Assert.Equal(CommandRoute.HostToPartners, hostDevRoute);
+                        Assert.Equal(CommandRoute.Reject, partnerRoute);
+                        break;
+                }
             }
-        }
-
-        [Fact]
-        public void WalletSpendIsAllowedForPartnerOnlyAndHandledByServer()
-        {
-            Assert.Equal(CommandRoute.ServerHandled, CommandPermissions.Authorize("WALLET_SPEND", senderIsHost: false, devToolsEnabled: false));
-            Assert.Equal(CommandRoute.Reject, CommandPermissions.Authorize("WALLET_SPEND", senderIsHost: true, devToolsEnabled: false));
         }
     }
 }
