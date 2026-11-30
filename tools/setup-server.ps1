@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$RageCoopApiUrl   = "https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/latest"
+$RageCoopApiUrl   = "https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/tags/nightly"
 $GrandCoopApiUrl  = "https://api.github.com/repos/BreadChaser/GrandCoopV/releases/latest"
 $UserAgent        = "GrandCoopV-Setup"
 $ScriptDir        = Split-Path -Parent $MyInvocation.MyCommand.Path

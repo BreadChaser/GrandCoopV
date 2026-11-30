@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-RAGECOOP_API_URL="https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/latest"
+RAGECOOP_API_URL="https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/tags/nightly"
 GRANDCOOP_API_URL="https://api.github.com/repos/BreadChaser/GrandCoopV/releases/latest"
 USER_AGENT="GrandCoopV-Setup"
 

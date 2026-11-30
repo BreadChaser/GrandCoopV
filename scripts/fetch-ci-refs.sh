@@ -17,12 +17,12 @@ os.makedirs(cache_dir, exist_ok=True)
 
 ASSETS = {
     "rc_server": (
-        "https://github.com/RAGECOOP/RAGECOOP-V/releases/download/1.5.4.7/RageCoop.Server-linux-x64.zip",
-        "85cb91487993138f30f913ed2fe7bffbcc5c9e2f2c2b59eba91480ce1016fd8d",
+        "https://github.com/RAGECOOP/RAGECOOP-V/releases/download/nightly/RageCoop.Server-linux-x64.zip",
+        "dbf9975642c5243fdcbdadc1891235f49da25855356d370fa741fe8f73be1dbb",
     ),
     "rc_client": (
-        "https://github.com/RAGECOOP/RAGECOOP-V/releases/download/1.5.4.7/RageCoop.Client.zip",
-        "c88aa91a807ed5dcacd6b66786061569b9c521ab126991b184d92034deffd2e2",
+        "https://github.com/RAGECOOP/RAGECOOP-V/releases/download/nightly/RageCoop.Client.zip",
+        "0b02e5915ce22358a2e4b13a63d384b3baabe32652e05053b4c25c52342d47b4",
     ),
     "shvdn": (
         "https://github.com/scripthookvdotnet/scripthookvdotnet-nightly/releases/download/v3.7.0-nightly.211/ScriptHookVDotNet-v3.7.0-nightly.211.zip",

@@ -49,7 +49,12 @@ namespace GrandCoopV.Server
                 Logger?.Error($"[CharProfileServer] Failed to initialize profiles directory '{_paths.ProfilesDir}': {ex.Message}");
             }
 
-            _router = new CharacterProfileRouter(this, this, maxSavesPerWindow: 6, windowSeconds: 5);
+            _router = new CharacterProfileRouter(
+                this,
+                this,
+                maxSavesPerWindow: 6,
+                windowSeconds: 5,
+                membership: StoryCoopSyncServer.SharedMembership);
 
             API.Events.OnPlayerDisconnected += OnPlayerDisconnected;
             API.RegisterCustomEventHandler(CoopEvents.CharSave, OnCharSave);

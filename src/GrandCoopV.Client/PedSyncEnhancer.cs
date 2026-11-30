@@ -29,12 +29,12 @@ namespace GrandCoopV.Client
 
             Dictionary<int, SyncedPed> dp = null;
             try { dp = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>; }
-            catch { return; }
+            catch (Exception ex) { CoopLog.WarnThrottled("PedSync.StabilizeWeapons.ReadPedsDict", ex); return; }
             if (dp == null || dp.Count == 0) return;
 
             List<SyncedPed> snapshot;
             try { snapshot = new List<SyncedPed>(dp.Values); }
-            catch { return; }
+            catch (Exception ex) { CoopLog.WarnThrottled("PedSync.StabilizeWeapons.SnapshotPeds", ex); return; }
 
             for (int i = 0; i < snapshot.Count; i++)
             {
@@ -150,19 +150,19 @@ namespace GrandCoopV.Client
             if (_pedsByIdField == null) return;
             Dictionary<int, SyncedPed> dp = null;
             try { dp = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>; }
-            catch { return; }
+            catch (Exception ex) { CoopLog.WarnThrottled("PedSync.BikeSeat.ReadPedsDict", ex); return; }
             if (dp == null || dp.Count == 0) return;
 
             Dictionary<int, SyncedVehicle> dv = null;
             if (_vehsByIdField != null)
             {
                 try { dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>; }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickBikeSeatAndPedAnimStabilizer", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("PedSync.BikeSeat.ReadVehsDict", coopEx); }
             }
 
             List<SyncedPed> peds;
             try { peds = new List<SyncedPed>(dp.Values); }
-            catch { return; }
+            catch (Exception ex) { CoopLog.WarnThrottled("PedSync.BikeSeat.SnapshotPeds", ex); return; }
 
             for (int i = 0; i < peds.Count; i++)
             {
@@ -214,7 +214,7 @@ namespace GrandCoopV.Client
             bool isPlayerPed = false;
             if (_spIsPlayerProp != null)
             {
-                try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemotePlayerPed", coopEx); }
+                try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemotePlayerPed.IsPlayerProp", coopEx); }
             }
             if (!isPlayerPed) return;
 
@@ -229,7 +229,7 @@ namespace GrandCoopV.Client
                 EnforceRemoteBikeSeatLock(sp, p, ownerId, dv, now);
                 StabilizeRemotePedOnFootAnim(sp, p);
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemotePlayerPed", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemotePlayerPed.OnFootAnim", coopEx); }
         }
 
         private int ResolveRemotePedOwnerId(SyncedPed sp)
@@ -237,7 +237,7 @@ namespace GrandCoopV.Client
             int ownerId = 0;
             if (_spOwnerIdProp != null)
             {
-                try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ResolveRemotePedOwnerId", coopEx); }
+                try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ResolveRemotePedOwnerId.OwnerIdProp", coopEx); }
             }
             if (ownerId == 0 && _spPlayerProp != null)
             {
@@ -246,7 +246,7 @@ namespace GrandCoopV.Client
                     RageCoop.Client.Player spPl = _spPlayerProp.GetValue(sp, null) as RageCoop.Client.Player;
                     if (spPl != null) ownerId = spPl.ID;
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ResolveRemotePedOwnerId", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ResolveRemotePedOwnerId.OwnerPlayerProp", coopEx); }
             }
             return ownerId;
         }
@@ -267,15 +267,15 @@ namespace GrandCoopV.Client
             Vehicle bike = sv.MainVehicle;
             if (_spSpeedProp != null)
             {
-                try { _spSpeedProp.SetValue(sp, (byte)4, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock", coopEx); }
+                try { _spSpeedProp.SetValue(sp, (byte)4, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock.SpeedProp", coopEx); }
             }
             if (_spCurrentVehProp != null)
             {
-                try { _spCurrentVehProp.SetValue(sp, sv, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock", coopEx); }
+                try { _spCurrentVehProp.SetValue(sp, sv, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock.CurrentVehProp", coopEx); }
             }
             if (_spSeatProp != null)
             {
-                try { _spSeatProp.SetValue(sp, (VehicleSeat)bst.Seat, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock", coopEx); }
+                try { _spSeatProp.SetValue(sp, (VehicleSeat)bst.Seat, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock.SeatProp", coopEx); }
             }
             if (!p.IsDead && (!p.IsInVehicle() || p.CurrentVehicle == null || p.CurrentVehicle.Handle != bike.Handle))
             {
@@ -288,7 +288,7 @@ namespace GrandCoopV.Client
             bool syncRagdoll = false;
             if (_spIsRagdollProp != null)
             {
-                try { syncRagdoll = (bool)_spIsRagdollProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim", coopEx); }
+                try { syncRagdoll = (bool)_spIsRagdollProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.RagdollProp", coopEx); }
             }
 
             if (!p.IsDead && !syncRagdoll)
@@ -304,15 +304,15 @@ namespace GrandCoopV.Client
             bool isParaOrLadder = false;
             if (_spIsParaFreeFallProp != null)
             {
-                try { if ((bool)_spIsParaFreeFallProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim", coopEx); }
+                try { if ((bool)_spIsParaFreeFallProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.ParaFreeFallProp", coopEx); }
             }
             if (!isParaOrLadder && _spIsParaOpenProp != null)
             {
-                try { if ((bool)_spIsParaOpenProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim", coopEx); }
+                try { if ((bool)_spIsParaOpenProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.ParaOpenProp", coopEx); }
             }
             if (!isParaOrLadder && _spIsOnLadderProp != null)
             {
-                try { if ((bool)_spIsOnLadderProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim", coopEx); }
+                try { if ((bool)_spIsOnLadderProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.LadderProp", coopEx); }
             }
 
             if (p.IsDead || p.IsInVehicle() || syncRagdoll || isParaOrLadder || _svPosProp == null || _svVelProp == null)
@@ -323,7 +323,7 @@ namespace GrandCoopV.Client
             byte syncSpeed = 0;
             if (_spSpeedProp != null)
             {
-                try { syncSpeed = Convert.ToByte(_spSpeedProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim", coopEx); }
+                try { syncSpeed = Convert.ToByte(_spSpeedProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.SpeedProp", coopEx); }
             }
 
             if (syncPos.LengthSquared() <= 1f) return;
@@ -639,7 +639,7 @@ namespace GrandCoopV.Client
                                 Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -4.0f);
                             }
                         }
-                        catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickLocalAndRemoteCover", coopEx); }
+                        catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickLocalAndRemoteCover.ApplyEnter", coopEx); }
                         st.PlayingAnim = false;
                     }
                     continue;
@@ -657,7 +657,7 @@ namespace GrandCoopV.Client
                                 Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -6.0f);
                             }
                         }
-                        catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickLocalAndRemoteCover", coopEx); }
+                        catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickLocalAndRemoteCover.MaintainClip", coopEx); }
                         st.PlayingAnim = false;
                     }
                     continue;
@@ -675,7 +675,7 @@ namespace GrandCoopV.Client
                     {
                         Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -6.0f);
                     }
-                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickLocalAndRemoteCover", coopEx); }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickLocalAndRemoteCover.StopClip", coopEx); }
                 }
 
                 if (!Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, rp.Handle, dict, clip, 3))
@@ -810,7 +810,7 @@ namespace GrandCoopV.Client
                             Vehicle v = vehs[i];
                             if (v == null || !v.Exists()) continue;
                             bool rem = IsRemoteSyncedVehicle(v.Handle);
-                            int sid = GetVehicleSyncIdForRadio(v);
+                            int sid = _radioHud.GetVehicleSyncIdForRadio(v);
                             bool miss = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle);
                             sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
                                 "  veh[{0}]: m=0x{1:X} rem={2} sid={3} miss={4} d={5:F1}m hp={6} eng={7:F0} vis={8}\n",
@@ -874,7 +874,7 @@ namespace GrandCoopV.Client
             catch (Exception ex)
             {
                 stateText += "note=capture_err_" + ex.GetType().Name + "\n";
-                if (captured != null) { try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CaptureAndUploadGtaWindowSnapshot", coopEx); } captured = null; }
+                if (captured != null) { try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CaptureAndUploadGtaWindowSnapshot.DisposeOnError", coopEx); } captured = null; }
             }
 
             // Encode downscaled JPEG & upload on background thread so GTA V never drops a frame!
@@ -922,7 +922,7 @@ namespace GrandCoopV.Client
                     }
                     finally
                     {
-                        try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CaptureAndUploadGtaWindowSnapshot", coopEx); }
+                        try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CaptureAndUploadGtaWindowSnapshot.DisposeFinally", coopEx); }
                     }
 
                     if (jpegBytes == null || jpegBytes.Length == 0)

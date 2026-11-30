@@ -33,6 +33,8 @@ namespace GrandCoopV.Server
         private const int HotReloadPollMs = 2000;
         private const int MaxStoredSnapshotFiles = 40;
 
+        internal static readonly SessionMembership SharedMembership = new SessionMembership();
+
         private readonly object _hotReloadLock = new object();
         private readonly object _snapshotLock = new object();
         private readonly ChunkReassembler _snapshotReassembler =
@@ -63,6 +65,7 @@ namespace GrandCoopV.Server
 
             LoadOrCreateConfig();
 
+            SharedMembership.Clear();
             _router = new ServerSessionRouter(this, new ServerSessionSettings
             {
                 HostUsername = _config.HostUsername,
@@ -71,7 +74,7 @@ namespace GrandCoopV.Server
                 AllowLiveHostSwap = _config.AllowLiveHostSwap,
                 EnableDebugSnapshots = _config.EnableDebugSnapshots,
                 DebugTelemetry = _config.DebugTelemetry
-            });
+            }, SharedMembership);
 
             API.Events.OnPlayerReady += OnPlayerReady;
             API.Events.OnPlayerDisconnected += OnPlayerDisconnected;

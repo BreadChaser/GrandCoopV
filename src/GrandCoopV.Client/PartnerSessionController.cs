@@ -55,7 +55,7 @@ namespace GrandCoopV.Client
 
         public void EnterPartnerSession(DateTime nowUtc)
         {
-            _saveGuard.EnterPartnerSession(_backend, nowUtc, allowHotReloadCarry: false);
+            _saveGuard.EnterPartnerSession(_backend, nowUtc);
             _lastHeartbeatAt = nowUtc;
         }
 
@@ -118,7 +118,7 @@ namespace GrandCoopV.Client
                 return;
             }
             int reqId = _pendingPurchases.Register(price, onApproved, onDenied, DateTime.UtcNow);
-            API.SendCustomEvent(CoopEvents.CoopCmd, "WALLET_SPEND", reqId, price);
+            API.SendCustomEvent(CoopEvents.CoopCmd, new WalletSpendMessage(reqId, price).Encode());
         }
 
         public void SyncInitialWalletFromHost(int hostMoney)

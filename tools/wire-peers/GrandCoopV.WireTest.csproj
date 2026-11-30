@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>GrandCoopV.WireTest</AssemblyName>
+    <RootNamespace>GrandCoopV.WireTest</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerRefsDir Condition="'$(ServerRefsDir)' == ''">../../.ci-refs/server</ServerRefsDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/GrandCoopV.Protocol/GrandCoopV.Protocol.csproj" />
+    <PackageReference Include="Lidgren.Network" Version="1.0.2" />
+  </ItemGroup>
+</Project>

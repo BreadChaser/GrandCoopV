@@ -192,11 +192,11 @@ namespace GrandCoopV.Client
         private CoopShopKind _activeShopKind = CoopShopKind.None;
         private int _activeShopZoneIdx = -1;
 
-        // Script lifecycle & networking state
+        // Script lifecycle & networking state (role state read from single owner RoleSessionController via CoopSessionBus)
         private bool _running = false;
-        private bool _roleKnown = false;
-        private bool _isHostRole = false;
-        private int _currentHostPlayerId = 0;
+        private bool _roleKnown => CoopSessionBus.RoleSession != null && CoopSessionBus.RoleSession.RoleKnown;
+        private bool _isHostRole => CoopSessionBus.RoleSession != null && CoopSessionBus.RoleSession.IsHost;
+        private int _currentHostPlayerId => CoopSessionBus.RoleSession != null ? CoopSessionBus.RoleSession.CurrentHostPlayerId : 0;
         private bool _profileRequested = false;
         private bool _profileLoadedFromServer = false;
         private int _reqAttempts = 0;

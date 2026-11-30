@@ -2,12 +2,24 @@ using System;
 using GTA;
 using GTA.Math;
 using GTA.Native;
+using GrandCoopV.Protocol;
 using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
-    public partial class StoryCoopSyncClient
+    internal sealed class WorldStateSyncController
     {
+        private readonly Func<bool> _isRunning;
+        private readonly Func<bool> _isHost;
+        private readonly Action<string> _sendTelemetry;
+
+        public WorldStateSyncController(Func<bool> isRunning, Func<bool> isHost, Action<string> sendTelemetry)
+        {
+            _isRunning = isRunning;
+            _isHost = isHost;
+            _sendTelemetry = sendTelemetry;
+        }
+
         // Story-mode building & world-state IPLs (up to 62 entries fit in one 64-bit mask)
         private static readonly string[] StoryIpls = new string[]
         {
@@ -110,7 +122,22 @@ namespace GrandCoopV.Client
         private DateTime _lastPriorityIplCheck = DateTime.MinValue;
         private long _lastPriorityIplMask = -1;
 
-        private void ResetHostWorldStateScanCache()
+        public void ResetPartnerAppliedCache()
+        {
+            _lastAppliedIplStr = "";
+            _lastAppliedPropMask = -1;
+        }
+
+        public void MaybeCheckAndSendVehicleDamage(DateTime now)
+        {
+            if ((now - _lastVehDmgSend).TotalMilliseconds >= 750)
+            {
+                _lastVehDmgSend = now;
+                CheckAndSendVehicleDamage();
+            }
+        }
+
+        public void ResetHostWorldStateScanCache()
         {
             _lastSentIplStr = "";
             _lastSentPropMask = -1;
@@ -164,9 +191,9 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void TickHostWorldStateScan(DateTime now)
+        public void TickHostWorldStateScan(DateTime now)
         {
-            if (!_isHost || !_running) return;
+            if (!_isHost() || !_isRunning()) return;
 
             int totalIpls = StoryIplList.All.Length;
             if (_iplScanBuffer == null || _iplScanBuffer.Length != totalIpls)
@@ -248,19 +275,19 @@ namespace GrandCoopV.Client
                 _lastSentWorldStateHash = snapshotHash;
                 _lastSentIplStr = iplStr;
                 _lastSentPropMask = propMask;
-                API.SendCustomEvent(EVT_WORLD_STATE, iplStr, propMask);
+                API.SendCustomEvent(CoopEvents.WorldState, new WorldStateMessage(iplStr, propMask).Encode());
             }
         }
 
-        private void OnWorldStateReceived(CustomEventReceivedArgs e)
+        public void OnWorldStateReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || !GrandCoopV.Protocol.WorldStateMessage.TryDecode(e?.Args, out GrandCoopV.Protocol.WorldStateMessage msg)) return;
+            if (!_isRunning() || !WorldStateMessage.TryDecode(e?.Args, out WorldStateMessage msg)) return;
             string iplStr = msg.IplCsv;
             long propMask = msg.PropMask;
 
             API.QueueAction(() =>
             {
-                if (_isHost || !_running) return;
+                if (_isHost() || !_isRunning()) return;
                 if (iplStr == _lastAppliedIplStr && propMask == _lastAppliedPropMask) return;
 
                 _lastAppliedIplStr = iplStr;
@@ -340,7 +367,7 @@ namespace GrandCoopV.Client
 
                 if (iplChanged > 0 || propChanged > 0)
                 {
-                    SendTelemetry("WORLD_STATE_APPLIED iplChg=" + iplChanged + " propChg=" + propChanged + " " + addedLog.ToString());
+                    _sendTelemetry("WORLD_STATE_APPLIED iplChg=" + iplChanged + " propChg=" + propChanged + " " + addedLog.ToString());
                 }
             });
         }
@@ -353,7 +380,7 @@ namespace GrandCoopV.Client
         private string _lastDmgSig = "";
         private float _lastDmgBodyHealth = 1000f;
 
-        private void CheckAndSendVehicleDamage()
+        public void CheckAndSendVehicleDamage()
         {
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || !me.IsInVehicle()) return;
@@ -361,14 +388,14 @@ namespace GrandCoopV.Client
             if (v == null || !v.Exists() || v.Driver != me) return;
 
             int syncId = 0;
-            if (_getVehicleByHandle != null)
+            if (RageCoopBridge.GetVehicleByHandle != null)
             {
                 try
                 {
-                    RageCoop.Client.SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as RageCoop.Client.SyncedVehicle;
+                    RageCoop.Client.SyncedVehicle sv = RageCoopBridge.GetVehicleByHandle.Invoke(null, new object[] { v.Handle }) as RageCoop.Client.SyncedVehicle;
                     if (sv != null) syncId = sv.ID;
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CheckAndSendVehicleDamage", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("WorldStateSyncController.CheckAndSendVehicleDamage", coopEx); }
             }
             if (syncId == 0) return;
 
@@ -409,13 +436,13 @@ namespace GrandCoopV.Client
                 _lastDmgSig = sig;
                 _lastDmgBodyHealth = bodyHp;
 
-                API.SendCustomEvent(EVT_VEH_DAMAGE, syncId, doorMask, winMask, tyreMask, bodyHp, engHp, dirt, delta);
+                API.SendCustomEvent(CoopEvents.VehDamage, new VehDamageMessage(syncId, doorMask, winMask, tyreMask, bodyHp, engHp, dirt, delta).Encode());
             }
         }
 
-        private void OnVehDamageReceived(CustomEventReceivedArgs e)
+        public void OnVehDamageReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || !GrandCoopV.Protocol.VehDamageMessage.TryDecode(e?.Args, out GrandCoopV.Protocol.VehDamageMessage msg)) return;
+            if (!_isRunning() || !VehDamageMessage.TryDecode(e?.Args, out VehDamageMessage msg)) return;
             int syncId = msg.SyncId;
             int doorMask = msg.DoorMask;
             int winMask = msg.WindowMask;
@@ -427,13 +454,13 @@ namespace GrandCoopV.Client
 
             API.QueueAction(() =>
             {
-                if (!_running) return;
+                if (!_isRunning()) return;
                 Vehicle v = null;
                 try
                 {
-                    if (_vehsByIdField != null)
+                    if (RageCoopBridge.VehsByIdField != null)
                     {
-                        var dict = _vehsByIdField.GetValue(null) as System.Collections.Generic.Dictionary<int, RageCoop.Client.SyncedVehicle>;
+                        var dict = RageCoopBridge.VehsByIdField.GetValue(null) as System.Collections.Generic.Dictionary<int, RageCoop.Client.SyncedVehicle>;
                         if (dict != null && dict.ContainsKey(syncId))
                         {
                             RageCoop.Client.SyncedVehicle sv = dict[syncId];
@@ -442,7 +469,7 @@ namespace GrandCoopV.Client
                         }
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.OnVehDamageReceived", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("WorldStateSyncController.OnVehDamageReceived", coopEx); }
 
                 if (v == null || !v.Exists()) return;
 

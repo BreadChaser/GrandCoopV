@@ -447,4 +447,30 @@ namespace GrandCoopV.Protocol
 
         public object[] Encode() => new object[] { CutsceneName };
     }
+
+    public readonly struct WalletSpendMessage
+    {
+        public const string CommandName = "WALLET_SPEND";
+
+        public int RequestId { get; }
+        public int Price { get; }
+
+        public WalletSpendMessage(int requestId, int price)
+        {
+            RequestId = requestId;
+            Price = price;
+        }
+
+        public static bool TryDecode(object[] args, out WalletSpendMessage message)
+        {
+            message = default;
+            if (!SafeArgs.TryGetString(args, 0, out string cmd, 32) || cmd != CommandName) return false;
+            if (!SafeArgs.TryGetInt(args, 1, out int reqId, 1, 1000000)) return false;
+            if (!SafeArgs.TryGetInt(args, 2, out int price, 1, 50000000)) return false;
+            message = new WalletSpendMessage(reqId, price);
+            return true;
+        }
+
+        public object[] Encode() => new object[] { CommandName, RequestId, Price };
+    }
 }

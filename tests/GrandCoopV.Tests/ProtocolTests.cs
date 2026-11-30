@@ -158,6 +158,14 @@ namespace GrandCoopV.Tests
             Assert.True(CutsceneStartMessage.TryDecode(cs.Encode(), out CutsceneStartMessage decCs));
             Assert.Equal("trv2_mcs_8", decCs.CutsceneName);
             Assert.False(CutsceneStartMessage.TryDecode(new object[] { "" }, out _));
+
+            var spend = new WalletSpendMessage(42, 1500);
+            Assert.True(WalletSpendMessage.TryDecode(spend.Encode(), out WalletSpendMessage decSpend));
+            Assert.Equal(42, decSpend.RequestId);
+            Assert.Equal(1500, decSpend.Price);
+            Assert.False(WalletSpendMessage.TryDecode(new object[] { "WALLET_SPEND", 0, 100 }, out _));
+            Assert.False(WalletSpendMessage.TryDecode(new object[] { "WALLET_SPEND", 5, -10 }, out _));
+            Assert.False(WalletSpendMessage.TryDecode(new object[] { "OTHER", 5, 100 }, out _));
         }
     }
 }

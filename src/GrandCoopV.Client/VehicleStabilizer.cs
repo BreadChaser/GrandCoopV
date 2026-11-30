@@ -228,7 +228,7 @@ namespace GrandCoopV.Client
 
             Dictionary<int, SyncedVehicle> dv = null;
             try { dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>; }
-            catch { return; }
+            catch (Exception ex) { CoopLog.WarnThrottled("VehicleStabilizer.ReadVehsDict", ex); return; }
             if (dv == null || dv.Count == 0) return;
 
             Ped me = Game.Player.Character;
@@ -245,7 +245,7 @@ namespace GrandCoopV.Client
 
             List<SyncedVehicle> snapshot;
             try { snapshot = new List<SyncedVehicle>(dv.Values); }
-            catch { return; }
+            catch (Exception ex) { CoopLog.WarnThrottled("VehicleStabilizer.SnapshotVehs", ex); return; }
 
             for (int i = 0; i < snapshot.Count; i++)
             {
@@ -361,7 +361,7 @@ namespace GrandCoopV.Client
                             "id={0} m=0x{1:X} air={2} stray=1 tot={3}",
                             dropId, dropModel, isAir ? 1 : 0, _buddyHijackDropsCount), 1.0);
                     }
-                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.HandlePartnerLocalSyncedVehicle", coopEx); }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.HandlePartnerLocalSyncedVehicle.DropHijack", coopEx); }
                     return;
                 }
             }
@@ -376,7 +376,7 @@ namespace GrandCoopV.Client
                         _markedPersistentVehHandles.Add(v.Handle);
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.HandlePartnerLocalSyncedVehicle", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.HandlePartnerLocalSyncedVehicle.VerifyOwner", coopEx); }
             }
         }
 
@@ -397,7 +397,7 @@ namespace GrandCoopV.Client
                         _markedPersistentVehHandles.Add(v.Handle);
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemoteVehicle", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemoteVehicle.FlagsCheck", coopEx); }
             }
 
             if (!_isHost) ApplyRemoteVehicleFalseFireGuard(v, localPlayerInside);
@@ -417,7 +417,7 @@ namespace GrandCoopV.Client
             if (_svIsReadyProp != null)
             {
                 try { if (!(bool)_svIsReadyProp.GetValue(sv, null)) return; }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemoteVehicle", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemoteVehicle.IsReadyProp", coopEx); }
             }
 
             ApplyRemoteVehicleAntiFlyingGuard(sv, v, localPlayerInside);

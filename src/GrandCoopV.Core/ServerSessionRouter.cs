@@ -31,7 +31,7 @@ namespace GrandCoopV.Core
         private readonly object _lock = new object();
         private readonly HostElectionEngine _hostElection = new HostElectionEngine();
         private readonly CoopWalletEngine _walletEngine = new CoopWalletEngine();
-        private readonly HashSet<long> _acceptedPeerIds = new HashSet<long>();
+        private readonly SessionMembership _membership;
         private readonly IServerSessionTransport _transport;
         private readonly ServerSessionSettings _settings;
 
@@ -39,11 +39,17 @@ namespace GrandCoopV.Core
         private object[] _lastWorldState;
         private object[] _lastHostOutfit;
 
-        public ServerSessionRouter(IServerSessionTransport transport, ServerSessionSettings settings)
+        public ServerSessionRouter(
+            IServerSessionTransport transport,
+            ServerSessionSettings settings,
+            SessionMembership membership = null)
         {
             _transport = transport ?? throw new ArgumentNullException(nameof(transport));
             _settings = settings ?? new ServerSessionSettings();
+            _membership = membership ?? new SessionMembership();
         }
+
+        public SessionMembership Membership => _membership;
 
         public long? CurrentHostId
         {
@@ -87,7 +93,7 @@ namespace GrandCoopV.Core
                 return false;
             }
 
-            lock (_lock) { _acceptedPeerIds.Add(peer.Id); }
+            _membership.Accept(peer.Id);
             AssignRoleAndSync(peer, "Client HELLO", hello.ProtocolVersion, hello.ClientHash);
             return true;
         }
@@ -98,9 +104,9 @@ namespace GrandCoopV.Core
             bool changed;
             List<ConnectedPeerInfo> remaining;
 
+            _membership.Remove(clientId);
             lock (_lock)
             {
-                _acceptedPeerIds.Remove(clientId);
                 remaining = SnapshotAcceptedPeersLocked(excludeClientId: clientId);
                 changed = _hostElection.OnPeerDisconnected(clientId, remaining, BuildElectionOptions(), out newHostId);
                 if (changed) ResetCachedHostStateLocked();
@@ -184,10 +190,7 @@ namespace GrandCoopV.Core
 
         private bool IsPeerAccepted(int senderId)
         {
-            lock (_lock)
-            {
-                return _acceptedPeerIds.Contains(senderId);
-            }
+            return _membership.IsAccepted(senderId);
         }
 
         public void HandleHostState(int senderId, string senderName, object[] args)
@@ -393,18 +396,20 @@ namespace GrandCoopV.Core
 
         private void HandleServerCommand(int senderId, string cmd, object[] args)
         {
-            if (cmd != "WALLET_SPEND") return;
+            if (cmd != WalletSpendMessage.CommandName) return;
 
             int requestId = 0;
             int price;
-            if (args.Length >= 3)
+            if (WalletSpendMessage.TryDecode(args, out WalletSpendMessage spendMsg))
             {
-                if (!SafeArgs.TryGetInt(args, 1, out requestId, 1, 1000000) ||
-                    !SafeArgs.TryGetInt(args, 2, out price, 1, 50000000))
-                {
-                    _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId, Math.Max(0, CurrentWalletBalance), "Invalid purchase request.");
-                    return;
-                }
+                requestId = spendMsg.RequestId;
+                price = spendMsg.Price;
+            }
+            else if (args.Length >= 3)
+            {
+                SafeArgs.TryGetInt(args, 1, out requestId, 0, 1000000);
+                _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId, Math.Max(0, CurrentWalletBalance), "Invalid purchase request.");
+                return;
             }
             else if (!SafeArgs.TryGetInt(args, 1, out price, 1, 50000000))
             {
@@ -545,7 +550,7 @@ namespace GrandCoopV.Core
             var accepted = new List<ConnectedPeerInfo>(ready.Count);
             for (int i = 0; i < ready.Count; i++)
             {
-                if (_acceptedPeerIds.Contains(ready[i].Id)) accepted.Add(ready[i]);
+                if (_membership.IsAccepted(ready[i].Id)) accepted.Add(ready[i]);
             }
             return accepted;
         }

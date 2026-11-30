@@ -12,7 +12,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $ShvdnApiUrl     = "https://api.github.com/repos/scripthookvdotnet/scripthookvdotnet-nightly/releases/latest"
-$RageCoopApiUrl  = "https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/latest"
+$RageCoopApiUrl  = "https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/tags/nightly"
 $ScriptHookVUrl  = "http://www.dev-c.com/gtav/scripthookv/"
 $UserAgent       = "GrandCoopV-Setup"
 

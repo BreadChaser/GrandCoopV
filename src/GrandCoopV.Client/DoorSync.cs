@@ -8,8 +8,28 @@ using GTA.Native;
 
 namespace GrandCoopV.Client
 {
-    public partial class StoryCoopSyncClient
+    internal sealed class DoorSyncController
     {
+        private readonly Func<bool> _isRunning;
+        private readonly Func<bool> _isHost;
+        private readonly Func<Vector3> _getLastSeenHostPos;
+
+        public DoorSyncController(Func<bool> isRunning, Func<bool> isHost, Func<Vector3> getLastSeenHostPos)
+        {
+            _isRunning = isRunning;
+            _isHost = isHost;
+            _getLastSeenHostPos = getLastSeenHostPos;
+        }
+
+        public int LastHostDoorCount => _lastHostDoorCount;
+
+        public int ConsumeDoorsUnlockedCount()
+        {
+            int count = _doorsUnlockedCount;
+            _doorsUnlockedCount = 0;
+            return count;
+        }
+
         private class SyncedDoorInfo
         {
             public int HostDoorHash;
@@ -129,7 +149,7 @@ namespace GrandCoopV.Client
         private int _doorsUnlockedCount = 0;
         private int _lastHostDoorCount = 0;
 
-        private void ClearSyncedDoors()
+        public void ClearSyncedDoors()
         {
             _syncedDoors.Clear();
             _hostLockedDoorHashes.Clear();
@@ -141,7 +161,7 @@ namespace GrandCoopV.Client
         // ============================================================
         // HOST: SCAN NEARBY REGISTERED DOORS & ENCODE FOR BUDDY
         // ============================================================
-        private string BuildHostDoorsPayload(Ped hostPed)
+        public string BuildHostDoorsPayload(Ped hostPed)
         {
             if (hostPed == null || !hostPed.Exists()) { _lastHostDoorCount = 0; return ""; }
             Vector3 hostPos = hostPed.Position;
@@ -228,7 +248,7 @@ namespace GrandCoopV.Client
         // ============================================================
         // BUDDY: RECEIVE HOST DOORS SNAPSHOT
         // ============================================================
-        private void ApplySyncedHostDoors(string encodedDoors)
+        public void ApplySyncedHostDoors(string encodedDoors)
         {
             _syncedDoors.Clear();
             _hostLockedDoorHashes.Clear();
@@ -281,9 +301,9 @@ namespace GrandCoopV.Client
         // ============================================================
         // BUDDY: ENFORCE HOST DOOR STATES EVERY FRAME (BEATS door_controller!)
         // ============================================================
-        private void TickBuddyDoorSync()
+        public void TickBuddyDoorSync()
         {
-            if (_isHost || !_running) return;
+            if (_isHost() || !_isRunning()) return;
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
             Vector3 myPos = me.Position;
@@ -484,7 +504,8 @@ namespace GrandCoopV.Client
         {
             _localUnlockedDoors.Clear();
 
-            bool hostNearby = (_lastSeenHostPos.LengthSquared() > 1f && myPos.DistanceToSquared(_lastSeenHostPos) <= 70f * 70f);
+            Vector3 lastSeenHostPos = _getLastSeenHostPos();
+            bool hostNearby = (lastSeenHostPos.LengthSquared() > 1f && myPos.DistanceToSquared(lastSeenHostPos) <= 70f * 70f);
             bool inSafehouse = IsInsideAnySafehouse(myPos);
             if (!hostNearby && !inSafehouse) return;
 
@@ -508,7 +529,7 @@ namespace GrandCoopV.Client
                     }
                 }
 
-                bool hostCoversDoor = hostNearby && pos.DistanceToSquared(_lastSeenHostPos) <= 72f * 72f;
+                bool hostCoversDoor = hostNearby && pos.DistanceToSquared(lastSeenHostPos) <= 72f * 72f;
                 bool inZone = IsInsideAnySafehouse(pos);
                 if (!hostCoversDoor && !inZone) continue;
 

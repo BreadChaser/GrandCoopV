@@ -128,14 +128,14 @@ All screenshots were taken in-game.
 > Coop V. Friends joining only need standard GTA V Legacy + RAGECOOP-V — when
 > they connect, the server streams Grand Coop V to their game automatically.
 
-**Server requirements:** [RAGECOOP-V Server](https://github.com/RAGECOOP/RAGECOOP-V/releases)
+**Server requirements:** [RAGECOOP-V Server Nightly (`1.5.12.x`)](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly)
 (.NET 6) + **Grand Coop V** (`Resources/`).
 
 **Client requirements (base RAGECOOP-V only — no Grand Coop V files):** GTA V
 Legacy (PC) with BattlEye disabled (`-nobattleye`),
 [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/),
 [ScriptHookVDotNet v3.7.0 Nightly](https://github.com/scripthookvdotnet/scripthookvdotnet-nightly/releases),
-and [RAGECOOP-V Client](https://github.com/RAGECOOP/RAGECOOP-V/releases).
+and [RAGECOOP-V Client Nightly (`1.5.12.x`)](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly).
 
 For the full walkthrough (Windows & Linux/Proton launch options, exact folder
 layout, `Settings.xml` flags, port forwarding, and log troubleshooting), see

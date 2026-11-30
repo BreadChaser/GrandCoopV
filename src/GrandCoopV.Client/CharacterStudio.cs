@@ -91,7 +91,7 @@ namespace GrandCoopV.Client
             CoopSessionBus.HasFreemodeProfile = HasFreemodeProfile;
             UpdateSharedFreemodeFlags();
 
-            API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
+            CoopSessionBus.RoleChanged += OnRoleSessionChanged;
             API.RegisterCustomEventHandler(EVT_CHAR_LOAD, OnCharLoadReceived);
             API.RegisterCustomEventHandler(EVT_CHAR_SYNC, OnCharSyncReceived);
 
@@ -101,8 +101,8 @@ namespace GrandCoopV.Client
                 API.Events.OnTick += OnTick;
                 API.Events.OnKeyDown += OnKeyDown;
 
-                // Request saved profile + all peers' active profiles immediately if already connected
-                if (API.IsOnServer)
+                // Only request profile once protocol HELLO has succeeded and RoleSession has assigned a role
+                if (API.IsOnServer && _roleKnown)
                 {
                     SendProfileRequest();
                 }
@@ -112,6 +112,7 @@ namespace GrandCoopV.Client
         public override void OnStop()
         {
             _running = false;
+            CoopSessionBus.RoleChanged -= OnRoleSessionChanged;
             if (_studioPool != null) _studioPool.HideAll();
             if (_shopPool != null) _shopPool.HideAll();
             _streamingModelHash = 0;
@@ -221,54 +222,47 @@ namespace GrandCoopV.Client
             return HashMichael;
         }
 
-        private void OnRoleReceived(CustomEventReceivedArgs e)
+        private void OnRoleSessionChanged(bool hadRole, bool wasHost, bool isHost, int hostId)
         {
-            if (!_running || !RoleAssignMessage.TryDecode(e?.Args, out RoleAssignMessage roleMsg)) return;
-            bool isHost = roleMsg.IsHost;
-            int hostId = roleMsg.HostPlayerId;
+            if (!_running) return;
+            if (hostId > 0) _appliedRemoteStates.Remove(hostId);
+            UpdateSharedFreemodeFlags();
 
-            API.QueueAction(() =>
+            if (API.IsOnServer && !_profileLoadedFromServer && !_profileRequested)
             {
-                if (!_running) return;
-                bool wasHost = _isHostRole;
-                bool hadRole = _roleKnown;
-                _isHostRole = isHost;
-                _currentHostPlayerId = hostId;
-                _roleKnown = true;
-                if (hostId > 0) _appliedRemoteStates.Remove(hostId);
-                UpdateSharedFreemodeFlags();
+                SendProfileRequest();
+            }
 
-                if (_isHostRole)
+            if (isHost)
+            {
+                if (_studioPool != null) _studioPool.HideAll();
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists() && IsFreemodeModel(me.Model.Hash))
                 {
-                    if (_studioPool != null) _studioPool.HideAll();
-                    Ped me = Game.Player.Character;
-                    if (me != null && me.Exists() && IsFreemodeModel(me.Model.Hash))
-                    {
-                        _pendingLocalApply = true;
-                        _pendingSyncAfterApply = false;
-                        Notification.PostTicker("~y~Grand Coop V:~w~ Mission Host uses Story Protagonist (Michael/Franklin/Trevor) so story missions trigger. Your Online character stays saved for Partner mode.", false);
-                    }
+                    _pendingLocalApply = true;
+                    _pendingSyncAfterApply = false;
+                    Notification.PostTicker("~y~Grand Coop V:~w~ Mission Host uses Story Protagonist (Michael/Franklin/Trevor) so story missions trigger. Your Online character stays saved for Partner mode.", false);
                 }
-                else
+            }
+            else
+            {
+                // Partner role: apply saved custom GTA Online character automatically!
+                if (_profileLoadedFromServer && _profile != null && _profile.Enabled)
                 {
-                    // Partner role: apply saved custom GTA Online character automatically!
-                    if (_profileLoadedFromServer && _profile != null && _profile.Enabled)
+                    Ped me = Game.Player.Character;
+                    bool needApply = (!hadRole || wasHost) || (me != null && me.Exists() && !IsFreemodeModel(me.Model.Hash));
+                    if (needApply)
                     {
-                        Ped me = Game.Player.Character;
-                        bool needApply = (!hadRole || wasHost) || (me != null && me.Exists() && !IsFreemodeModel(me.Model.Hash));
-                        if (needApply)
+                        RememberCurrentStoryPed();
+                        _pendingLocalApply = true;
+                        _pendingSyncAfterApply = true;
+                        if (hadRole && wasHost)
                         {
-                            RememberCurrentStoryPed();
-                            _pendingLocalApply = true;
-                            _pendingSyncAfterApply = true;
-                            if (hadRole && wasHost)
-                            {
-                                Notification.PostTicker("~g~Character Studio:~w~ Restored your saved GTA Online character! (~y~F6~w~ to edit)", false);
-                            }
+                            Notification.PostTicker("~g~Character Studio:~w~ Restored your saved GTA Online character! (~y~F6~w~ to edit)", false);
                         }
                     }
                 }
-            });
+            }
         }
 
         private void OnCharLoadReceived(CustomEventReceivedArgs e)
@@ -416,8 +410,8 @@ namespace GrandCoopV.Client
 
             DateTime now = DateTime.UtcNow;
 
-            // Handshake retry until server replies with EVT_CHAR_LOAD (even if empty)
-            if (!_profileLoadedFromServer && _reqAttempts < 10)
+            // Handshake retry until server replies with EVT_CHAR_LOAD (only after protocol HELLO / role assignment)
+            if (_roleKnown && !_profileLoadedFromServer && _reqAttempts < 10)
             {
                 if (!_profileRequested || (now - _lastReqSentAt).TotalSeconds >= 2.0)
                 {
@@ -470,11 +464,11 @@ namespace GrandCoopV.Client
             // Process LemonUI F6 Studio & Co-op Shop menus
             if (_studioPool != null)
             {
-                try { _studioPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.OnTick", coopEx); }
+                try { _studioPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.ProcessStudioPool", coopEx); }
             }
             if (_shopPool != null)
             {
-                try { _shopPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.OnTick", coopEx); }
+                try { _shopPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.ProcessShopPool", coopEx); }
             }
         }
 

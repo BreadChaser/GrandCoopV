@@ -66,6 +66,15 @@ namespace GrandCoopV.Client
 
         private readonly RoleSessionController _roleSession = new RoleSessionController();
         private readonly PartnerSessionController _partnerSession = new PartnerSessionController();
+        private DoorSyncController _doorSync;
+        private WorldStateSyncController _worldState;
+        private OutfitSyncController _outfitSync;
+        private PartnerRadioHudController _radioHud;
+        private HotReloadController _hotReload;
+
+#if GRANDCOOP_DEVTOOLS
+        public static void SetLoadedHashOverride(string hash) => HotReloadController.SetLoadedHashOverride(hash);
+#endif
         private bool _running = false;
         private bool _roleKnown => _roleSession.RoleKnown;
         private bool _isHost => _roleSession.IsHost;
@@ -246,13 +255,30 @@ namespace GrandCoopV.Client
         public override void OnStart()
         {
             _running = true;
-            _skipPartnerRestoreOnStop = false;
+            _doorSync = new DoorSyncController(() => _running, () => _isHost, () => _lastSeenHostPos);
+            _worldState = new WorldStateSyncController(() => _running, () => _isHost, SendTelemetry);
+            _outfitSync = new OutfitSyncController(
+                () => _running,
+                () => _isHost,
+                () => _buddyPlayingCutscene,
+                GetRemotePlayerPed,
+                IsStoryProtagonistModel,
+                SendDiag);
+            _radioHud = new PartnerRadioHudController(
+                () => _running,
+                _roleSession,
+                GetHostRemotePed,
+                GetRemotePlayerPed,
+                TryFindFreePassengerSeat);
+            _hotReload = new HotReloadController(this, () => _running, OnStop);
+            _hotReload.SkipPartnerRestoreOnStop = false;
 
             RageCoopBridge.InitializeAndVerify();
             InitEntityPoolReflection();
             InitSyncStabilizerReflection();
 
             API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
+            CoopSessionBus.RoleSession = _roleSession;
             CoopSessionBus.ResolveRemotePlayerPed = ResolveRemotePlayerPedForBus;
             CoopSessionBus.RequestPartnerShopPurchase = RequestPartnerShopPurchaseInternal;
             API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostStateReceived);
@@ -262,18 +288,18 @@ namespace GrandCoopV.Client
             API.RegisterCustomEventHandler(EVT_CUTSCENE_START, OnCutsceneStartReceived);
             API.RegisterCustomEventHandler(EVT_CUTSCENE_STOP, OnCutsceneStopReceived);
             API.RegisterCustomEventHandler(EVT_COOP_CMD, OnCoopCmdReceived);
-            API.RegisterCustomEventHandler(EVT_WORLD_STATE, OnWorldStateReceived);
+            API.RegisterCustomEventHandler(EVT_WORLD_STATE, _worldState.OnWorldStateReceived);
             API.RegisterCustomEventHandler(EVT_MELEE_SWING, OnMeleeSwingReceived);
-            API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, OnVehDamageReceived);
-            API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, OnOutfitSyncReceived);
+            API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, _worldState.OnVehDamageReceived);
+            API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, _outfitSync.OnOutfitSyncReceived);
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSyncReceived);
 #if GRANDCOOP_DEVTOOLS
-            API.RegisterCustomEventHandler(EVT_CLIENT_HOTRELOAD, OnClientHotReloadChunk);
+            API.RegisterCustomEventHandler(EVT_CLIENT_HOTRELOAD, _hotReload.OnClientHotReloadChunk);
 #endif
 
             API.QueueAction(() =>
             {
-                if (!_running || IsSuperseded()) return;
+                if (!_running || _hotReload.IsSuperseded()) return;
 
                 _syncPedGroupHash = Function.Call<int>(Hash.GET_HASH_KEY, "SYNCPED");
                 _buddyGroup = World.AddRelationshipGroup("COOP_BUDDY");
@@ -284,7 +310,7 @@ namespace GrandCoopV.Client
 
                 // Client-initiated handshake so EVT_ROLE can NEVER be missed on fast connect!
                 _roleSession.MarkHandshakeSent(DateTime.UtcNow);
-                API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash());
+                API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, HotReloadController.GetLoadedClientHash());
             });
         }
 
@@ -297,7 +323,7 @@ namespace GrandCoopV.Client
 
         private Ped ResolveRemotePlayerPedForBus(int playerId)
         {
-            if (_running && !IsSuperseded())
+            if (_running && !_hotReload.IsSuperseded())
             {
                 return GetRemotePlayerPed(playerId);
             }
@@ -320,7 +346,7 @@ namespace GrandCoopV.Client
 #if GRANDCOOP_DEVTOOLS
             RageCoopBridge.UnregisterScriptHandlers(typeof(StoryCoopSyncClient));
 #endif
-            bool skipRestore = _skipPartnerRestoreOnStop;
+            bool skipRestore = _hotReload != null && _hotReload.SkipPartnerRestoreOnStop;
 
             API.QueueAction(() =>
             {
@@ -456,11 +482,10 @@ namespace GrandCoopV.Client
                     Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING) ? 1 : 0,
                     Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) ? 1 : 0,
                     Game.Player.WantedLevel,
-                    _isHost ? _lastHostDoorCount : _doorsUnlockedCount
+                    _isHost ? _doorSync.LastHostDoorCount : _doorSync.ConsumeDoorsUnlockedCount()
                 );
                 _delPedsCount = 0;
                 _delVehsCount = 0;
-                _doorsUnlockedCount = 0;
                 _stabVehVelocityClamps = 0;
                 _stabVehLightFixes = 0;
                 _stabPedWeaponFixes = 0;
@@ -569,8 +594,11 @@ namespace GrandCoopV.Client
             API.QueueAction(() =>
             {
                 if (!_running) return;
+                bool hadRole = _roleSession.RoleKnown;
+                bool wasHost = _roleSession.IsHost;
                 if (!_roleSession.TryApplyRole(isHost, hostPlayerId, out bool roleChanged)) return;
 
+                CoopSessionBus.NotifyRoleChanged(hadRole, wasHost, isHost, hostPlayerId);
                 _partnerSession.EvaluateCrashBaselineOnFirstRole(DateTime.UtcNow);
 
                 Ped me = Game.Player.Character;
@@ -635,11 +663,11 @@ namespace GrandCoopV.Client
             AbortSmoothRegroupAndEnsureFadedIn();
             RestoreHiddenCutsceneEntities();
             ClearSyncedBlips();
-            ClearSyncedDoors();
+            _doorSync.ClearSyncedDoors();
 
             // Reset Host broadcast caches so new Host immediately pushes world state & outfit
-            ResetHostWorldStateScanCache();
-            _lastLocalOutfitSig = "";
+            _worldState.ResetHostWorldStateScanCache();
+            _outfitSync.ResetBroadcastCache();
             _hostConvActive = false;
             _lastHostConvKey = "";
             _hostCutsceneActive = false;
@@ -679,11 +707,10 @@ namespace GrandCoopV.Client
             _lastAppliedHostMoney = -1;
             _lastAppliedHostWanted = -1;
             _lastAppliedHostArmor = -1;
-            _lastAppliedIplStr = "";
-            _lastAppliedPropMask = -1;
+            _worldState.ResetPartnerAppliedCache();
             _lastHostObjHint = "";
-            _lastFullVehPromptHandle = 0;
-            _hasHostOutfit = false;
+            _radioHud.ResetFullVehiclePrompt();
+            _outfitSync.ResetHostOutfitCache();
             _cleanWorldEnabled = true;
 
             // CRITICAL FIX: Override RAGECOOP's 30/2=15 ped and 20/2=10 vehicle caps on Buddy!
