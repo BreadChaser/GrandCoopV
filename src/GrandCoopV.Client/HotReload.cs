@@ -7,7 +7,7 @@ using GrandCoopV.Core;
 using GrandCoopV.Protocol;
 using RageCoop.Client.Scripting;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     public partial class StoryCoopSyncClient
     {

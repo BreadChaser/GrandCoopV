@@ -6,7 +6,7 @@ using GTA.UI;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     // Single platform boundary for all non-public RAGECOOP-V interop.
     // All members are resolved once and verified at startup so upstream updates report missing symbols cleanly.

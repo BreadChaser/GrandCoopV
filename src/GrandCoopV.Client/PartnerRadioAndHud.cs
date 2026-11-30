@@ -1,0 +1,529 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using GTA;
+using GTA.Math;
+using GTA.Native;
+using GTA.UI;
+using RageCoop.Client;
+using RageCoop.Client.Scripting;
+
+namespace GrandCoopV.Client
+{
+    public partial class StoryCoopSyncClient
+    {
+        // ============================================================
+        // 3. FULL-VEHICLE F8 WINGMAN HELP TOAST (ONCE PER VEHICLE ENTRY)
+        // ============================================================
+        private void CheckPartnerFullVehiclePrompt()
+        {
+            if (_isHost || !_running || _buddyPlayingCutscene || _menuOpen) return;
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE)) return;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead) return;
+
+            Ped hp = GetHostRemotePed();
+            if (hp == null || !hp.Exists() || !hp.IsInVehicle())
+            {
+                _lastFullVehPromptHandle = 0;
+                return;
+            }
+
+            Vehicle hostVeh = hp.CurrentVehicle;
+            if (hostVeh == null || !hostVeh.Exists())
+            {
+                _lastFullVehPromptHandle = 0;
+                return;
+            }
+
+            // Only prompt when Partner is on foot and Host is actively driving within 35m
+            if (me.IsInVehicle()) return;
+            if (hostVeh.Driver != hp) return;
+            if (me.Position.DistanceTo(hostVeh.Position) > 35f) return;
+
+            if (hostVeh.Handle == _lastFullVehPromptHandle) return;
+
+            VehicleSeat freeSeat;
+            if (TryFindFreePassengerSeat(hostVeh, out freeSeat)) return;
+
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastFullVehPromptAt).TotalSeconds < 8.0) return;
+
+            _lastFullVehPromptHandle = hostVeh.Handle;
+            _lastFullVehPromptAt = now;
+
+            Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_HELP, "STRING");
+            Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, "Host's vehicle is full — press F8 for a synced Wingman ride");
+            Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_HELP, 0, false, true, 5500);
+        }
+
+        // ============================================================
+        // 4. MINIMAL CO-OP PARTNER HUD ON BUDDY DURING MISSIONS
+        // ============================================================
+        private void DrawBuddyMissionHud()
+        {
+            if (_isHost || !_running || !_coopHudEnabled || !_lastHostInMission) return;
+            if (_menuOpen || _buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE)) return;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            string objStr = "";
+            if (_lastHostHasObj && _lastHostObjPos.Length() > 1f)
+            {
+                int dist = (int)me.Position.DistanceTo(_lastHostObjPos);
+                if (!string.IsNullOrEmpty(_lastHostObjHint))
+                {
+                    objStr = "  |  ~y~" + _lastHostObjHint + "~w~ (" + dist + "m)";
+                }
+                else
+                {
+                    objStr = "  |  ~y~Obj:~w~ " + dist + "m";
+                }
+            }
+            else if (!string.IsNullOrEmpty(_lastHostObjHint))
+            {
+                objStr = "  |  ~y~" + _lastHostObjHint + "~w~";
+            }
+
+            string hostHpCol = _lastHostHpPct > 50 ? "~g~" : (_lastHostHpPct > 25 ? "~y~" : "~r~");
+            string armStr = _lastHostArmorVal > 0 ? (" ~b~+" + _lastHostArmorVal + "~w~") : "";
+            string text = "~g~CO-OP~w~  Host: " + hostHpCol + _lastHostHpPct + "%~w~" + armStr + objStr + "  |  ~y~F8~w~ Ride";
+
+            // Subtle compact pill at top-center so it never overlaps minimap or subtitles
+            float x = 0.50f;
+            float y = 0.012f;
+            float w = !string.IsNullOrEmpty(_lastHostObjHint) ? 0.44f : 0.34f;
+            float h = 0.026f;
+
+            Function.Call(Hash.DRAW_RECT, x, y + h * 0.5f, w, h, 10, 14, 22, 165);
+            Function.Call(Hash.SET_TEXT_FONT, 0);
+            Function.Call(Hash.SET_TEXT_SCALE, 0.28f, 0.28f);
+            Function.Call(Hash.SET_TEXT_COLOUR, 240, 244, 250, 240);
+            Function.Call(Hash.SET_TEXT_CENTRE, true);
+            Function.Call(Hash.SET_TEXT_OUTLINE);
+            Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
+            Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, text);
+            Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y + 0.003f);
+        }
+
+        // ============================================================
+        // 5. SYNCED CAR RADIO + PASSENGER RADIO CONTROL (HOST & PARTNER)
+        // ============================================================
+        private static readonly string[] CycleRadioStations = new string[]
+        {
+            "OFF",
+            "RADIO_01_CLASS_ROCK",
+            "RADIO_02_POP",
+            "RADIO_03_HIPHOP_NEW",
+            "RADIO_04_PUNK",
+            "RADIO_05_TALK_01",
+            "RADIO_06_COUNTRY",
+            "RADIO_07_DANCE_01",
+            "RADIO_08_MEXICAN",
+            "RADIO_09_HIPHOP_OLD",
+            "RADIO_11_TALK_02",
+            "RADIO_12_REGGAE",
+            "RADIO_13_JAZZ",
+            "RADIO_14_DANCE_02",
+            "RADIO_15_MOTOWN",
+            "RADIO_16_SILVERLAKE",
+            "RADIO_17_FUNK",
+            "RADIO_18_90S_ROCK",
+            "RADIO_20_THELAB",
+            "RADIO_21_DLC_XM17",
+            "RADIO_22_DLC_BATTLE_MIX1_RADIO",
+            "RADIO_23_DLC_XM19_RADIO"
+        };
+
+        private static readonly Dictionary<string, string> RadioDisplayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "OFF", "Radio Off" },
+            { "RADIO_01_CLASS_ROCK", "Los Santos Rock Radio" },
+            { "RADIO_02_POP", "Non-Stop-Pop FM" },
+            { "RADIO_03_HIPHOP_NEW", "Radio Los Santos" },
+            { "RADIO_04_PUNK", "Channel X" },
+            { "RADIO_05_TALK_01", "West Coast Talk Radio" },
+            { "RADIO_06_COUNTRY", "Rebel Radio" },
+            { "RADIO_07_DANCE_01", "Soulwax FM" },
+            { "RADIO_08_MEXICAN", "East Los FM" },
+            { "RADIO_09_HIPHOP_OLD", "West Coast Classics" },
+            { "RADIO_11_TALK_02", "Blaine County Radio" },
+            { "RADIO_12_REGGAE", "Blue Ark" },
+            { "RADIO_13_JAZZ", "Worldwide FM" },
+            { "RADIO_14_DANCE_02", "FlyLo FM" },
+            { "RADIO_15_MOTOWN", "The Lowdown 91.1" },
+            { "RADIO_16_SILVERLAKE", "Radio Mirror Park" },
+            { "RADIO_17_FUNK", "Space 103.2" },
+            { "RADIO_18_90S_ROCK", "Vinewood Boulevard Radio" },
+            { "RADIO_19_USER", "Self Radio" },
+            { "RADIO_20_THELAB", "The Lab" },
+            { "RADIO_21_DLC_XM17", "Blonded Los Santos 97.8" },
+            { "RADIO_22_DLC_BATTLE_MIX1_RADIO", "Los Santos Underground Radio" },
+            { "RADIO_23_DLC_XM19_RADIO", "iFruit Radio" },
+            { "RADIO_27_DLC_PRHEI4", "Still Slipping Los Santos" },
+            { "RADIO_34_DLC_HEI4_KULT", "Kult FM" },
+            { "RADIO_35_DLC_HEI4_MLR", "The Music Locker" },
+            { "RADIO_36_AUDIOPLAYER", "Media Player" },
+            { "RADIO_37_MOTOMAMI", "MOTOMAMI Los Santos" }
+        };
+
+        private int _lastRadioVehHandle = 0;
+        private DateTime _radioVehEnteredAt = DateTime.MinValue;
+        private string _lastObservedRadioStation = "";
+        private DateTime _suppressRadioSendUntil = DateTime.MinValue;
+        private int _lockedRadioVehHandle = 0;
+        private string _lockedRadioStation = "";
+        private DateTime _lockedRadioUntil = DateTime.MinValue;
+        private DateTime _lastLockedRadioApply = DateTime.MinValue;
+        private DateTime _lastDriverEntryBroadcastAt = DateTime.MinValue;
+        private bool _pendingDriverEntryBroadcast = false;
+
+        // Passenger radio stepping fallback (GTA V ignores native radio controls when a remote/NPC ped drives)
+        private int _pendingPassRadioStepDir = 0;
+        private DateTime _pendingPassRadioCheckAt = DateTime.MinValue;
+        private string _pendingPassRadioBefore = "";
+        private DateTime _passWheelDownAt = DateTime.MinValue;
+        private string _passWheelBefore = "";
+        private bool _passWheelWasHeld = false;
+
+        private static string NormalizeRadioStationName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || raw.Equals("OFF", StringComparison.OrdinalIgnoreCase))
+                return "OFF";
+            return raw.Trim();
+        }
+
+        private static string GetFriendlyRadioName(string station)
+        {
+            string norm = NormalizeRadioStationName(station);
+            string friendly;
+            if (RadioDisplayNames.TryGetValue(norm, out friendly)) return friendly;
+            return norm;
+        }
+
+        private static string GetLocalRadioStationName()
+        {
+            try
+            {
+                string raw = Function.Call<string>(Hash.GET_PLAYER_RADIO_STATION_NAME);
+                return NormalizeRadioStationName(raw);
+            }
+            catch
+            {
+                return "OFF";
+            }
+        }
+
+        private int GetVehicleSyncIdForRadio(Vehicle v)
+        {
+            if (v == null || !v.Exists() || _getVehicleByHandle == null) return 0;
+            try
+            {
+                SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
+                if (sv != null) return sv.ID;
+            }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetVehicleSyncIdForRadio", coopEx); }
+            return 0;
+        }
+
+        private bool VehicleHasAnotherRemotePlayer(Vehicle v)
+        {
+            if (v == null || !v.Exists()) return false;
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players == null) return false;
+                foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                {
+                    if (kv.Key == API.LocalPlayerID) continue;
+                    Ped rp = GetRemotePlayerPed(kv.Key);
+                    if (rp == null || !rp.Exists()) continue;
+                    if (rp.IsInVehicle() && rp.CurrentVehicle != null && rp.CurrentVehicle.Exists() &&
+                        rp.CurrentVehicle.Handle == v.Handle)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.VehicleHasAnotherRemotePlayer", coopEx); }
+            return false;
+        }
+
+        private static void ApplyRadioStationToVehicle(Vehicle v, string stationName)
+        {
+            if (v == null || !v.Exists()) return;
+            string norm = NormalizeRadioStationName(stationName);
+            try
+            {
+                Function.Call(Hash.SET_USER_RADIO_CONTROL_ENABLED, true);
+                Function.Call(Hash.SET_VEHICLE_RADIO_ENABLED, v.Handle, true);
+                Function.Call(Hash.SET_VEH_RADIO_STATION, v.Handle, norm);
+                Function.Call(Hash.SET_RADIO_TO_STATION_NAME, norm);
+            }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ApplyRadioStationToVehicle", coopEx); }
+        }
+
+        private void BroadcastVehicleRadioStation(Vehicle v, string stationName)
+        {
+            if (v == null || !v.Exists() || !_running || !API.IsOnServer) return;
+            string norm = NormalizeRadioStationName(stationName);
+            int syncId = GetVehicleSyncIdForRadio(v);
+            Vector3 p = v.Position;
+            API.SendCustomEvent(EVT_COOP_CMD, "RADIO_SYNC", API.LocalPlayerID, syncId, v.Model.Hash, p.X, p.Y, p.Z, norm);
+        }
+
+        private static string StepRadioStation(string current, int delta)
+        {
+            string norm = NormalizeRadioStationName(current);
+            int idx = 0;
+            for (int i = 0; i < CycleRadioStations.Length; i++)
+            {
+                if (CycleRadioStations[i].Equals(norm, StringComparison.OrdinalIgnoreCase))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            int next = (idx + delta) % CycleRadioStations.Length;
+            if (next < 0) next += CycleRadioStations.Length;
+            return CycleRadioStations[next];
+        }
+
+        private bool IsMatchingRadioVehicle(Vehicle myVeh, int senderId, int vehSyncId, int vehModelHash, Vector3 vehPos)
+        {
+            if (myVeh == null || !myVeh.Exists()) return false;
+            if (vehSyncId != 0)
+            {
+                int mySyncId = GetVehicleSyncIdForRadio(myVeh);
+                if (mySyncId != 0 && mySyncId == vehSyncId) return true;
+            }
+            if (senderId != 0)
+            {
+                Ped sp = GetRemotePlayerPed(senderId);
+                if (sp != null && sp.Exists() && sp.IsInVehicle() && sp.CurrentVehicle != null &&
+                    sp.CurrentVehicle.Exists() && sp.CurrentVehicle.Handle == myVeh.Handle)
+                {
+                    return true;
+                }
+            }
+            if (vehModelHash != 0 && myVeh.Model.Hash == vehModelHash && vehPos.LengthSquared() > 1f &&
+                myVeh.Position.DistanceTo(vehPos) < 16f)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private int _lastRadioTickerHandle = 0;
+
+        private void ShowRadioTicker(string stationName)
+        {
+            try
+            {
+                if (_lastRadioTickerHandle != 0)
+                {
+                    Function.Call(Hash.THEFEED_REMOVE_ITEM, _lastRadioTickerHandle);
+                    _lastRadioTickerHandle = 0;
+                }
+                FeedPost post = Notification.PostTicker("~y~Radio:~w~ " + GetFriendlyRadioName(stationName), false);
+                if (post != null) _lastRadioTickerHandle = post.Handle;
+            }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ShowRadioTicker", coopEx); }
+        }
+
+        private void HandleRadioSyncReceived(int senderId, int vehSyncId, int vehModelHash, Vector3 vehPos, string stationName)
+        {
+            if (!_running || senderId == API.LocalPlayerID) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || !me.IsInVehicle()) return;
+            Vehicle myVeh = me.CurrentVehicle;
+            if (!IsMatchingRadioVehicle(myVeh, senderId, vehSyncId, vehModelHash, vehPos)) return;
+
+            string norm = NormalizeRadioStationName(stationName);
+            string prev = GetLocalRadioStationName();
+            DateTime now = DateTime.UtcNow;
+
+            _suppressRadioSendUntil = now.AddMilliseconds(1800);
+            _lastObservedRadioStation = norm;
+            _lockedRadioVehHandle = myVeh.Handle;
+            _lockedRadioStation = norm;
+            _lockedRadioUntil = now.AddMilliseconds(2200);
+            _lastLockedRadioApply = now;
+            _pendingDriverEntryBroadcast = false;
+
+            ApplyRadioStationToVehicle(myVeh, norm);
+
+            if (!norm.Equals(prev, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowRadioTicker(norm);
+            }
+        }
+
+        private void HandleRadioReqReceived(int requesterId, int vehSyncId, int vehModelHash, Vector3 vehPos)
+        {
+            if (!_running || requesterId == API.LocalPlayerID) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || !me.IsInVehicle()) return;
+            Vehicle myVeh = me.CurrentVehicle;
+            if (!IsMatchingRadioVehicle(myVeh, requesterId, vehSyncId, vehModelHash, vehPos)) return;
+
+            // Prefer the driver to answer, or any already-seated occupant if driver isn't a local player
+            if (myVeh.Driver == me || (DateTime.UtcNow - _radioVehEnteredAt).TotalSeconds >= 1.5)
+            {
+                BroadcastVehicleRadioStation(myVeh, GetLocalRadioStationName());
+            }
+        }
+
+        private void TickVehicleRadioSync()
+        {
+            if (!_running || !_roleKnown) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists())
+            {
+                _lastRadioVehHandle = 0;
+                _lastObservedRadioStation = "";
+                _lockedRadioVehHandle = 0;
+                _pendingPassRadioStepDir = 0;
+                _passWheelWasHeld = false;
+                _pendingDriverEntryBroadcast = false;
+                return;
+            }
+
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                return;
+
+            Vehicle v = me.CurrentVehicle;
+            DateTime now = DateTime.UtcNow;
+            string curStation = GetLocalRadioStationName();
+
+            // Always allow user radio control inside the vehicle
+            Function.Call(Hash.SET_USER_RADIO_CONTROL_ENABLED, true);
+
+            // Detect newly entered vehicle
+            if (v.Handle != _lastRadioVehHandle)
+            {
+                _lastRadioVehHandle = v.Handle;
+                _radioVehEnteredAt = now;
+                _lastObservedRadioStation = curStation;
+                _lockedRadioVehHandle = 0;
+                _pendingPassRadioStepDir = 0;
+                _passWheelWasHeld = false;
+                Function.Call(Hash.SET_VEHICLE_RADIO_ENABLED, v.Handle, true);
+
+                if (v.Driver != me)
+                {
+                    // Passenger entering a car: ask existing occupants/driver for the live station first!
+                    _suppressRadioSendUntil = now.AddMilliseconds(2000);
+                    int syncId = GetVehicleSyncIdForRadio(v);
+                    Vector3 vp = v.Position;
+                    API.SendCustomEvent(EVT_COOP_CMD, "RADIO_REQ", API.LocalPlayerID, syncId, v.Model.Hash, vp.X, vp.Y, vp.Z);
+                }
+                else if (VehicleHasAnotherRemotePlayer(v))
+                {
+                    _pendingDriverEntryBroadcast = true;
+                    _lastDriverEntryBroadcastAt = now.AddMilliseconds(450);
+                }
+                return;
+            }
+
+            if (_pendingDriverEntryBroadcast && now >= _lastDriverEntryBroadcastAt)
+            {
+                _pendingDriverEntryBroadcast = false;
+                BroadcastVehicleRadioStation(v, curStation);
+            }
+
+            // Allow PASSENGERS to change the car's radio even when another player (remote ped) is driving!
+            if (v.Driver != me && !_menuOpen && !API.IsChatFocused)
+            {
+                Function.Call(Hash.ENABLE_CONTROL_ACTION, 0, (int)GTA.Control.VehicleNextRadio, true);
+                Function.Call(Hash.ENABLE_CONTROL_ACTION, 0, (int)GTA.Control.VehiclePrevRadio, true);
+                Function.Call(Hash.ENABLE_CONTROL_ACTION, 0, (int)GTA.Control.VehicleRadioWheel, true);
+
+                bool nextJust = Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, (int)GTA.Control.VehicleNextRadio) ||
+                                Function.Call<bool>(Hash.IS_DISABLED_CONTROL_JUST_PRESSED, 0, (int)GTA.Control.VehicleNextRadio);
+                bool prevJust = Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, (int)GTA.Control.VehiclePrevRadio) ||
+                                Function.Call<bool>(Hash.IS_DISABLED_CONTROL_JUST_PRESSED, 0, (int)GTA.Control.VehiclePrevRadio);
+                bool wheelNow = Function.Call<bool>(Hash.IS_CONTROL_PRESSED, 0, (int)GTA.Control.VehicleRadioWheel) ||
+                                Function.Call<bool>(Hash.IS_DISABLED_CONTROL_PRESSED, 0, (int)GTA.Control.VehicleRadioWheel);
+
+                if (nextJust)
+                {
+                    _pendingPassRadioStepDir = 1;
+                    _pendingPassRadioCheckAt = now.AddMilliseconds(70);
+                    _pendingPassRadioBefore = curStation;
+                }
+                else if (prevJust)
+                {
+                    _pendingPassRadioStepDir = -1;
+                    _pendingPassRadioCheckAt = now.AddMilliseconds(70);
+                    _pendingPassRadioBefore = curStation;
+                }
+
+                // Short tap on Radio Wheel key (Q) while passenger also cycles station if native wheel didn't change it
+                if (wheelNow && !_passWheelWasHeld)
+                {
+                    _passWheelWasHeld = true;
+                    _passWheelDownAt = now;
+                    _passWheelBefore = curStation;
+                }
+                else if (!wheelNow && _passWheelWasHeld)
+                {
+                    _passWheelWasHeld = false;
+                    if ((now - _passWheelDownAt).TotalMilliseconds < 360.0 && curStation == _passWheelBefore && _pendingPassRadioStepDir == 0)
+                    {
+                        _pendingPassRadioStepDir = 1;
+                        _pendingPassRadioCheckAt = now;
+                        _pendingPassRadioBefore = curStation;
+                    }
+                }
+
+                if (_pendingPassRadioStepDir != 0 && now >= _pendingPassRadioCheckAt)
+                {
+                    int dir = _pendingPassRadioStepDir;
+                    _pendingPassRadioStepDir = 0;
+
+                    // Only manually step if GTA V's native passenger radio ignored the input
+                    if (curStation.Equals(_pendingPassRadioBefore, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string nextStation = StepRadioStation(curStation, dir);
+                        ApplyRadioStationToVehicle(v, nextStation);
+                        _lastObservedRadioStation = nextStation;
+                        _lockedRadioVehHandle = v.Handle;
+                        _lockedRadioStation = nextStation;
+                        _lockedRadioUntil = now.AddMilliseconds(2000);
+                        _lastLockedRadioApply = now;
+                        _suppressRadioSendUntil = now.AddMilliseconds(600);
+                        BroadcastVehicleRadioStation(v, nextStation);
+                        ShowRadioTicker(nextStation);
+                        return;
+                    }
+                }
+            }
+
+            // Hold recently synced remote station briefly so GTA V audio stream finishes switching cleanly
+            if (_lockedRadioVehHandle == v.Handle && now < _lockedRadioUntil)
+            {
+                if (!curStation.Equals(_lockedRadioStation, StringComparison.OrdinalIgnoreCase) &&
+                    (now - _lastLockedRadioApply).TotalMilliseconds >= 250.0)
+                {
+                    _lastLockedRadioApply = now;
+                    ApplyRadioStationToVehicle(v, _lockedRadioStation);
+                }
+                return;
+            }
+
+            // Detect any native radio station change (driver or passenger) and broadcast to everyone in the car!
+            if (!curStation.Equals(_lastObservedRadioStation, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastObservedRadioStation = curStation;
+                if (now >= _suppressRadioSendUntil && (now - _radioVehEnteredAt).TotalMilliseconds >= 500.0)
+                {
+                    BroadcastVehicleRadioStation(v, curStation);
+                }
+            }
+        }
+    }
+}

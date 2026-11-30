@@ -6,7 +6,7 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     public partial class StoryCoopSyncClient
     {
@@ -291,155 +291,13 @@ namespace StoryCoopSync
             // 1. Apply all doors Host explicitly reported as unlocked/open
             for (int i = 0; i < _syncedDoors.Count; i++)
             {
-                SyncedDoorInfo d = _syncedDoors[i];
-                if (!d.HostUnlocked) continue;
-
-                float distSq = myPos.DistanceToSquared(d.Pos);
-                if (distSq > 65f * 65f) continue;
-
-                if (!d.BuddyHashResolved)
-                {
-                    int bHash = 0;
-                    using (OutputArgument outHash = new OutputArgument())
-                    {
-                        if (Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, d.Pos.X, d.Pos.Y, d.Pos.Z, d.ModelHash, outHash))
-                        {
-                            bHash = outHash.GetResult<int>();
-                        }
-                    }
-                    if (bHash == 0 && d.HostDoorHash != 0 &&
-                        Function.Call<bool>(Hash.IS_DOOR_REGISTERED_WITH_SYSTEM, d.HostDoorHash))
-                    {
-                        bHash = d.HostDoorHash;
-                    }
-                    if (bHash != 0)
-                    {
-                        d.BuddyDoorHash = bHash;
-                        d.BuddyHashResolved = true;
-                    }
-                }
-
-                if (d.BuddyDoorHash != 0)
-                {
-                    int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, d.BuddyDoorHash);
-                    if (curState != 0 && curState != 3 && curState != 5)
-                    {
-                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, true);
-                        _doorsUnlockedCount++;
-                    }
-
-                    // Sync automatic opening distance (garage doors, mansion driveway gates, sliding doors)
-                    if (d.AutoDist > 0.1f)
-                    {
-                        float curAuto = Function.Call<float>(Hash.DOOR_SYSTEM_GET_AUTOMATIC_DISTANCE, d.BuddyDoorHash);
-                        if (curAuto < d.AutoDist - 0.5f)
-                        {
-                            Function.Call(Hash.DOOR_SYSTEM_SET_AUTOMATIC_DISTANCE, d.BuddyDoorHash, d.AutoDist, false, true);
-                        }
-                    }
-
-                    // Mirror automatic / scripted / garage door open ratio (garages, gates, mission shutters/vaults)
-                    bool isAutoOrForced = (d.AutoDist > 0.1f || d.HostState == 5);
-                    float curRatio = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, d.BuddyDoorHash);
-                    if ((isAutoOrForced && Math.Abs(d.OpenRatio) > 0.12f) ||
-                        (Math.Abs(d.OpenRatio) > 0.25f && Math.Abs(curRatio) < 0.15f))
-                    {
-                        if (Math.Abs(curRatio - d.OpenRatio) > 0.12f)
-                        {
-                            Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, d.OpenRatio, false, true);
-                            _ratioForcedDoors.Add(d.BuddyDoorHash);
-                        }
-                    }
-                    else if (_ratioForcedDoors.Contains(d.BuddyDoorHash) && Math.Abs(d.OpenRatio) <= 0.12f)
-                    {
-                        Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, 0.0f, false, true);
-                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, true);
-                        _ratioForcedDoors.Remove(d.BuddyDoorHash);
-                    }
-                }
-
-                // Also clear legacy lock if Buddy is close to the door (preserving current swing heading!)
-                if (distSq <= 22f * 22f)
-                {
-                    bool bLocked = false;
-                    float bHeading = 0f;
-                    using (OutputArgument outLocked = new OutputArgument())
-                    using (OutputArgument outHeading = new OutputArgument())
-                    {
-                        Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, d.ModelHash, d.Pos.X, d.Pos.Y, d.Pos.Z, outLocked, outHeading);
-                        bLocked = outLocked.GetResult<bool>();
-                        bHeading = outHeading.GetResult<float>();
-                    }
-                    if (bLocked)
-                    {
-                        Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, d.ModelHash, d.Pos.X, d.Pos.Y, d.Pos.Z, false, bHeading, false);
-                        _doorsUnlockedCount++;
-                    }
-                }
+                ApplyHostSyncedDoor(_syncedDoors[i], myPos);
             }
 
             // 2. Enforce cached local shop/safehouse/proximity doors EVERY FRAME (beats shop_controller & door_controller!)
             for (int i = 0; i < _localUnlockedDoors.Count; i++)
             {
-                LocalUnlockedDoor ld = _localUnlockedDoors[i];
-                float dSq = myPos.DistanceToSquared(ld.Pos);
-                if (dSq > 30f * 30f) continue;
-
-                bool inShopOrSafehouse = IsInsideAnySafehouse(ld.Pos);
-                // Outside shops/safehouses, respect Host-locked doors; INSIDE shops/safehouses (Ammu-Nation, LSC, 24/7, etc.)
-                // ALWAYS keep doors unlocked so Partners can walk straight in even if shop_controller fights it!
-                if (!inShopOrSafehouse && IsHostExplicitlyLockingDoor(ld.DoorHash, ld.Pos)) continue;
-
-                if (ld.DoorHash != 0)
-                {
-                    int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, ld.DoorHash);
-                    if (curState != 0 && curState != 3 && curState != 5)
-                    {
-                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
-                        _doorsUnlockedCount++;
-                    }
-                    // When Partner walks right up to a shop door (< 2.6m), swing it cleanly open so shop_controller can never jam it!
-                    if (inShopOrSafehouse && dSq <= 2.6f * 2.6f)
-                    {
-                        Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
-                        float curR = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, ld.DoorHash);
-                        if (Math.Abs(curR) < 0.55f)
-                        {
-                            Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, ld.DoorHash, 0.85f, false, true);
-                        }
-                    }
-                }
-
-                bool bLocked = false;
-                float bHeading = 0f;
-                using (OutputArgument outLocked = new OutputArgument())
-                using (OutputArgument outHeading = new OutputArgument())
-                {
-                    Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, ld.ModelHash, ld.Pos.X, ld.Pos.Y, ld.Pos.Z, outLocked, outHeading);
-                    bLocked = outLocked.GetResult<bool>();
-                    bHeading = outHeading.GetResult<float>();
-                }
-                if (bLocked)
-                {
-                    Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, ld.ModelHash, ld.Pos.X, ld.Pos.Y, ld.Pos.Z, false, bHeading, false);
-                    _doorsUnlockedCount++;
-                }
-                if (ld.PropHandle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ld.PropHandle))
-                {
-                    Function.Call(Hash.FREEZE_ENTITY_POSITION, ld.PropHandle, false);
-                    if (inShopOrSafehouse)
-                    {
-                        // Guaranteed pass-through if shop_controller still tries to jam an Ammu-Nation/shop door shut!
-                        if (dSq <= 2.4f * 2.4f)
-                        {
-                            Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, false, false);
-                        }
-                        else if (dSq >= 3.2f * 3.2f)
-                        {
-                            Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, true, true);
-                        }
-                    }
-                }
+                EnforceLocalUnlockedDoor(_localUnlockedDoors[i], myPos);
             }
 
             // 3. Every 350ms: local proximity scan for doors locked ONLY on Buddy
@@ -449,6 +307,156 @@ namespace StoryCoopSync
             {
                 _lastBuddyLocalDoorScan = now;
                 ScanBuddyNearbyLockedDoors(myPos);
+            }
+        }
+
+        private void ApplyHostSyncedDoor(SyncedDoorInfo d, Vector3 myPos)
+        {
+            if (!d.HostUnlocked) return;
+
+            float distSq = myPos.DistanceToSquared(d.Pos);
+            if (distSq > 65f * 65f) return;
+
+            if (!d.BuddyHashResolved)
+            {
+                int bHash = 0;
+                using (OutputArgument outHash = new OutputArgument())
+                {
+                    if (Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, d.Pos.X, d.Pos.Y, d.Pos.Z, d.ModelHash, outHash))
+                    {
+                        bHash = outHash.GetResult<int>();
+                    }
+                }
+                if (bHash == 0 && d.HostDoorHash != 0 &&
+                    Function.Call<bool>(Hash.IS_DOOR_REGISTERED_WITH_SYSTEM, d.HostDoorHash))
+                {
+                    bHash = d.HostDoorHash;
+                }
+                if (bHash != 0)
+                {
+                    d.BuddyDoorHash = bHash;
+                    d.BuddyHashResolved = true;
+                }
+            }
+
+            if (d.BuddyDoorHash != 0)
+            {
+                int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, d.BuddyDoorHash);
+                if (curState != 0 && curState != 3 && curState != 5)
+                {
+                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, true);
+                    _doorsUnlockedCount++;
+                }
+
+                // Sync automatic opening distance (garage doors, mansion driveway gates, sliding doors)
+                if (d.AutoDist > 0.1f)
+                {
+                    float curAuto = Function.Call<float>(Hash.DOOR_SYSTEM_GET_AUTOMATIC_DISTANCE, d.BuddyDoorHash);
+                    if (curAuto < d.AutoDist - 0.5f)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_AUTOMATIC_DISTANCE, d.BuddyDoorHash, d.AutoDist, false, true);
+                    }
+                }
+
+                // Mirror automatic / scripted / garage door open ratio (garages, gates, mission shutters/vaults)
+                bool isAutoOrForced = (d.AutoDist > 0.1f || d.HostState == 5);
+                float curRatio = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, d.BuddyDoorHash);
+                if ((isAutoOrForced && Math.Abs(d.OpenRatio) > 0.12f) ||
+                    (Math.Abs(d.OpenRatio) > 0.25f && Math.Abs(curRatio) < 0.15f))
+                {
+                    if (Math.Abs(curRatio - d.OpenRatio) > 0.12f)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, d.OpenRatio, false, true);
+                        _ratioForcedDoors.Add(d.BuddyDoorHash);
+                    }
+                }
+                else if (_ratioForcedDoors.Contains(d.BuddyDoorHash) && Math.Abs(d.OpenRatio) <= 0.12f)
+                {
+                    Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, 0.0f, false, true);
+                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, true);
+                    _ratioForcedDoors.Remove(d.BuddyDoorHash);
+                }
+            }
+
+            // Also clear legacy lock if Buddy is close to the door (preserving current swing heading!)
+            if (distSq <= 22f * 22f)
+            {
+                bool bLocked = false;
+                float bHeading = 0f;
+                using (OutputArgument outLocked = new OutputArgument())
+                using (OutputArgument outHeading = new OutputArgument())
+                {
+                    Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, d.ModelHash, d.Pos.X, d.Pos.Y, d.Pos.Z, outLocked, outHeading);
+                    bLocked = outLocked.GetResult<bool>();
+                    bHeading = outHeading.GetResult<float>();
+                }
+                if (bLocked)
+                {
+                    Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, d.ModelHash, d.Pos.X, d.Pos.Y, d.Pos.Z, false, bHeading, false);
+                    _doorsUnlockedCount++;
+                }
+            }
+        }
+
+        private void EnforceLocalUnlockedDoor(LocalUnlockedDoor ld, Vector3 myPos)
+        {
+            float dSq = myPos.DistanceToSquared(ld.Pos);
+            if (dSq > 30f * 30f) return;
+
+            bool inShopOrSafehouse = IsInsideAnySafehouse(ld.Pos);
+            // Outside shops/safehouses, respect Host-locked doors; INSIDE shops/safehouses (Ammu-Nation, LSC, 24/7, etc.)
+            // ALWAYS keep doors unlocked so Partners can walk straight in even if shop_controller fights it!
+            if (!inShopOrSafehouse && IsHostExplicitlyLockingDoor(ld.DoorHash, ld.Pos)) return;
+
+            if (ld.DoorHash != 0)
+            {
+                int curState = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, ld.DoorHash);
+                if (curState != 0 && curState != 3 && curState != 5)
+                {
+                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
+                    _doorsUnlockedCount++;
+                }
+                // When Partner walks right up to a shop door (< 2.6m), swing it cleanly open so shop_controller can never jam it!
+                if (inShopOrSafehouse && dSq <= 2.6f * 2.6f)
+                {
+                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
+                    float curR = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, ld.DoorHash);
+                    if (Math.Abs(curR) < 0.55f)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, ld.DoorHash, 0.85f, false, true);
+                    }
+                }
+            }
+
+            bool bLocked = false;
+            float bHeading = 0f;
+            using (OutputArgument outLocked = new OutputArgument())
+            using (OutputArgument outHeading = new OutputArgument())
+            {
+                Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, ld.ModelHash, ld.Pos.X, ld.Pos.Y, ld.Pos.Z, outLocked, outHeading);
+                bLocked = outLocked.GetResult<bool>();
+                bHeading = outHeading.GetResult<float>();
+            }
+            if (bLocked)
+            {
+                Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, ld.ModelHash, ld.Pos.X, ld.Pos.Y, ld.Pos.Z, false, bHeading, false);
+                _doorsUnlockedCount++;
+            }
+            if (ld.PropHandle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ld.PropHandle))
+            {
+                Function.Call(Hash.FREEZE_ENTITY_POSITION, ld.PropHandle, false);
+                if (inShopOrSafehouse)
+                {
+                    // Guaranteed pass-through if shop_controller still tries to jam an Ammu-Nation/shop door shut!
+                    if (dSq <= 2.4f * 2.4f)
+                    {
+                        Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, false, false);
+                    }
+                    else if (dSq >= 3.2f * 3.2f)
+                    {
+                        Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, true, true);
+                    }
+                }
             }
         }
 

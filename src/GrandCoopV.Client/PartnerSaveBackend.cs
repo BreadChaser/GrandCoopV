@@ -4,7 +4,7 @@ using GTA.Native;
 using GTA.UI;
 using GrandCoopV.Core;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     internal sealed class GtaPartnerSaveBackend : IPartnerSaveBackend
     {

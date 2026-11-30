@@ -4,7 +4,7 @@ using GTA;
 using GTA.Native;
 using GrandCoopV.Core;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     // Single platform owner for SET_PLAYER_MODEL and cached weapon/component inventory snapshotting.
     internal static class PlayerModelService

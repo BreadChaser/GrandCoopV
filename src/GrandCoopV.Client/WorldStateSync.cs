@@ -4,7 +4,7 @@ using GTA.Math;
 using GTA.Native;
 using RageCoop.Client.Scripting;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     public partial class StoryCoopSyncClient
     {
@@ -368,7 +368,7 @@ namespace StoryCoopSync
                     RageCoop.Client.SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as RageCoop.Client.SyncedVehicle;
                     if (sv != null) syncId = sv.ID;
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("WorldStateSync.L371", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CheckAndSendVehicleDamage", coopEx); }
             }
             if (syncId == 0) return;
 
@@ -442,7 +442,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("WorldStateSync.L445", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.OnVehDamageReceived", coopEx); }
 
                 if (v == null || !v.Exists()) return;
 

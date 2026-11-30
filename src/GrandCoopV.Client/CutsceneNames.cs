@@ -1,4 +1,4 @@
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     internal static class CutsceneNames
     {

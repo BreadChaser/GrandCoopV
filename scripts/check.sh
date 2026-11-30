@@ -49,6 +49,102 @@ if [ -n "$EMPTY_CATCH" ]; then
   exit 1
 fi
 
+echo "==> Checking namespaces, semantic log tags, and file/method size limits..."
+if grep -rn "namespace StoryCoopSync" src/; then
+  echo "FAIL: legacy namespace StoryCoopSync found in src/ (use GrandCoopV.Client / GrandCoopV.Server)"
+  exit 1
+fi
+if grep -rnE 'WarnThrottled\("[^"]*\.L[0-9]+"' src/; then
+  echo "FAIL: line-number WarnThrottled tag found in src/ (use semantic Class.Method tags)"
+  exit 1
+fi
+python3 - <<'PY'
+import glob, os, re, sys
+
+root = "src"
+max_file_lines = 1100
+max_method_lines = 150
+nested_type_re = re.compile(r'\b(class|struct|enum|interface)\s+[A-Za-z_]')
+errors = []
+
+for path in sorted(glob.glob(f"{root}/**/*.cs", recursive=True)):
+    if "/obj/" in path or "/bin/" in path:
+        continue
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    if len(lines) > max_file_lines:
+        errors.append(f"file too large ({len(lines)} > {max_file_lines}): {path}")
+
+    depth = 0
+    in_block_comment = False
+    block_stack = []
+    prev_sig = ""
+    for idx, line in enumerate(lines, 1):
+        cleaned = []
+        i = 0
+        n = len(line)
+        in_str = None
+        while i < n:
+            if in_block_comment:
+                if line[i:i+2] == "*/":
+                    in_block_comment = False
+                    i += 2
+                else:
+                    i += 1
+            elif in_str:
+                if line[i] == "\\" and in_str != '@"':
+                    i += 2
+                elif line[i] == '"' and in_str == '@"' and i+1 < n and line[i+1] == '"':
+                    i += 2
+                elif line[i] == in_str[-1]:
+                    in_str = None
+                    i += 1
+                else:
+                    i += 1
+            else:
+                if line[i:i+2] == "//":
+                    break
+                elif line[i:i+2] == "/*":
+                    in_block_comment = True
+                    i += 2
+                elif line[i:i+2] == '@"':
+                    in_str = '@"'
+                    i += 2
+                elif line[i] == '"':
+                    in_str = '"'
+                    i += 1
+                elif line[i] == "'":
+                    in_str = "'"
+                    i += 1
+                else:
+                    cleaned.append(line[i])
+                    i += 1
+        c = "".join(cleaned)
+        s = c.strip()
+        if s and not s.startswith("{") and not s.startswith("}") and not s.startswith("["):
+            if depth in (2, 3):
+                prev_sig = s
+        for ch in c:
+            if ch == "{":
+                depth += 1
+                is_type = bool(nested_type_re.search(prev_sig))
+                block_stack.append((depth, idx, prev_sig, is_type))
+            elif ch == "}":
+                if block_stack:
+                    d, start_line, sig, is_type = block_stack.pop()
+                    parent_is_type = (len(block_stack) >= 1 and block_stack[-1][3])
+                    if not is_type and parent_is_type and "(" in sig:
+                        length = idx - start_line + 1
+                        if length > max_method_lines:
+                            errors.append(f"method too long ({length} > {max_method_lines}): {path}:{start_line}-{idx} {sig[:80]}")
+                depth = max(0, depth - 1)
+
+if errors:
+    for err in errors:
+        print("FAIL:", err)
+    sys.exit(1)
+PY
+
 echo "==> Running unit tests (v${PROPS_VER})..."
 if command -v dotnet >/dev/null 2>&1; then
   dotnet test tests/GrandCoopV.Tests/GrandCoopV.Tests.csproj -c Release --verbosity minimal

@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>GrandCoopV.Server</AssemblyName>
-    <RootNamespace>StoryCoopSync</RootNamespace>
+    <RootNamespace>GrandCoopV.Server</RootNamespace>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>

@@ -8,7 +8,7 @@ using GrandCoopV.Protocol;
 using RageCoop.Server;
 using RageCoop.Server.Scripting;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Server
 {
     public class CharacterProfileServer : ServerScript, IServerSessionTransport, IProfilePersistence
     {

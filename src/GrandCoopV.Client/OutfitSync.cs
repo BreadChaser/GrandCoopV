@@ -8,7 +8,7 @@ using GTA.UI;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     public partial class StoryCoopSyncClient
     {
@@ -204,7 +204,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSync.L207", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CheckAndSendLocalOutfit", coopEx); }
             }
         }
 
@@ -533,7 +533,7 @@ namespace StoryCoopSync
                         if (ent != null && ent.Exists()) ent.Delete();
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSync.L536", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CleanupCutsceneStandInPeds", coopEx); }
             }
             _cutsceneStandInPedHandles.Clear();
         }
@@ -607,7 +607,7 @@ namespace StoryCoopSync
                             }
                         }
                     }
-                    catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSync.L610", coopEx); }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RegisterProtagonistsWithHostOutfitsForCutscene", coopEx); }
                 }
 
                 if (!registeredReal)

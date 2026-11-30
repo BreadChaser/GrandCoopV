@@ -1,0 +1,861 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using System.Windows.Forms;
+using GTA;
+using GTA.Native;
+using GTA.UI;
+using GrandCoopV.Core;
+using GrandCoopV.Protocol;
+using LemonUI;
+using LemonUI.Menus;
+using RageCoop.Client;
+using RageCoop.Client.Scripting;
+
+namespace GrandCoopV.Client
+{
+    public partial class StoryCoopCharacterStudio : ClientScript
+    {
+        private DateTime _lastReqSentAt = DateTime.MinValue;
+        private DateTime _lastRemoteSyncTick = DateTime.MinValue;
+        private DateTime _lastLocalMaintainTick = DateTime.MinValue;
+        private DateTime _lastLiveSyncSentAt = DateTime.MinValue;
+
+        // Local profile & non-blocking model swap state
+        private CharProfile _profile = CharProfile.CreateDefault(0);
+        private bool _dirty = false;
+        private bool _pendingLocalApply = false;
+        private bool _pendingSyncAfterApply = false;
+        private int _streamingModelHash = 0;
+        private DateTime _streamingStartedAt = DateTime.MinValue;
+        private bool _wasDead = false;
+
+        private struct AppliedRemoteState
+        {
+            public int PedHandle;
+            public int ProfileHash;
+            public int ModelHash;
+        }
+
+        // Remote player profiles synced from server + change-tracking cache (no redundant 1.5s re-apply!)
+        private readonly Dictionary<int, CharProfile> _remoteProfiles = new Dictionary<int, CharProfile>();
+        private readonly Dictionary<int, int> _remoteProfileHashes = new Dictionary<int, int>();
+        private readonly Dictionary<int, AppliedRemoteState> _appliedRemoteStates = new Dictionary<int, AppliedRemoteState>();
+
+        // Local appearance change-tracking cache (preserves battle decals/blood)
+        private int _lastLocalAppliedPedHandle = 0;
+        private int _lastLocalAppliedProfileHash = 0;
+        private int _lastLocalAppliedModelHash = 0;
+
+        // Native LemonUI pool & menus
+        private ObjectPool _studioPool = null;
+        private NativeMenu _studioMain = null;
+        private NativeMenu _presetsMenu = null;
+        private NativeMenu _faceMenu = null;
+        private NativeMenu _clothingMenu = null;
+        private NativeMenu _gearMenu = null;
+        private NativeMenu _propsMenu = null;
+        private bool _syncingStudioUi = false;
+
+        private NativeCheckboxItem _uiEnabledChk = null;
+        private NativeListItem<string> _uiGenderList = null;
+        private NativeListItem<string> _uiStoryPedList = null;
+        private NativeListItem<string> _uiFatherList = null;
+        private NativeListItem<string> _uiMotherList = null;
+        private NativeSliderItem _uiShapeMix = null;
+        private NativeSliderItem _uiSkinMix = null;
+        private NativeSliderItem _uiHairDraw = null;
+        private NativeSliderItem _uiHairCol = null;
+        private NativeSliderItem _uiHairHi = null;
+        private NativeListItem<string> _uiEyeCol = null;
+        private NativeSliderItem _uiBeard = null;
+        private NativeSliderItem _uiBeardCol = null;
+        private NativeSliderItem _uiEyebrows = null;
+        private NativeSliderItem _uiEyebrowCol = null;
+        private NativeSliderItem _uiMakeup = null;
+        private NativeSliderItem _uiLipstick = null;
+        private NativeSliderItem _uiLipstickCol = null;
+        private readonly Dictionary<int, NativeSliderItem> _uiCompDraw = new Dictionary<int, NativeSliderItem>();
+        private readonly Dictionary<int, NativeSliderItem> _uiCompTex = new Dictionary<int, NativeSliderItem>();
+        private readonly Dictionary<int, NativeSliderItem> _uiPropDraw = new Dictionary<int, NativeSliderItem>();
+        private readonly Dictionary<int, NativeSliderItem> _uiPropTex = new Dictionary<int, NativeSliderItem>();
+        private readonly Random _rng = new Random();
+
+        public override void OnStart()
+        {
+            _running = true;
+            CoopSessionBus.StopStudio = OnStop;
+            CoopSessionBus.OpenStudio = OpenStudio;
+            CoopSessionBus.CloseStudio = CloseStudioSilently;
+            CoopSessionBus.HasFreemodeProfile = HasFreemodeProfile;
+            UpdateSharedFreemodeFlags();
+
+            API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
+            API.RegisterCustomEventHandler(EVT_CHAR_LOAD, OnCharLoadReceived);
+            API.RegisterCustomEventHandler(EVT_CHAR_SYNC, OnCharSyncReceived);
+
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                API.Events.OnTick += OnTick;
+                API.Events.OnKeyDown += OnKeyDown;
+
+                // Request saved profile + all peers' active profiles immediately if already connected
+                if (API.IsOnServer)
+                {
+                    SendProfileRequest();
+                }
+            });
+        }
+
+        public override void OnStop()
+        {
+            _running = false;
+            if (_studioPool != null) _studioPool.HideAll();
+            if (_shopPool != null) _shopPool.HideAll();
+            _streamingModelHash = 0;
+
+            try
+            {
+                API.Events.OnTick -= OnTick;
+                API.Events.OnKeyDown -= OnKeyDown;
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("CharacterStudio.OnStop", ex);
+            }
+
+#if GRANDCOOP_DEVTOOLS
+            RageCoopBridge.UnregisterScriptHandlers(typeof(StoryCoopCharacterStudio));
+#endif
+
+            if (CoopSessionBus.OpenStudio == OpenStudio)
+            {
+                CoopSessionBus.ClearStudioHooks();
+            }
+            IsLocalFreemodeActive = false;
+            lock (_sharedFreemodeLock) { _sharedFreemodePlayerIds.Clear(); }
+
+            API.QueueAction(() =>
+            {
+                API.Events.OnTick -= OnTick;
+                API.Events.OnKeyDown -= OnKeyDown;
+            });
+        }
+
+        private bool IsSupersededByNewerVersion()
+        {
+            ClientResource res = CurrentResource;
+            return res != null && res.Scripts != null && !res.Scripts.Contains(this);
+        }
+
+        public void OpenStudio()
+        {
+            if (!_running || IsSupersededByNewerVersion()) return;
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                if (_isHostRole)
+                {
+                    Notification.PostTicker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
+                    return;
+                }
+                EnsureStudioMenusInitialized();
+                if (_shopPool != null) _shopPool.HideAll();
+                RememberCurrentStoryPed();
+                SyncStudioUiFromProfile();
+                if (_studioMain != null) _studioMain.Visible = true;
+            });
+        }
+
+        private void CloseStudioSilently()
+        {
+            if (_studioPool != null) _studioPool.HideAll();
+            if (_shopPool != null) _shopPool.HideAll();
+        }
+
+        // ============================================================
+        // NETWORK HANDLERS
+        // ============================================================
+        private void SendProfileRequest()
+        {
+            _profileRequested = true;
+            _reqAttempts++;
+            _lastReqSentAt = DateTime.UtcNow;
+            API.SendCustomEvent(EVT_CHAR_REQ, API.LocalPlayerID);
+        }
+
+        private void SaveAndSyncProfile(bool showNotification)
+        {
+            _dirty = false;
+            UpdateSharedFreemodeFlags();
+            string data = _profile.Serialize();
+            _lastLiveSyncSentAt = DateTime.UtcNow;
+
+            if (API.IsOnServer)
+            {
+                API.SendCustomEvent(EVT_CHAR_SAVE, data, API.LocalPlayerID);
+            }
+
+            if (showNotification)
+            {
+                if (_profile.Enabled)
+                {
+                    Notification.PostTicker("~g~Character Studio:~w~ Saved & synced custom Online look!", false);
+                }
+                else
+                {
+                    Notification.PostTicker("~y~Character Studio:~w~ Saved preference (Story Protagonist).", false);
+                }
+            }
+        }
+
+        private int GetStoryTargetModelHash()
+        {
+            if (_profile != null)
+            {
+                if (_profile.StoryPed == 1) return HashFranklin;
+                if (_profile.StoryPed == 2) return HashTrevor;
+            }
+            return HashMichael;
+        }
+
+        private void OnRoleReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || !RoleAssignMessage.TryDecode(e?.Args, out RoleAssignMessage roleMsg)) return;
+            bool isHost = roleMsg.IsHost;
+            int hostId = roleMsg.HostPlayerId;
+
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                bool wasHost = _isHostRole;
+                bool hadRole = _roleKnown;
+                _isHostRole = isHost;
+                _currentHostPlayerId = hostId;
+                _roleKnown = true;
+                if (hostId > 0) _appliedRemoteStates.Remove(hostId);
+                UpdateSharedFreemodeFlags();
+
+                if (_isHostRole)
+                {
+                    if (_studioPool != null) _studioPool.HideAll();
+                    Ped me = Game.Player.Character;
+                    if (me != null && me.Exists() && IsFreemodeModel(me.Model.Hash))
+                    {
+                        _pendingLocalApply = true;
+                        _pendingSyncAfterApply = false;
+                        Notification.PostTicker("~y~Grand Coop V:~w~ Mission Host uses Story Protagonist (Michael/Franklin/Trevor) so story missions trigger. Your Online character stays saved for Partner mode.", false);
+                    }
+                }
+                else
+                {
+                    // Partner role: apply saved custom GTA Online character automatically!
+                    if (_profileLoadedFromServer && _profile != null && _profile.Enabled)
+                    {
+                        Ped me = Game.Player.Character;
+                        bool needApply = (!hadRole || wasHost) || (me != null && me.Exists() && !IsFreemodeModel(me.Model.Hash));
+                        if (needApply)
+                        {
+                            RememberCurrentStoryPed();
+                            _pendingLocalApply = true;
+                            _pendingSyncAfterApply = true;
+                            if (hadRole && wasHost)
+                            {
+                                Notification.PostTicker("~g~Character Studio:~w~ Restored your saved GTA Online character! (~y~F6~w~ to edit)", false);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        private void OnCharLoadReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || e == null || e.Args == null || e.Args.Length < 1) return;
+            string raw = e.Args[0] as string ?? "";
+
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                _profileLoadedFromServer = true;
+
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    _profile = CharProfile.CreateDefault(0);
+                    _dirty = false;
+                    UpdateSharedFreemodeFlags();
+
+                    if (_profile.Enabled && _roleKnown && !_isHostRole)
+                    {
+                        RememberCurrentStoryPed();
+                        _pendingLocalApply = true;
+                        _pendingSyncAfterApply = true;
+                        Notification.PostTicker("~g~Character Studio:~w~ Custom Online character active! Press ~y~F6~w~ to customize.", false);
+                    }
+                    return;
+                }
+
+                _profile = CharProfile.Deserialize(raw);
+                _dirty = false;
+                UpdateSharedFreemodeFlags();
+
+                if (_profile.Enabled && _roleKnown && !_isHostRole)
+                {
+                    RememberCurrentStoryPed();
+                    _pendingLocalApply = true;
+                    _pendingSyncAfterApply = true;
+                    Notification.PostTicker("~g~Character Studio:~w~ Loaded your saved GTA Online character! (~y~F6~w~ to edit)", false);
+                }
+            });
+        }
+
+        private static int ComputeProfileHash(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return 0;
+            // Strip ";wp=..." weapon loadout suffix so ammo/weapon updates don't re-apply remote ped appearance
+            int wpIdx = raw.IndexOf(";wp=", StringComparison.Ordinal);
+            int len = (wpIdx >= 0) ? wpIdx : raw.Length;
+            unchecked
+            {
+                const uint fnvPrime = 16777619u;
+                uint h = 2166136261u;
+                for (int i = 0; i < len; i++)
+                {
+                    h ^= (uint)raw[i];
+                    h *= fnvPrime;
+                }
+                return (int)h;
+            }
+        }
+
+        private void UpdateSharedFreemodeFlags()
+        {
+            bool localActive = !_isHostRole && _profile != null && _profile.Enabled;
+            IsLocalFreemodeActive = localActive;
+            CoopSessionBus.IsLocalFreemodeActive = localActive;
+
+            lock (_sharedFreemodeLock)
+            {
+                _sharedFreemodePlayerIds.Clear();
+                if (localActive && API.LocalPlayerID > 0)
+                {
+                    _sharedFreemodePlayerIds.Add(API.LocalPlayerID);
+                }
+                foreach (KeyValuePair<int, CharProfile> kv in _remoteProfiles)
+                {
+                    if (kv.Key == _currentHostPlayerId) continue;
+                    if (kv.Value != null && kv.Value.Enabled)
+                    {
+                        _sharedFreemodePlayerIds.Add(kv.Key);
+                    }
+                }
+            }
+        }
+
+        private void OnCharSyncReceived(CustomEventReceivedArgs e)
+        {
+            if (!_running || !CharSyncMessage.TryDecode(e?.Args, out CharSyncMessage msg)) return;
+            int senderId = msg.SenderId;
+            string raw = msg.ProfileData;
+
+            API.QueueAction(() =>
+            {
+                if (!_running) return;
+                if (senderId == API.LocalPlayerID) return;
+
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    _remoteProfiles.Remove(senderId);
+                    _remoteProfileHashes.Remove(senderId);
+                    _appliedRemoteStates.Remove(senderId);
+                    UpdateSharedFreemodeFlags();
+                    return;
+                }
+
+                CharProfile remote = CharProfile.Deserialize(raw);
+                if (!remote.Enabled)
+                {
+                    _remoteProfiles.Remove(senderId);
+                    _remoteProfileHashes.Remove(senderId);
+                    _appliedRemoteStates.Remove(senderId);
+                    UpdateSharedFreemodeFlags();
+                    return;
+                }
+
+                int revHash = ComputeProfileHash(raw);
+                _remoteProfiles[senderId] = remote;
+                _remoteProfileHashes[senderId] = revHash;
+                UpdateSharedFreemodeFlags();
+
+                ApplyRemoteProfileIfNeeded(senderId, remote, revHash);
+            });
+        }
+
+        // ============================================================
+        // MAIN TICK & NON-BLOCKING MODEL APPLY
+        // ============================================================
+        private void OnTick()
+        {
+            if (!_running) return;
+
+            if (IsSupersededByNewerVersion())
+            {
+                OnStop();
+                return;
+            }
+
+            if (!API.IsOnServer)
+            {
+                _profileRequested = false;
+                _profileLoadedFromServer = false;
+                _reqAttempts = 0;
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+
+            // Handshake retry until server replies with EVT_CHAR_LOAD (even if empty)
+            if (!_profileLoadedFromServer && _reqAttempts < 10)
+            {
+                if (!_profileRequested || (now - _lastReqSentAt).TotalSeconds >= 2.0)
+                {
+                    SendProfileRequest();
+                }
+            }
+
+            // Detect death -> respawn transition to safely re-apply custom Freemode character (Partners only)
+            Ped me = Game.Player.Character;
+            if (me != null && me.Exists())
+            {
+                bool deadNow = me.IsDead || !Game.Player.IsAlive;
+                if (_wasDead && !deadNow && !_isHostRole && _profile.Enabled)
+                {
+                    _pendingLocalApply = true;
+                }
+                _wasDead = deadNow;
+            }
+
+            // Handle deferred / non-blocking model request & swap
+            TickPendingLocalApply(now);
+
+            // Periodic remote player enforcement (every 1.5s) so head blend/hair/overlays/props NEVER revert!
+            if ((now - _lastRemoteSyncTick).TotalMilliseconds >= 1500.0)
+            {
+                _lastRemoteSyncTick = now;
+                EnforceRemoteProfiles();
+            }
+
+            // Periodic local overlay/hair maintenance (every 2.5s when already on Freemode ped as Partner)
+            if (!_isHostRole && _profile.Enabled && !_pendingLocalApply && (now - _lastLocalMaintainTick).TotalMilliseconds >= 2500.0)
+            {
+                _lastLocalMaintainTick = now;
+                MaintainLocalFreemodeAppearance();
+            }
+
+            // Debounced live save & sync flush while editing in Studio
+            if (_dirty && !_pendingLocalApply && (now - _lastLiveSyncSentAt).TotalMilliseconds >= 1500.0)
+            {
+                SaveAndSyncProfile(false);
+            }
+
+            // Native E-to-Interact Co-op Shops for Partners (Ammu-Nation, LSC, 24/7, Clothing/Barber/Tattoo)
+            // Keeps Partner's GTA Online character 100% intact — NEVER morphs into Michael!
+            if (!_isHostRole && _roleKnown)
+            {
+                TickCoopShops();
+            }
+
+            // Process LemonUI F6 Studio & Co-op Shop menus
+            if (_studioPool != null)
+            {
+                try { _studioPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.OnTick", coopEx); }
+            }
+            if (_shopPool != null)
+            {
+                try { _shopPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.OnTick", coopEx); }
+            }
+        }
+
+        private bool IsSafeToSwapModel()
+        {
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                return false;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead || !Game.Player.IsAlive)
+                return false;
+
+            return true;
+        }
+
+        // ============================================================
+
+        private void TickPendingLocalApply(DateTime now)
+        {
+            if (!_pendingLocalApply) return;
+            if (!IsSafeToSwapModel()) return;
+
+            Ped me = Game.Player.Character;
+            int targetHash = _isHostRole ? GetStoryTargetModelHash() : _profile.TargetModelHash;
+
+            // If we're already on the target model, just apply appearance immediately (no swap needed!)
+            if (me.Model.Hash == targetHash)
+            {
+                if (_streamingModelHash != 0)
+                {
+                    Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, _streamingModelHash);
+                    _streamingModelHash = 0;
+                }
+
+                if (_profile.Enabled && IsFreemodeModel(me.Model.Hash))
+                {
+                    ApplyFreemodeAppearanceToPed(me, _profile, true);
+                    _lastLocalAppliedPedHandle = me.Handle;
+                    _lastLocalAppliedProfileHash = ComputeProfileHash(_profile.Serialize());
+                    _lastLocalAppliedModelHash = me.Model.Hash;
+                }
+                UpdateSharedFreemodeFlags();
+
+                _pendingLocalApply = false;
+                if (_pendingSyncAfterApply)
+                {
+                    _pendingSyncAfterApply = false;
+                    SaveAndSyncProfile(false);
+                }
+                return;
+            }
+
+            // Non-blocking model streaming
+            if (_streamingModelHash != targetHash)
+            {
+                if (_streamingModelHash != 0)
+                {
+                    Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, _streamingModelHash);
+                }
+                _streamingModelHash = targetHash;
+                _streamingStartedAt = now;
+                Function.Call(Hash.REQUEST_MODEL, targetHash);
+                return;
+            }
+
+            if (!Function.Call<bool>(Hash.HAS_MODEL_LOADED, targetHash))
+            {
+                if ((now - _streamingStartedAt).TotalSeconds > 8.0)
+                {
+                    Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, targetHash);
+                    _streamingModelHash = 0;
+                    _pendingLocalApply = false;
+                    Notification.PostTicker("~r~Character Studio:~w~ Model failed to stream in time.", false);
+                }
+                return;
+            }
+
+            // Model is loaded! Swap cleanly while preserving weapons, health, armor & vehicle seat.
+            SwapPlayerModelSafely(targetHash);
+            _streamingModelHash = 0;
+            _pendingLocalApply = false;
+
+            if (_pendingSyncAfterApply)
+            {
+                _pendingSyncAfterApply = false;
+                SaveAndSyncProfile(false);
+            }
+        }
+
+        private void SwapPlayerModelSafely(int targetHash)
+        {
+            PlayerModelService.SwapPlayerModel(
+                targetHash,
+                preserveWeapons: true,
+                requestSyncIfNeeded: false,
+                onNewPedReady: newPed =>
+                {
+                    if (_profile.Enabled && IsFreemodeModel(newPed.Model.Hash))
+                    {
+                        ApplyFreemodeAppearanceToPed(newPed, _profile, true);
+                        _lastLocalAppliedPedHandle = newPed.Handle;
+                        _lastLocalAppliedProfileHash = ComputeProfileHash(_profile.Serialize());
+                        _lastLocalAppliedModelHash = newPed.Model.Hash;
+                    }
+                    UpdateSharedFreemodeFlags();
+                });
+        }
+
+        private void RememberCurrentStoryPed()
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+            int h = me.Model.Hash;
+            if (h == HashMichael) _profile.StoryPed = 0;
+            else if (h == HashFranklin) _profile.StoryPed = 1;
+            else if (h == HashTrevor) _profile.StoryPed = 2;
+        }
+
+        // ============================================================
+        // FREEMODE APPEARANCE APPLICATION (LOCAL & REMOTE)
+        // ============================================================
+        private static bool IsFreemodeModel(int modelHash)
+        {
+            return modelHash == HashFreemodeMale || modelHash == HashFreemodeFemale;
+        }
+
+        private void MaintainLocalFreemodeAppearance()
+        {
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                return;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead) return;
+            if (!IsFreemodeModel(me.Model.Hash)) return;
+
+            int curProfileHash = ComputeProfileHash(_profile.Serialize());
+            if (_lastLocalAppliedPedHandle == me.Handle &&
+                _lastLocalAppliedProfileHash == curProfileHash &&
+                _lastLocalAppliedModelHash == me.Model.Hash &&
+                me.Model.Hash == _profile.TargetModelHash)
+            {
+                return;
+            }
+
+            ApplyFreemodeAppearanceToPed(me, _profile, _lastLocalAppliedPedHandle != me.Handle || _lastLocalAppliedModelHash != me.Model.Hash);
+            _lastLocalAppliedPedHandle = me.Handle;
+            _lastLocalAppliedProfileHash = curProfileHash;
+            _lastLocalAppliedModelHash = me.Model.Hash;
+        }
+
+        private void ApplyRemoteProfileIfNeeded(int playerId, CharProfile prof, int profileHash)
+        {
+            if (prof == null || !prof.Enabled) return;
+            if (playerId > 0 && playerId == _currentHostPlayerId)
+            {
+                _appliedRemoteStates.Remove(playerId);
+                return;
+            }
+
+            Ped rp = GetRemotePlayerPed(playerId);
+            if (rp == null || !rp.Exists()) return;
+
+            int pedModel = rp.Model.Hash;
+            if (!IsFreemodeModel(pedModel))
+            {
+                // Remote ped is not a Freemode model yet — invalidate cache so it applies the instant RAGECOOP swaps it
+                _appliedRemoteStates.Remove(playerId);
+                return;
+            }
+
+            AppliedRemoteState prev;
+            bool hasPrev = _appliedRemoteStates.TryGetValue(playerId, out prev);
+            bool modelMatchesProfile = (pedModel == prof.TargetModelHash);
+
+            // Only re-apply when ped handle changed (respawn/restream), profile content changed, or model doesn't match profile!
+            // Preserves battle decals/blood and eliminates periodic frame stutters in 4+ player lobbies.
+            if (hasPrev &&
+                prev.PedHandle == rp.Handle &&
+                prev.ProfileHash == profileHash &&
+                prev.ModelHash == pedModel &&
+                modelMatchesProfile)
+            {
+                return;
+            }
+
+            ApplyFreemodeAppearanceToPed(rp, prof, true);
+            _appliedRemoteStates[playerId] = new AppliedRemoteState
+            {
+                PedHandle = rp.Handle,
+                ProfileHash = profileHash,
+                ModelHash = pedModel
+            };
+        }
+
+        private void EnforceRemoteProfiles()
+        {
+            if (_remoteProfiles.Count == 0) return;
+
+            // Prune stale applied-state entries for players no longer connected
+            if (_appliedRemoteStates.Count > 0)
+            {
+                try
+                {
+                    Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                    if (players != null)
+                    {
+                        List<int> drop = null;
+                        foreach (int pid in _appliedRemoteStates.Keys)
+                        {
+                            if (!players.ContainsKey(pid))
+                            {
+                                if (drop == null) drop = new List<int>();
+                                drop.Add(pid);
+                            }
+                        }
+                        if (drop != null)
+                        {
+                            for (int i = 0; i < drop.Count; i++) _appliedRemoteStates.Remove(drop[i]);
+                        }
+                    }
+                }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.EnforceRemoteProfiles", coopEx); }
+            }
+
+            foreach (KeyValuePair<int, CharProfile> kv in _remoteProfiles)
+            {
+                if (kv.Key == API.LocalPlayerID) continue;
+                CharProfile prof = kv.Value;
+                if (prof == null || !prof.Enabled) continue;
+
+                int revHash;
+                if (!_remoteProfileHashes.TryGetValue(kv.Key, out revHash))
+                {
+                    revHash = ComputeProfileHash(prof.Serialize());
+                    _remoteProfileHashes[kv.Key] = revHash;
+                }
+
+                ApplyRemoteProfileIfNeeded(kv.Key, prof, revHash);
+            }
+        }
+
+        private static void ApplyFreemodeAppearanceToPed(Ped ped, CharProfile p, bool applyHeadBlend)
+        {
+            if (ped == null || !ped.Exists() || p == null) return;
+            int h = ped.Handle;
+
+            // 1. Head Blend (Face Heritage & Skin Tone Mix)
+            if (applyHeadBlend)
+            {
+                float shapeMix = Clamp(p.ShapeMix, 0, 100) / 100f;
+                float skinMix = Clamp(p.SkinMix, 0, 100) / 100f;
+                int fa = Clamp(p.Father, 0, 45);
+                int mo = Clamp(p.Mother, 0, 45);
+                Function.Call(Hash.SET_PED_HEAD_BLEND_DATA, h, fa, mo, 0, fa, mo, 0, shapeMix, skinMix, 0f, false);
+            }
+
+            // 2. Hair Style (comp 2) + Hair Color & Highlight + Eye Color
+            int maxHair = Math.Max(1, Function.Call<int>(Hash.GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, h, 2));
+            int hairDraw = Clamp(p.HairDrawable, 0, maxHair - 1);
+            if (Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, h, 2) != hairDraw)
+            {
+                Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 2, hairDraw, 0, 0);
+            }
+            Function.Call(Hash.SET_PED_HAIR_TINT, h, Clamp(p.HairColor, 0, 63), Clamp(p.HairHighlight, 0, 63));
+            Function.Call(Hash.SET_HEAD_BLEND_EYE_COLOR, h, Clamp(p.EyeColor, 0, 31));
+
+            // 3. Facial Hair / Beard (overlay 1, colorType 1)
+            if (p.Beard < 0)
+            {
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 1, 255, 0f);
+            }
+            else
+            {
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 1, Clamp(p.Beard, 0, 28), 1.0f);
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, h, 1, 1, Clamp(p.BeardColor, 0, 63), Clamp(p.BeardColor, 0, 63));
+            }
+
+            // 4. Eyebrows (overlay 2, colorType 1)
+            Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 2, Clamp(p.Eyebrows, 0, 33), 1.0f);
+            Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, h, 2, 1, Clamp(p.EyebrowColor, 0, 63), Clamp(p.EyebrowColor, 0, 63));
+
+            // 5. Makeup (overlay 4)
+            if (p.Makeup < 0)
+            {
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 4, 255, 0f);
+            }
+            else
+            {
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 4, Clamp(p.Makeup, 0, 74), 0.85f);
+            }
+
+            // 6. Lipstick (overlay 8, colorType 2)
+            if (p.Lipstick < 0)
+            {
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 8, 255, 0f);
+            }
+            else
+            {
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 8, Clamp(p.Lipstick, 0, 9), 0.85f);
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, h, 8, 2, Clamp(p.LipstickColor, 0, 63), Clamp(p.LipstickColor, 0, 63));
+            }
+
+            // 7. Clothing Components (clamped to valid drawables/textures, only set when changed)
+            for (int i = 0; i < ClothingComponentIds.Length; i++)
+            {
+                int c = ClothingComponentIds[i];
+                int maxDraw = Function.Call<int>(Hash.GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, h, c);
+                if (maxDraw <= 0) continue;
+
+                int d = Clamp(p.CompDraw[c], 0, maxDraw - 1);
+                int maxTex = Function.Call<int>(Hash.GET_NUMBER_OF_PED_TEXTURE_VARIATIONS, h, c, d);
+                int t = maxTex > 0 ? Clamp(p.CompTex[c], 0, maxTex - 1) : 0;
+
+                int curD = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, h, c);
+                int curT = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, h, c);
+                if (curD != d || curT != t)
+                {
+                    Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, c, d, t, 0);
+                }
+            }
+
+            // 8. Props (Hat 0, Glasses 1, Ears 2, Watch 6, Bracelet 7)
+            for (int i = 0; i < PropSlotIds.Length; i++)
+            {
+                int slot = PropSlotIds[i];
+                int d = p.PropDraw[slot];
+                int curD = Function.Call<int>(Hash.GET_PED_PROP_INDEX, h, slot);
+
+                if (d < 0)
+                {
+                    if (curD >= 0)
+                    {
+                        Function.Call(Hash.CLEAR_PED_PROP, h, slot);
+                    }
+                    continue;
+                }
+
+                int maxDraw = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_DRAWABLE_VARIATIONS, h, slot);
+                if (maxDraw <= 0)
+                {
+                    if (curD >= 0) Function.Call(Hash.CLEAR_PED_PROP, h, slot);
+                    continue;
+                }
+
+                d = Clamp(d, 0, maxDraw - 1);
+                int maxTex = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_TEXTURE_VARIATIONS, h, slot, d);
+                int t = maxTex > 0 ? Clamp(p.PropTex[slot], 0, maxTex - 1) : 0;
+                int curT = curD >= 0 ? Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, h, slot) : -1;
+
+                if (curD != d || curT != t)
+                {
+                    Function.Call(Hash.SET_PED_PROP_INDEX, h, slot, d, t, true);
+                }
+            }
+        }
+
+        private Ped GetRemotePlayerPed(int playerId)
+        {
+            try
+            {
+                Ped resolved = CoopSessionBus.ResolveRemotePlayerPed?.Invoke(playerId);
+                if (resolved != null && resolved.Exists())
+                {
+                    return resolved;
+                }
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null && players.ContainsKey(playerId))
+                {
+                    RageCoop.Client.Player pl = players[playerId];
+                    if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
+                    {
+                        if (pl.Position.LengthSquared() <= 1f || pl.Character.MainPed.Position.DistanceTo(pl.Position) < 35f)
+                        {
+                            return pl.Character.MainPed;
+                        }
+                    }
+                }
+            }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.GetRemotePlayerPed", coopEx); }
+            return null;
+        }
+
+    }
+}

@@ -5,7 +5,7 @@
     <TargetFramework>net48</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>GrandCoopV_Client_$(GrandCoopDllSuffix)</AssemblyName>
-    <RootNamespace>StoryCoopSync</RootNamespace>
+    <RootNamespace>GrandCoopV.Client</RootNamespace>
     <LangVersion>latest</LangVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
   </PropertyGroup>

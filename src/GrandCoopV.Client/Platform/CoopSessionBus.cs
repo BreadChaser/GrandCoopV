@@ -1,7 +1,7 @@
 using System;
 using GTA;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     // Typed in-process session bus replacing AppDomain string keys and cross-script static coupling.
     internal static class CoopSessionBus

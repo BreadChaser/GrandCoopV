@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using RageCoop.Client.Scripting;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     internal static class CoopLog
     {

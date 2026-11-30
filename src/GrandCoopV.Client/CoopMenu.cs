@@ -11,7 +11,7 @@ using LemonUI.Menus;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
-namespace StoryCoopSync
+namespace GrandCoopV.Client
 {
     public partial class StoryCoopSyncClient
     {
@@ -56,36 +56,35 @@ namespace StoryCoopSync
             if (_menuPool != null) return;
 
             _menuPool = new ObjectPool();
+            _mainMenu = CreateCoopMenu("CO-OP MENU", "Grand Coop V — Story Mode Co-op");
+            _squadMenu = CreateCoopMenu("TELEPORT & SQUAD", "Move around with your squad");
+            _recoveryMenu = CreateCoopMenu("MISSION RECOVERY", "Fix stuck missions, vehicles, cutscenes & enemies");
+            _settingsMenu = CreateCoopMenu("SYNC & HUD SETTINGS", "Configure world sync, outfits & overlay");
 
-            _mainMenu = new NativeMenu("GRAND COOP V", "CO-OP MENU", "Grand Coop V — Story Mode Co-op")
+            PopulateMainAndSquadMenus();
+            PopulateRecoveryMenu();
+            PopulateSettingsMenu();
+
+            _menuPool.Add(_mainMenu);
+            _menuPool.Add(_squadMenu);
+            _menuPool.Add(_recoveryMenu);
+            _menuPool.Add(_settingsMenu);
+
+            RefreshMenuState();
+        }
+
+        private static NativeMenu CreateCoopMenu(string subtitle, string description)
+        {
+            return new NativeMenu("GRAND COOP V", subtitle, description)
             {
                 MouseBehavior = MenuMouseBehavior.Movement,
                 RotateCamera = true,
                 CloseOnInvalidClick = false
             };
+        }
 
-            _squadMenu = new NativeMenu("GRAND COOP V", "TELEPORT & SQUAD", "Move around with your squad")
-            {
-                MouseBehavior = MenuMouseBehavior.Movement,
-                RotateCamera = true,
-                CloseOnInvalidClick = false
-            };
-
-            _recoveryMenu = new NativeMenu("GRAND COOP V", "MISSION RECOVERY", "Fix stuck missions, vehicles, cutscenes & enemies")
-            {
-                MouseBehavior = MenuMouseBehavior.Movement,
-                RotateCamera = true,
-                CloseOnInvalidClick = false
-            };
-
-            _settingsMenu = new NativeMenu("GRAND COOP V", "SYNC & HUD SETTINGS", "Configure world sync, outfits & overlay")
-            {
-                MouseBehavior = MenuMouseBehavior.Movement,
-                RotateCamera = true,
-                CloseOnInvalidClick = false
-            };
-
-            // ---- MAIN MENU ----
+        private void PopulateMainAndSquadMenus()
+        {
             NativeItem itemRide = new NativeItem(
                 "Co-op Ride / Wingman",
                 "Hops into Host's free seat (including rear/truck bed) or summons a matching upgraded Wingman vehicle in convoy.",
@@ -132,7 +131,6 @@ namespace StoryCoopSync
             _mainMenu.AddSubMenu(_recoveryMenu, ">>>");
             _mainMenu.AddSubMenu(_settingsMenu, ">>>");
 
-            // ---- SUBMENU: TELEPORT & SQUAD ----
             NativeItem itemTpHost = new NativeItem(
                 "Teleport To Mission Host",
                 "Warps you directly to the Mission Host (or into any free seat in their vehicle).",
@@ -161,8 +159,10 @@ namespace StoryCoopSync
             );
             itemPullVeh.Activated += (s, e) => RunMenuAction(PullNearestMissionVehicle);
             _squadMenu.Add(itemPullVeh);
+        }
 
-            // ---- SUBMENU: MISSION RECOVERY ----
+        private void PopulateRecoveryMenu()
+        {
             _healItem = new NativeItem(
                 "Heal + Full Armor (All Players)",
                 "Restores full health and 100 armor for everyone on the server (Host) or yourself (Partner)."
@@ -221,8 +221,10 @@ namespace StoryCoopSync
             );
             itemRetry.Activated += (s, e) => RunMenuAction(KillSelfForRetry);
             _recoveryMenu.Add(itemRetry);
+        }
 
-            // ---- SUBMENU: SYNC & HUD SETTINGS ----
+        private void PopulateSettingsMenu()
+        {
             _chkCleanWorld = new NativeCheckboxItem(
                 "Buddy Clean World",
                 "Suppresses duplicate local SP traffic & NPCs on teammates so only Host's world spawns.",
@@ -307,13 +309,6 @@ namespace StoryCoopSync
             };
             _settingsMenu.Add(_chkAllowSnapshots);
 #endif
-
-            _menuPool.Add(_mainMenu);
-            _menuPool.Add(_squadMenu);
-            _menuPool.Add(_recoveryMenu);
-            _menuPool.Add(_settingsMenu);
-
-            RefreshMenuState();
         }
 
         private void RefreshMenuState()
@@ -322,7 +317,7 @@ namespace StoryCoopSync
             try
             {
                 int playerCount = 1;
-                try { if (API.Players != null) playerCount = Math.Max(1, API.Players.Count); } catch (Exception coopEx) { CoopLog.WarnThrottled("CoopMenu.L325", coopEx); }
+                try { if (API.Players != null) playerCount = Math.Max(1, API.Players.Count); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RefreshMenuState", coopEx); }
                 string roleTag = _isHost ? "MISSION HOST" : "CO-OP PARTNER";
                 string statusSuffix = "";
                 if (_isHost)
@@ -440,7 +435,7 @@ namespace StoryCoopSync
             {
                 _menuPool.Process();
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopMenu.L443", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.DrawMenuIfOpen", coopEx); }
         }
 
         private bool HandleMenuKeyDown(Keys key)
@@ -492,86 +487,95 @@ namespace StoryCoopSync
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
+            if (TryDispatchSessionAndWalletCmd(cmd, args, me)) return;
+            TryDispatchSyncAndRideCmd(cmd, args, me);
+        }
+
+        private bool TryDispatchSessionAndWalletCmd(string cmd, object[] args, Ped me)
+        {
             switch (cmd)
             {
                 case "SUMMON":
-                {
                     SafeArgs.TryGetInt(args, 1, out int senderId);
                     TeleportToBuddy(true, senderId);
                     Notification.PostTicker("~g~Grand Coop V:~w~ Summoned to squad!", false);
-                    return;
-                }
+                    return true;
                 case "HEAL":
                     me.Health = me.MaxHealth;
                     me.Armor = 100;
                     Notification.PostTicker("~g~Grand Coop V:~w~ Health & Armor restored!", false);
-                    return;
-
+                    return true;
                 case "CLEAR_WANTED":
                     Game.Player.WantedLevel = 0;
                     Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
                     Notification.PostTicker("~g~Grand Coop V:~w~ Wanted level cleared!", false);
-                    return;
-
+                    return true;
                 case "SKIP_CUTSCENE":
                     _pendingCutscene = "";
                     _buddyPlayingCutscene = false;
                     Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
                     Function.Call(Hash.REMOVE_CUTSCENE);
                     UnfreezePlayer();
-                    return;
-
+                    return true;
                 case "CLEAN_WORLD":
-                    if (SafeArgs.TryGetBool(args, 1, out bool cleanVal))
-                        SetCleanWorld(cleanVal, false);
-                    return;
-
+                    if (SafeArgs.TryGetBool(args, 1, out bool cleanVal)) SetCleanWorld(cleanVal, false);
+                    return true;
                 case "MEDIA_SYNC":
-                    if (SafeArgs.TryGetBool(args, 1, out bool mediaVal))
-                        SetMediaSync(mediaVal, false);
-                    return;
-
+                    if (SafeArgs.TryGetBool(args, 1, out bool mediaVal)) SetMediaSync(mediaVal, false);
+                    return true;
                 case "WALLET_SYNC":
                     if (!_isHost && SafeArgs.TryGetInt(args, 1, out int walletBal, 0, int.MaxValue))
                         _partnerSaveGuard.UpdateAuthoritativeWalletBalance(walletBal);
-                    return;
-
+                    return true;
                 case "WALLET_SPEND_OK":
-                    if (!_isHost &&
-                        SafeArgs.TryGetInt(args, 1, out int okReqId, 1, 1000000) &&
+                    if (!_isHost && SafeArgs.TryGetInt(args, 1, out int okReqId, 1, 1000000) &&
                         SafeArgs.TryGetInt(args, 2, out int okBal, 0, int.MaxValue))
                     {
                         _partnerSaveGuard.UpdateAuthoritativeWalletBalance(okBal);
                         _pendingPurchases.ResolveApproved(okReqId);
                     }
-                    return;
-
+                    return true;
                 case "WALLET_SPEND_DENIED":
-                    if (!_isHost &&
-                        SafeArgs.TryGetInt(args, 1, out int denyReqId, 0, 1000000) &&
+                    if (!_isHost && SafeArgs.TryGetInt(args, 1, out int denyReqId, 0, 1000000) &&
                         SafeArgs.TryGetInt(args, 2, out int denyBal, 0, int.MaxValue))
                     {
                         _partnerSaveGuard.UpdateAuthoritativeWalletBalance(denyBal);
                         SafeArgs.TryGetString(args, 3, out string denyReason, 256);
                         _pendingPurchases.ResolveDenied(denyReqId, string.IsNullOrEmpty(denyReason) ? "Insufficient shared co-op wallet funds." : denyReason);
                     }
-                    return;
-
+                    return true;
                 case "CMD_REJECTED":
                     if (SafeArgs.TryGetString(args, 2, out string rejectReason, 256) && !string.IsNullOrEmpty(rejectReason))
                         Notification.PostTicker("~y~Grand Coop V:~w~ " + rejectReason, false);
-                    return;
-
+                    return true;
                 case "PROFILE_SAVE_ERR":
                     if (SafeArgs.TryGetString(args, 1, out string saveErr, 256) && !string.IsNullOrEmpty(saveErr))
                         Notification.PostTicker("~r~Character Studio:~w~ Save failed (" + saveErr + ")", false);
-                    return;
-
+                    return true;
                 case "PROTOCOL_MISMATCH":
                     if (SafeArgs.TryGetInt(args, 1, out int serverProto) && SafeArgs.TryGetInt(args, 2, out int clientProto))
                         Notification.PostTicker("~r~Grand Coop V:~w~ Version mismatch (client proto " + clientProto + ", server proto " + serverProto + "). Reconnect to update.", false);
-                    return;
+                    return true;
+                case "HOST_CHANGED":
+                    if (SafeArgs.TryGetString(args, 1, out string newHostName, 64))
+                    {
+                        RefreshMenuState();
+                        Notification.PostTicker("~g~Grand Coop V:~w~ " + (string.IsNullOrEmpty(newHostName) ? "Host" : newHostName) + " is now the Mission Host!", false);
+                    }
+                    return true;
+                case "HOST_SWAP_MSG":
+                    if (SafeArgs.TryGetString(args, 1, out string swapMsg, 256) && !string.IsNullOrEmpty(swapMsg))
+                        Notification.PostTicker("~y~Grand Coop V:~w~ " + swapMsg, false);
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
+        private void TryDispatchSyncAndRideCmd(string cmd, object[] args, Ped me)
+        {
+            switch (cmd)
+            {
                 case "SPAWN_WINGMAN_RIDE":
                     if (_isHost)
                     {
@@ -580,40 +584,21 @@ namespace StoryCoopSync
                         StartHostWingmanSpawn(forceW, requesterId);
                     }
                     return;
-
                 case "SEAT_IN_HOST_VEH":
                     HandleSeatInHostVehCmd(args);
                     return;
-
                 case "WINGMAN_READY":
                     HandleWingmanReadyCmd(args);
                     return;
-
                 case "TAKE_DRIVER_SEAT":
                     HandleTakeDriverSeat();
                     return;
-
                 case "HOST_CONTROL_REGROUP":
                     HandleHostControlRegroupCmd(me, args);
                     return;
-
                 case "HOST_SWITCH_REGROUP":
                     HandleHostSwitchRegroupCmd(me, args);
                     return;
-
-                case "HOST_CHANGED":
-                    if (SafeArgs.TryGetString(args, 1, out string newHostName, 64))
-                    {
-                        RefreshMenuState();
-                        Notification.PostTicker("~g~Grand Coop V:~w~ " + (string.IsNullOrEmpty(newHostName) ? "Host" : newHostName) + " is now the Mission Host!", false);
-                    }
-                    return;
-
-                case "HOST_SWAP_MSG":
-                    if (SafeArgs.TryGetString(args, 1, out string swapMsg, 256) && !string.IsNullOrEmpty(swapMsg))
-                        Notification.PostTicker("~y~Grand Coop V:~w~ " + swapMsg, false);
-                    return;
-
                 case "CS_OUTFIT":
                     if (SafeArgs.TryGetString(args, 1, out string slotName, 64) &&
                         SafeArgs.TryGetInt(args, 2, out int modelHash) &&
@@ -623,59 +608,42 @@ namespace StoryCoopSync
                         HandleCutsceneOutfitReceived(slotName, modelHash, compStr, propStr);
                     }
                     return;
-
                 case "RADIO_SYNC":
-                    if (SafeArgs.TryGetInt(args, 1, out int radioSenderId) &&
-                        SafeArgs.TryGetInt(args, 2, out int radioVehId) &&
-                        SafeArgs.TryGetInt(args, 3, out int radioModel) &&
-                        SafeArgs.TryGetFloat(args, 4, out float rx) &&
-                        SafeArgs.TryGetFloat(args, 5, out float ry) &&
-                        SafeArgs.TryGetFloat(args, 6, out float rz) &&
+                    if (SafeArgs.TryGetInt(args, 1, out int radioSenderId) && SafeArgs.TryGetInt(args, 2, out int radioVehId) &&
+                        SafeArgs.TryGetInt(args, 3, out int radioModel) && SafeArgs.TryGetFloat(args, 4, out float rx) &&
+                        SafeArgs.TryGetFloat(args, 5, out float ry) && SafeArgs.TryGetFloat(args, 6, out float rz) &&
                         SafeArgs.TryGetString(args, 7, out string stationName, 96))
                     {
                         HandleRadioSyncReceived(radioSenderId, radioVehId, radioModel, new Vector3(rx, ry, rz), stationName);
                     }
                     return;
-
                 case "RADIO_REQ":
-                    if (SafeArgs.TryGetInt(args, 1, out int reqId) &&
-                        SafeArgs.TryGetInt(args, 2, out int reqVehId) &&
-                        SafeArgs.TryGetInt(args, 3, out int reqModel) &&
-                        SafeArgs.TryGetFloat(args, 4, out float qx) &&
-                        SafeArgs.TryGetFloat(args, 5, out float qy) &&
-                        SafeArgs.TryGetFloat(args, 6, out float qz))
+                    if (SafeArgs.TryGetInt(args, 1, out int reqId) && SafeArgs.TryGetInt(args, 2, out int reqVehId) &&
+                        SafeArgs.TryGetInt(args, 3, out int reqModel) && SafeArgs.TryGetFloat(args, 4, out float qx) &&
+                        SafeArgs.TryGetFloat(args, 5, out float qy) && SafeArgs.TryGetFloat(args, 6, out float qz))
                     {
                         HandleRadioReqReceived(reqId, reqVehId, reqModel, new Vector3(qx, qy, qz));
                     }
                     return;
-
                 case "COVER_SYNC":
-                    if (SafeArgs.TryGetInt(args, 1, out int covSenderId) &&
-                        SafeArgs.TryGetBool(args, 2, out bool inCov) &&
-                        SafeArgs.TryGetBool(args, 3, out bool hiCov) &&
-                        SafeArgs.TryGetBool(args, 4, out bool faceL) &&
-                        SafeArgs.TryGetBool(args, 5, out bool aimCov) &&
-                        SafeArgs.TryGetFloat(args, 6, out float hdg, -360f, 720f))
+                    if (SafeArgs.TryGetInt(args, 1, out int covSenderId) && SafeArgs.TryGetBool(args, 2, out bool inCov) &&
+                        SafeArgs.TryGetBool(args, 3, out bool hiCov) && SafeArgs.TryGetBool(args, 4, out bool faceL) &&
+                        SafeArgs.TryGetBool(args, 5, out bool aimCov) && SafeArgs.TryGetFloat(args, 6, out float hdg, -360f, 720f))
                     {
                         HandleCoverSyncReceived(covSenderId, inCov, hiCov, faceL, aimCov, hdg);
                     }
                     return;
-
                 case "BIKE_SEAT_SYNC":
-                    if (SafeArgs.TryGetInt(args, 1, out int bikeSenderId) &&
-                        SafeArgs.TryGetInt(args, 2, out int bikeVehId) &&
-                        SafeArgs.TryGetInt(args, 3, out int bikeSeatIdx, -2, 16) &&
-                        SafeArgs.TryGetBool(args, 4, out bool onBike))
+                    if (SafeArgs.TryGetInt(args, 1, out int bikeSenderId) && SafeArgs.TryGetInt(args, 2, out int bikeVehId) &&
+                        SafeArgs.TryGetInt(args, 3, out int bikeSeatIdx, -2, 16) && SafeArgs.TryGetBool(args, 4, out bool onBike))
                     {
                         HandleBikeSeatSyncReceived(bikeSenderId, bikeVehId, bikeSeatIdx, onBike);
                     }
                     return;
-
                 case "KILL_DUP_VEH":
                     if (SafeArgs.TryGetInt(args, 1, out int dupSyncId))
                         HandleKillDupVehCommand(dupSyncId);
                     return;
-
 #if GRANDCOOP_DEVTOOLS
                 case "CAPTURE_SYNC_SNAP":
                     if (SafeArgs.TryGetString(args, 1, out string snapTag, 64))
