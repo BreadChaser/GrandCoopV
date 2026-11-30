@@ -255,7 +255,7 @@ namespace StoryCoopSync
                 CharProfile p = new CharProfile();
                 p.Gender = Clamp(gender, 0, 1);
                 ApplyPresetValues(p, 0); // Street Boss default look
-                p.Enabled = false;
+                p.Enabled = true;        // Default ON for Co-op Partners (Mission Host always stays Story Protagonist)
                 return p;
             }
         }
@@ -577,6 +577,17 @@ namespace StoryCoopSync
 
                 if (string.IsNullOrWhiteSpace(raw))
                 {
+                    _profile = CharProfile.CreateDefault(0);
+                    _dirty = false;
+                    UpdateSharedFreemodeFlags();
+
+                    if (_profile.Enabled && _roleKnown && !_isHostRole)
+                    {
+                        RememberCurrentStoryPed();
+                        _pendingLocalApply = true;
+                        _pendingSyncAfterApply = true;
+                        Notification.PostTicker("~g~Character Studio:~w~ Custom Online character active! Press ~y~F6~w~ to customize.", false);
+                    }
                     return;
                 }
 
