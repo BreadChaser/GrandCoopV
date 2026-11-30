@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 
 PROPS_VER="$(sed -n 's:.*<GrandCoopVersion>\(.*\)</GrandCoopVersion>.*:\1:p' Version.props | head -n 1)"
 
-echo "==> Checking safety invariants..."
+echo "==> Checking safety & architecture invariants..."
 if grep -rn "STAT_SET_INT" src/ | grep -q "true"; then
   echo "FAIL: save-flagged STAT_SET_INT found in src/"
   exit 1
@@ -27,12 +27,25 @@ if grep -rn "Resources/Server/GrandCoopV/StoryCoopConfig" README.md docs/ tools/
   echo "FAIL: stale non-data config path found in docs or setup scripts"
   exit 1
 fi
+if grep -rn "BindingFlags\.NonPublic" src/ | grep -v "Platform/RageCoopBridge\.cs"; then
+  echo "FAIL: BindingFlags.NonPublic must live exclusively in Platform/RageCoopBridge.cs"
+  exit 1
+fi
+if grep -rnE "AppDomain\.CurrentDomain\.(Get|Set)Data" src/; then
+  echo "FAIL: AppDomain shared-store keys found in src/ (use CoopSessionBus)"
+  exit 1
+fi
+SET_MODEL_CALLS="$(grep -rn "Hash\.SET_PLAYER_MODEL" src/ | wc -l)"
+if [ "$SET_MODEL_CALLS" -ne 1 ]; then
+  echo "FAIL: expected exactly 1 Hash.SET_PLAYER_MODEL call site (found $SET_MODEL_CALLS)"
+  exit 1
+fi
 
-echo "==> Checking server/core/protocol empty catch blocks..."
-SERVER_EMPTY_CATCH="$(grep -rnE 'catch\s*\{\s*\}' src/GrandCoopV.Server/ src/GrandCoopV.Protocol/ src/GrandCoopV.Core/ || true)"
-if [ -n "$SERVER_EMPTY_CATCH" ]; then
-  echo "FAIL: empty catch block found in server/core/protocol:"
-  echo "$SERVER_EMPTY_CATCH"
+echo "==> Checking empty catch blocks across ALL of src/..."
+EMPTY_CATCH="$(grep -rnE 'catch\s*(\([^)]*\))?\s*\{\s*\}' src/ || true)"
+if [ -n "$EMPTY_CATCH" ]; then
+  echo "FAIL: empty catch block found in src/:"
+  echo "$EMPTY_CATCH"
   exit 1
 fi
 

@@ -21,80 +21,11 @@ namespace StoryCoopSync
 
         private void SetPlayerNameTagsVisible(bool visible)
         {
-            try
-            {
-                if (!visible && _nametagsHiddenForCutscene) return;
-                if (visible && !_nametagsHiddenForCutscene) return;
+            if (!visible && _nametagsHiddenForCutscene) return;
+            if (visible && !_nametagsHiddenForCutscene) return;
 
-                Assembly asm = typeof(SyncedPed).Assembly;
-                Type mainType = asm.GetType("RageCoop.Client.Main");
-                if (mainType != null)
-                {
-                    FieldInfo sf = mainType.GetField("Settings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                                ?? mainType.GetField("Settings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (sf != null)
-                    {
-                        object settings = sf.GetValue(null);
-                        if (settings != null)
-                        {
-                            PropertyInfo prop = settings.GetType().GetProperty("ShowPlayerNameTag", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                            if (prop != null && prop.CanWrite)
-                            {
-                                if (!visible)
-                                {
-                                    object cur = prop.GetValue(settings, null);
-                                    _savedShowNameTag = (cur is bool) ? (bool)cur : true;
-                                    prop.SetValue(settings, false, null);
-                                }
-                                else
-                                {
-                                    prop.SetValue(settings, _savedShowNameTag, null);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Also toggle DisplayNameTag on API.Config (static class) and per-player SyncedPed if present
-                try
-                {
-                    Type cfgType = typeof(API.Config);
-                    PropertyInfo cfgProp = cfgType.GetProperty("ShowPlayerNameTag", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                                        ?? cfgType.GetProperty("DisplayNameTag", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (cfgProp != null && cfgProp.CanWrite)
-                    {
-                        cfgProp.SetValue(null, visible ? _savedShowNameTag : false, null);
-                    }
-                }
-                catch { }
-
-                try
-                {
-                    Dictionary<int, RageCoop.Client.Player> players = API.Players;
-                    if (players != null)
-                    {
-                        foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
-                        {
-                            RageCoop.Client.Player pl = kv.Value;
-                            if (pl == null) continue;
-                            PropertyInfo pProp = pl.GetType().GetProperty("DisplayNameTag", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                            if (pProp != null && pProp.CanWrite) pProp.SetValue(pl, visible, null);
-
-                            if (pl.Character != null)
-                            {
-                                PropertyInfo cProp = pl.Character.GetType().GetProperty("DisplayNameTag", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                                if (cProp != null && cProp.CanWrite) cProp.SetValue(pl.Character, visible, null);
-                                FieldInfo cField = pl.Character.GetType().GetField("_showNametag", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                                if (cField != null) cField.SetValue(pl.Character, visible);
-                            }
-                        }
-                    }
-                }
-                catch { }
-
-                _nametagsHiddenForCutscene = !visible;
-            }
-            catch { }
+            RageCoopBridge.SetPlayerNameTagsVisible(visible, ref _savedShowNameTag);
+            _nametagsHiddenForCutscene = !visible;
         }
 
         // ============================================================
@@ -169,7 +100,7 @@ namespace StoryCoopSync
                 int modelSeats = Function.Call<int>(Hash.GET_VEHICLE_MODEL_NUMBER_OF_SEATS, v.Model.Hash) - 1;
                 if (modelSeats > maxPass) maxPass = modelSeats;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L103", coopEx); }
             if (maxPass <= 0) return false;
 
             for (int i = 0; i < AllPassengerSeats.Length; i++)
@@ -229,7 +160,7 @@ namespace StoryCoopSync
                     return true;
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L163", coopEx); }
             return false;
         }
 
@@ -269,7 +200,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L203", coopEx); }
 
             if (!alreadyInHostVeh && hostVeh != null && hostVeh.Exists())
             {
@@ -365,7 +296,7 @@ namespace StoryCoopSync
                                 hostVehSyncId = sv.ID;
                             }
                         }
-                        catch { }
+                        catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L299", coopEx); }
                     }
                     Vector3 vp = hostVeh.Position;
                     API.SendCustomEvent(EVT_COOP_CMD, "SEAT_IN_HOST_VEH", hostVehSyncId, (int)freeSeat, vp.X, vp.Y, vp.Z, requesterPlayerId);
@@ -444,7 +375,7 @@ namespace StoryCoopSync
                                         deletedPrev = true;
                                     }
                                 }
-                                catch { }
+                                catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L378", coopEx); }
                             }
                             else
                             {
@@ -511,7 +442,7 @@ namespace StoryCoopSync
                             v.IsPersistent = true;
                             if (!isAir && !isBoat)
                             {
-                                try { v.PlaceOnGround(); } catch { }
+                                try { v.PlaceOnGround(); } catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L445", coopEx); }
                             }
 
                             // Give the Wingman car turbo & performance mods so Buddy can always keep up in chases!
@@ -526,7 +457,7 @@ namespace StoryCoopSync
                                 int trnMax = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v.Handle, 13);
                                 if (trnMax > 0) Function.Call(Hash.SET_VEHICLE_MOD, v.Handle, 13, trnMax - 1, false);
                             }
-                            catch { }
+                            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L460", coopEx); }
 
                             if (hostVeh != null && hostVeh.Exists())
                             {
@@ -579,7 +510,7 @@ namespace StoryCoopSync
                             _waitingWingmanSyncs.RemoveAt(i);
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L513", coopEx); }
                 }
             }
         }
@@ -649,7 +580,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L583", coopEx); }
             }
 
             // Fallback lookup by Host's remote ped vehicle when seating into Host's car
@@ -663,7 +594,7 @@ namespace StoryCoopSync
                         found = hp.CurrentVehicle;
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L597", coopEx); }
             }
 
             if (found != null && found.Exists())
@@ -994,7 +925,7 @@ namespace StoryCoopSync
                 SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
                 if (sv != null) return sv.ID;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L928", coopEx); }
             return 0;
         }
 
@@ -1017,7 +948,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L951", coopEx); }
             return false;
         }
 
@@ -1032,7 +963,7 @@ namespace StoryCoopSync
                 Function.Call(Hash.SET_VEH_RADIO_STATION, v.Handle, norm);
                 Function.Call(Hash.SET_RADIO_TO_STATION_NAME, norm);
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L966", coopEx); }
         }
 
         private void BroadcastVehicleRadioStation(Vehicle v, string stationName)
@@ -1100,7 +1031,7 @@ namespace StoryCoopSync
                 FeedPost post = Notification.PostTicker("~y~Radio:~w~ " + GetFriendlyRadioName(stationName), false);
                 if (post != null) _lastRadioTickerHandle = post.Handle;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopPartner.L1034", coopEx); }
         }
 
         private void HandleRadioSyncReceived(int senderId, int vehSyncId, int vehModelHash, Vector3 vehPos, string stationName)

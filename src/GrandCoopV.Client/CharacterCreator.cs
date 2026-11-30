@@ -90,7 +90,7 @@ namespace StoryCoopSync
                 if (IsLocalFreemodeActive && playerId == API.LocalPlayerID)
                     return true;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CharacterCreator.L93", coopEx); }
             lock (_sharedFreemodeLock)
             {
                 return _sharedFreemodePlayerIds.Contains(playerId);
@@ -517,29 +517,15 @@ namespace StoryCoopSync
         private readonly Dictionary<int, NativeSliderItem> _uiPropDraw = new Dictionary<int, NativeSliderItem>();
         private readonly Dictionary<int, NativeSliderItem> _uiPropTex = new Dictionary<int, NativeSliderItem>();
         private readonly Random _rng = new Random();
-        private int _myStudioGen = 0;
 
         public override void OnStart()
         {
             _running = true;
-            try
-            {
-                int nextGen = 1;
-                object curGen = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveGen");
-                if (curGen is int) nextGen = (int)curGen + 1;
-                _myStudioGen = nextGen;
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_ActiveGen", _myStudioGen);
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_ActiveVer", CHAR_STUDIO_VER);
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_StopAction", (Action)OnStop);
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_OpenAction", (Action)OpenStudio);
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_CloseAction", (Action)CloseStudioSilently);
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_IsFreemodeActive", false);
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_HasFreemodeProfileFn", (Func<int, bool>)HasFreemodeProfile);
-            }
-            catch { }
-
+            CoopSessionBus.StopStudio = OnStop;
+            CoopSessionBus.OpenStudio = OpenStudio;
+            CoopSessionBus.CloseStudio = CloseStudioSilently;
+            CoopSessionBus.HasFreemodeProfile = HasFreemodeProfile;
             UpdateSharedFreemodeFlags();
-            OpenStudioAction = OpenStudio;
 
             API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
             API.RegisterCustomEventHandler(EVT_CHAR_LOAD, OnCharLoadReceived);
@@ -547,7 +533,7 @@ namespace StoryCoopSync
 
             API.QueueAction(() =>
             {
-                if (!_running || IsSupersededByNewerVersion()) return;
+                if (!_running) return;
                 API.Events.OnTick += OnTick;
                 API.Events.OnKeyDown += OnKeyDown;
 
@@ -571,31 +557,21 @@ namespace StoryCoopSync
                 API.Events.OnTick -= OnTick;
                 API.Events.OnKeyDown -= OnKeyDown;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("CharacterStudio.OnStop", ex);
+            }
 
 #if GRANDCOOP_DEVTOOLS
-            StoryCoopSyncClient.UnregisterScriptHandlersFromRageCoop(typeof(StoryCoopCharacterStudio));
+            RageCoopBridge.UnregisterScriptHandlers(typeof(StoryCoopCharacterStudio));
 #endif
 
-            try
+            if (CoopSessionBus.OpenStudio == OpenStudio)
             {
-                object curGen = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveGen");
-                if (curGen is int && (int)curGen == _myStudioGen)
-                {
-                    AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_StopAction", null);
-                    AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_OpenAction", null);
-                    AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_CloseAction", null);
-                    AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_IsFreemodeActive", false);
-                    AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_HasFreemodeProfileFn", null);
-                    IsLocalFreemodeActive = false;
-                    lock (_sharedFreemodeLock) { _sharedFreemodePlayerIds.Clear(); }
-                    if (OpenStudioAction == OpenStudio)
-                    {
-                        OpenStudioAction = null;
-                    }
-                }
+                CoopSessionBus.ClearStudioHooks();
             }
-            catch { }
+            IsLocalFreemodeActive = false;
+            lock (_sharedFreemodeLock) { _sharedFreemodePlayerIds.Clear(); }
 
             API.QueueAction(() =>
             {
@@ -606,21 +582,8 @@ namespace StoryCoopSync
 
         private bool IsSupersededByNewerVersion()
         {
-            try
-            {
-                object g = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveGen");
-                if (g is int && _myStudioGen > 0 && (int)g > _myStudioGen)
-                {
-                    return true;
-                }
-                object v = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_ActiveVer");
-                if (v is int && (int)v > CHAR_STUDIO_VER)
-                {
-                    return true;
-                }
-            }
-            catch { }
-            return false;
+            ClientResource res = CurrentResource;
+            return res != null && res.Scripts != null && !res.Scripts.Contains(this);
         }
 
         public void OpenStudio()
@@ -807,11 +770,7 @@ namespace StoryCoopSync
         {
             bool localActive = !_isHostRole && _profile != null && _profile.Enabled;
             IsLocalFreemodeActive = localActive;
-            try
-            {
-                AppDomain.CurrentDomain.SetData("StoryCoopCharStudio_IsFreemodeActive", localActive);
-            }
-            catch { }
+            CoopSessionBus.IsLocalFreemodeActive = localActive;
 
             lock (_sharedFreemodeLock)
             {
@@ -947,11 +906,11 @@ namespace StoryCoopSync
             // Process LemonUI F6 Studio & Co-op Shop menus
             if (_studioPool != null)
             {
-                try { _studioPool.Process(); } catch { }
+                try { _studioPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("CharacterCreator.L909", coopEx); }
             }
             if (_shopPool != null)
             {
-                try { _shopPool.Process(); } catch { }
+                try { _shopPool.Process(); } catch (Exception coopEx) { CoopLog.WarnThrottled("CharacterCreator.L913", coopEx); }
             }
         }
 
@@ -981,7 +940,13 @@ namespace StoryCoopSync
 
             if (!_isHostRole)
             {
-                StoryCoopSyncClient.RequestPartnerShopPurchase(
+                Action<int, Action, Action<string>> purchase = CoopSessionBus.RequestPartnerShopPurchase;
+                if (purchase == null)
+                {
+                    Notification.PostTicker("~r~Shop purchase declined:~w~ Session not ready.", false);
+                    return;
+                }
+                purchase(
                     price,
                     onApproved,
                     reason => Notification.PostTicker("~r~Shop purchase declined:~w~ " + reason, false));
@@ -1638,7 +1603,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("CharacterCreator.L1606", coopEx); }
             }
 
             foreach (KeyValuePair<int, CharProfile> kv in _remoteProfiles)
@@ -1777,7 +1742,7 @@ namespace StoryCoopSync
         {
             try
             {
-                Ped resolved = StoryCoopSyncClient.ResolveRemotePlayerPed(playerId);
+                Ped resolved = CoopSessionBus.ResolveRemotePlayerPed?.Invoke(playerId);
                 if (resolved != null && resolved.Exists())
                 {
                     return resolved;
@@ -1795,7 +1760,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CharacterCreator.L1763", coopEx); }
             return null;
         }
 
@@ -2508,7 +2473,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CharacterCreator.L2476", coopEx); }
             finally
             {
                 _syncingStudioUi = false;

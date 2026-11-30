@@ -71,16 +71,8 @@ namespace StoryCoopSync
 
         private static bool IsLocalFreemodeCharacterActive(Ped localPed)
         {
-            if (StoryCoopCharacterStudio.IsLocalFreemodeActive)
+            if (CoopSessionBus.IsLocalFreemodeActive)
                 return true;
-
-            try
-            {
-                object flag = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_IsFreemodeActive");
-                if (flag is bool && (bool)flag)
-                    return true;
-            }
-            catch { }
 
             if (localPed != null && localPed.Exists() && IsFreemodePedModel(localPed.Model.Hash))
                 return true;
@@ -93,16 +85,9 @@ namespace StoryCoopSync
             if (ped != null && ped.Exists() && IsFreemodePedModel(ped.Model.Hash))
                 return true;
 
-            if (StoryCoopCharacterStudio.HasFreemodeProfile(playerId))
+            Func<int, bool> fn = CoopSessionBus.HasFreemodeProfile;
+            if (fn != null && fn(playerId))
                 return true;
-
-            try
-            {
-                Func<int, bool> fn = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_HasFreemodeProfileFn") as Func<int, bool>;
-                if (fn != null && fn(playerId))
-                    return true;
-            }
-            catch { }
 
             return false;
         }
@@ -219,7 +204,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSync.L207", coopEx); }
             }
         }
 
@@ -548,7 +533,7 @@ namespace StoryCoopSync
                         if (ent != null && ent.Exists()) ent.Delete();
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSync.L536", coopEx); }
             }
             _cutsceneStandInPedHandles.Clear();
         }
@@ -622,7 +607,7 @@ namespace StoryCoopSync
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSync.L610", coopEx); }
                 }
 
                 if (!registeredReal)

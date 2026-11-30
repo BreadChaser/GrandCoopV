@@ -246,15 +246,14 @@ namespace StoryCoopSync
         {
             _running = true;
             _skipPartnerRestoreOnStop = false;
-#if GRANDCOOP_DEVTOOLS
-            _myGen = BumpActiveGen();
-#endif
 
+            RageCoopBridge.InitializeAndVerify();
             InitEntityPoolReflection();
             InitSyncStabilizerReflection();
 
             API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
-            ActiveInstance = this;
+            CoopSessionBus.ResolveRemotePlayerPed = ResolveRemotePlayerPedForBus;
+            CoopSessionBus.RequestPartnerShopPurchase = RequestPartnerShopPurchaseInternal;
             API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostStateReceived);
             API.RegisterCustomEventHandler(EVT_BUDDY_WANTED, OnBuddyWantedReceived);
             API.RegisterCustomEventHandler(EVT_DIALOGUE_START, OnDialogueStartReceived);
@@ -288,7 +287,6 @@ namespace StoryCoopSync
             });
         }
 
-        internal static StoryCoopSyncClient ActiveInstance;
         private readonly PartnerSaveGuard _partnerSaveGuard = new PartnerSaveGuard(
             BuildPartnerBaselinePath(),
             msg => CoopLog.Warning(msg));
@@ -310,62 +308,54 @@ namespace StoryCoopSync
             }
         }
 
-        internal static int SyncedCoopCash
-        {
-            get
-            {
-                StoryCoopSyncClient inst = ActiveInstance;
-                return inst != null ? inst._partnerSaveGuard.CoopWalletCash : -1;
-            }
-        }
-
         // Requests server approval before delivering any Partner shop item.
         // Items are granted exclusively inside onApproved after WALLET_SPEND_OK returns.
-        internal static void RequestPartnerShopPurchase(int price, Action onApproved, Action<string> onDenied)
+        private void RequestPartnerShopPurchaseInternal(int price, Action onApproved, Action<string> onDenied)
         {
             if (price <= 0)
             {
                 onApproved?.Invoke();
                 return;
             }
-            StoryCoopSyncClient inst = ActiveInstance;
-            if (inst == null || !inst._running)
+            if (!_running)
             {
                 onDenied?.Invoke("Not connected to Grand Coop V session.");
                 return;
             }
-            int knownBalance = inst._partnerSaveGuard.CoopWalletCash;
+            int knownBalance = _partnerSaveGuard.CoopWalletCash;
             if (knownBalance >= 0 && knownBalance < price)
             {
                 onDenied?.Invoke("Have $" + knownBalance + " / Need $" + price);
                 return;
             }
-            int reqId = inst._pendingPurchases.Register(price, onApproved, onDenied, DateTime.UtcNow);
+            int reqId = _pendingPurchases.Register(price, onApproved, onDenied, DateTime.UtcNow);
             API.SendCustomEvent(EVT_COOP_CMD, "WALLET_SPEND", reqId, price);
         }
 
-        internal static Ped ResolveRemotePlayerPed(int playerId)
+        private Ped ResolveRemotePlayerPedForBus(int playerId)
         {
-            StoryCoopSyncClient inst = ActiveInstance;
-            if (inst != null && inst._running && !inst.IsSuperseded())
+            if (_running && !IsSuperseded())
             {
-                return inst.GetRemotePlayerPed(playerId);
+                return GetRemotePlayerPed(playerId);
             }
             return null;
         }
 
         public override void OnStop()
         {
-            if (ActiveInstance == this) ActiveInstance = null;
+            if (CoopSessionBus.ResolveRemotePlayerPed == ResolveRemotePlayerPedForBus)
+                CoopSessionBus.ResolveRemotePlayerPed = null;
+            if (CoopSessionBus.RequestPartnerShopPurchase == RequestPartnerShopPurchaseInternal)
+                CoopSessionBus.RequestPartnerShopPurchase = null;
             _running = false;
             try
             {
                 API.Events.OnTick -= OnTick;
                 API.Events.OnKeyDown -= OnKeyDown;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L356", coopEx); }
 #if GRANDCOOP_DEVTOOLS
-            UnregisterScriptHandlersFromRageCoop(typeof(StoryCoopSyncClient));
+            RageCoopBridge.UnregisterScriptHandlers(typeof(StoryCoopSyncClient));
 #endif
             bool skipRestore = _skipPartnerRestoreOnStop;
 
@@ -416,52 +406,15 @@ namespace StoryCoopSync
 
         private string BoostRageCoopEntityLimits(int pedLimit, int vehLimit, bool forceSet = false)
         {
-            try
-            {
-                Assembly asm = typeof(SyncedPed).Assembly;
-                Type mainType = asm.GetType("RageCoop.Client.Main");
-                if (mainType == null) return "noMain";
-                FieldInfo sf = mainType.GetField("Settings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-                if (sf == null) sf = mainType.GetField("Settings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (sf == null) return "noSettingsField";
-                object settings = sf.GetValue(null);
-                if (settings == null) return "nullSettings";
-
-                Type st = settings.GetType();
-                PropertyInfo pPed = st.GetProperty("WorldPedSoftLimit", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                PropertyInfo pVeh = st.GetProperty("WorldVehicleSoftLimit", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-                int oldP = pPed != null ? (int)pPed.GetValue(settings, null) : -1;
-                int oldV = pVeh != null ? (int)pVeh.GetValue(settings, null) : -1;
-
-                if (pPed != null && (forceSet || oldP < pedLimit)) pPed.SetValue(settings, pedLimit, null);
-                if (pVeh != null && (forceSet || oldV < vehLimit)) pVeh.SetValue(settings, vehLimit, null);
-
-                int newP = pPed != null ? (int)pPed.GetValue(settings, null) : -1;
-                int newV = pVeh != null ? (int)pVeh.GetValue(settings, null) : -1;
-                return string.Format(CultureInfo.InvariantCulture, "ped({0}->{1}) veh({2}->{3})", oldP, newP, oldV, newV);
-            }
-            catch (Exception ex)
-            {
-                return "ERR:" + ex.Message;
-            }
+            return RageCoopBridge.BoostEntityLimits(pedLimit, vehLimit, forceSet);
         }
 
         private void InitEntityPoolReflection()
         {
-            try
-            {
-                Type poolType = typeof(SyncedPed).Assembly.GetType("RageCoop.Client.EntityPool");
-                if (poolType != null)
-                {
-                    BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-                    _getPedByHandle = poolType.GetMethod("GetPedByHandle", flags, null, new Type[] { typeof(int) }, null);
-                    _getVehicleByHandle = poolType.GetMethod("GetVehicleByHandle", flags, null, new Type[] { typeof(int) }, null);
-                    _pedsByIdField = poolType.GetField("PedsByID", flags);
-                    _vehsByIdField = poolType.GetField("VehiclesByID", flags);
-                }
-            }
-            catch { }
+            _getPedByHandle = RageCoopBridge.GetPedByHandle;
+            _getVehicleByHandle = RageCoopBridge.GetVehicleByHandle;
+            _pedsByIdField = RageCoopBridge.PedsByIdField;
+            _vehsByIdField = RageCoopBridge.VehsByIdField;
         }
 
         private void SendTelemetry(string msg)
@@ -473,7 +426,7 @@ namespace StoryCoopSync
                     API.SendCustomEvent(EVT_DEBUG_LOG, msg);
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L429", coopEx); }
         }
 
         // High-signal live incident telemetry (visible immediately on server console even when DebugTelemetry=false)
@@ -494,7 +447,7 @@ namespace StoryCoopSync
                 SendTelemetry(line);
                 API.SendCustomEvent(EVT_COOP_CMD, line);
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L450", coopEx); }
         }
 
         private void SendPeriodicTelemetry()
@@ -601,7 +554,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L557", coopEx); }
         }
 
         private bool IsRemoteSyncedPed(int handle)
@@ -613,7 +566,7 @@ namespace StoryCoopSync
                     SyncedPed sp = _getPedByHandle.Invoke(null, new object[] { handle }) as SyncedPed;
                     if (sp != null) return !sp.IsLocal;
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L569", coopEx); }
             }
             return false;
         }
@@ -627,7 +580,7 @@ namespace StoryCoopSync
                     SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { handle }) as SyncedVehicle;
                     if (sv != null) return !sv.IsLocal;
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L583", coopEx); }
             }
             return false;
         }
@@ -688,7 +641,7 @@ namespace StoryCoopSync
                     Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
                     Function.Call(Hash.SET_MAX_WANTED_LEVEL, 5);
                     Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, false);
-                    try { API.Config.EnableAutoRespawn = true; } catch { }
+                    try { API.Config.EnableAutoRespawn = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L644", coopEx); }
 
                     // Clean up any Buddy-side state
                     if (_protectedForHostCutscene)
@@ -767,7 +720,7 @@ namespace StoryCoopSync
                     // CRITICAL FIX: Override RAGECOOP's 30/2=15 ped and 20/2=10 vehicle caps on Buddy!
                     string limRes = BoostRageCoopEntityLimits(240, 120, roleChanged);
                     SuppressLocalMissionTriggers();
-                    try { API.Config.EnableAutoRespawn = false; } catch { }
+                    try { API.Config.EnableAutoRespawn = false; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L723", coopEx); }
                     Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, true);
                     Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, false);
                     Function.Call(Hash.SET_CREATE_RANDOM_COPS, false);
@@ -839,7 +792,7 @@ namespace StoryCoopSync
                 }
                 if (API.Logger != null) API.Logger.Warning("[StoryCoopSync] Could not auto-discover dialogue_handler global base");
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L795", coopEx); }
         }
 
         private static int ReadGlobalInt(int index)
@@ -1210,7 +1163,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1166", coopEx); }
         }
 
         private void HideSyncedEntitiesDuringCutscene()
@@ -1321,7 +1274,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1277", coopEx); }
         }
 
         private void RestoreHiddenCutsceneEntities()
@@ -1363,7 +1316,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1319", coopEx); }
             }
 
             // Build list of nearby local Host mission vehicles so we apply pairwise no-collision BEFORE restoring world collision
@@ -1389,7 +1342,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1345", coopEx); }
             }
 
             for (int i = 0; i < _hiddenForCutscene.Count; i++)
@@ -1402,7 +1355,7 @@ namespace StoryCoopSync
                         _hiddenForCutscene[i].IsVisible = true;
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1358", coopEx); }
             }
             for (int i = 0; i < _collisionDisabledCutsceneVehs.Count; i++)
             {
@@ -1432,7 +1385,7 @@ namespace StoryCoopSync
                         Function.Call(Hash.SET_ENTITY_COLLISION, cv.Handle, true, true);
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1388", coopEx); }
             }
             _collisionDisabledCutsceneVehs.Clear();
             _hiddenForCutscene.Clear();
@@ -1442,7 +1395,7 @@ namespace StoryCoopSync
                 Ped me = Game.Player.Character;
                 if (me != null && me.Exists()) me.IsVisible = true;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1398", coopEx); }
         }
 
         private void OnCutsceneStartReceived(CustomEventReceivedArgs e)
@@ -1500,7 +1453,7 @@ namespace StoryCoopSync
                             vehSyncId = sv.ID;
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1456", coopEx); }
                 }
             }
         }
@@ -1518,7 +1471,7 @@ namespace StoryCoopSync
                 int chute = Function.Call<int>(Hash.GET_PED_PARACHUTE_STATE, p.Handle);
                 if (chute > 0) return true;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1474", coopEx); }
             return false;
         }
 
@@ -1737,7 +1690,7 @@ namespace StoryCoopSync
                 _delVehsCount++;
                 SendDiag("BUDDY_KILL_DUP", "id=" + syncId + " m=0x" + v.Model.Hash.ToString("X"), 0.5);
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1693", coopEx); }
         }
 
         private void OnCutsceneStopReceived(CustomEventReceivedArgs e)
@@ -1833,7 +1786,7 @@ namespace StoryCoopSync
                     Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1789", coopEx); }
         }
 
         private void PerformSmoothRegroupWarp()
@@ -1877,7 +1830,7 @@ namespace StoryCoopSync
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L1833", coopEx); }
                 }
                 if (hostVeh == null && hostPed != null && hostPed.Exists() && hostPed.IsInVehicle() &&
                     hostPed.CurrentVehicle != null && hostPed.CurrentVehicle.Exists())
@@ -2266,7 +2219,7 @@ namespace StoryCoopSync
                             BeginSmoothRegroup(hostPos, false, 0, -1, "cutscene_fallback");
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L2222", coopEx); }
                 }
             }
         }
@@ -2657,7 +2610,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L2613", coopEx); }
 
             // CRITICAL: 0 = Companion (NOT 2 = Like!), so teammates in PLAYER's group (Prologue Trevor/Brad, etc.)
             // treat Co-op Partners as full squadmates and NEVER shoot them!
@@ -2815,7 +2768,7 @@ namespace StoryCoopSync
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L2771", coopEx); }
                 }
 
                 Ped[] peds = World.GetNearbyPeds(me, 220f);
@@ -2877,7 +2830,7 @@ namespace StoryCoopSync
                                 SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
                                 if (sv != null && (_hostOriginatedVehIds.Contains(sv.ID) || sv.ID == _buddyMyWingmanSyncId)) continue;
                             }
-                            catch { }
+                            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L2833", coopEx); }
                         }
 
                         Ped drv = v.Driver;
@@ -2923,7 +2876,7 @@ namespace StoryCoopSync
                                 }
                             }
                         }
-                        catch { }
+                        catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L2879", coopEx); }
                     }
                 }
             }
@@ -3102,7 +3055,7 @@ namespace StoryCoopSync
                         Ped[] allOcc = rv.Occupants;
                         if (allOcc != null && allOcc.Length > 0) hasAnyOccupant = true;
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3058", coopEx); }
 
                     float rvNoCol = GetVehicleNoColRadius(rv);
                     float rvDup = (rv.IsPlane || rv.IsHelicopter) ? 14.0f : 2.0f;
@@ -3172,7 +3125,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3128", coopEx); }
         }
 
         // ============================================================
@@ -3379,7 +3332,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3335", coopEx); }
         }
 
         private static string GetSafeLocationLabel(Vector3 pos)
@@ -3393,7 +3346,7 @@ namespace StoryCoopSync
                     return zone.Trim();
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3349", coopEx); }
             try
             {
                 string street = World.GetStreetName(pos);
@@ -3402,7 +3355,7 @@ namespace StoryCoopSync
                     return street.Trim();
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3358", coopEx); }
             return "";
         }
 
@@ -3795,7 +3748,7 @@ namespace StoryCoopSync
                     if (hp != null && hp.Exists()) return hp;
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3751", coopEx); }
             return null;
         }
 
@@ -3831,7 +3784,7 @@ namespace StoryCoopSync
                                         return directSp.MainPed;
                                 }
                             }
-                            catch { }
+                            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3787", coopEx); }
                         }
 
                         // 2. Scan live SyncedPeds in EntityPool for IsPlayer / matching OwnerID / closest to netPos
@@ -3847,13 +3800,13 @@ namespace StoryCoopSync
                             bool isPlayerPed = false;
                             if (_spIsPlayerProp != null)
                             {
-                                try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch { }
+                                try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3803", coopEx); }
                             }
 
                             int ownerId = 0;
                             if (_spOwnerIdProp != null)
                             {
-                                try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch { }
+                                try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3809", coopEx); }
                             }
                             if (ownerId == 0 && _spPlayerProp != null)
                             {
@@ -3862,7 +3815,7 @@ namespace StoryCoopSync
                                     RageCoop.Client.Player spPl = _spPlayerProp.GetValue(sp, null) as RageCoop.Client.Player;
                                     if (spPl != null) ownerId = spPl.ID;
                                 }
-                                catch { }
+                                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3818", coopEx); }
                             }
 
                             float d = hasNetPos ? sp.MainPed.Position.DistanceTo(netPos) : 0f;
@@ -3895,7 +3848,7 @@ namespace StoryCoopSync
                     bool charIsPlayer = true;
                     if (_spIsPlayerProp != null)
                     {
-                        try { charIsPlayer = (bool)_spIsPlayerProp.GetValue(pl.Character, null); } catch { }
+                        try { charIsPlayer = (bool)_spIsPlayerProp.GetValue(pl.Character, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3851", coopEx); }
                     }
                     if (charIsPlayer && (!hasNetPos || pl.Character.MainPed.Position.DistanceTo(netPos) < 35f))
                     {
@@ -3903,7 +3856,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3859", coopEx); }
             return null;
         }
 
@@ -4025,7 +3978,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.L3981", coopEx); }
 
             if (!found)
             {

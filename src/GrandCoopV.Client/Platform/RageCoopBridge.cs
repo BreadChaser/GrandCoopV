@@ -1,0 +1,302 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using GTA.UI;
+using RageCoop.Client;
+using RageCoop.Client.Scripting;
+
+namespace StoryCoopSync
+{
+    // Single platform boundary for all non-public RAGECOOP-V interop.
+    // All members are resolved once and verified at startup so upstream updates report missing symbols cleanly.
+    internal static class RageCoopBridge
+    {
+        private static bool _initialized;
+
+        public static MethodInfo GetPedByHandle { get; private set; }
+        public static MethodInfo GetVehicleByHandle { get; private set; }
+        public static FieldInfo PedsByIdField { get; private set; }
+        public static FieldInfo VehsByIdField { get; private set; }
+
+        public static FieldInfo MainTickedField { get; private set; }
+        public static FieldInfo MainSettingsField { get; private set; }
+        public static MethodInfo NetSendVehicleMethod { get; private set; }
+        public static MethodInfo NetSendPedMethod { get; private set; }
+
+        public static PropertyInfo SvPosProp { get; private set; }
+        public static PropertyInfo SvVelProp { get; private set; }
+        public static PropertyInfo SvQuatProp { get; private set; }
+        public static PropertyInfo SvIsReadyProp { get; private set; }
+        public static PropertyInfo SvRotVelProp { get; private set; }
+        public static PropertyInfo SvFlagsProp { get; private set; }
+        public static FieldInfo SvIsAircraftField { get; private set; }
+        public static Type VehFlagsEnumType { get; private set; }
+
+        public static FieldInfo SpWeaponObjField { get; private set; }
+        public static FieldInfo SpLastWeaponCompField { get; private set; }
+        public static PropertyInfo SpWeaponCompProp { get; private set; }
+        public static PropertyInfo SpCurWeaponHashProp { get; private set; }
+        public static PropertyInfo SpSpeedProp { get; private set; }
+        public static PropertyInfo SpIsPlayerProp { get; private set; }
+        public static PropertyInfo SpOwnerIdProp { get; private set; }
+        public static PropertyInfo SpPlayerProp { get; private set; }
+        public static PropertyInfo SpIsRagdollProp { get; private set; }
+        public static PropertyInfo SpCurrentVehProp { get; private set; }
+        public static PropertyInfo SpSeatProp { get; private set; }
+        public static PropertyInfo SpIsParaFreeFallProp { get; private set; }
+        public static PropertyInfo SpIsParaOpenProp { get; private set; }
+        public static PropertyInfo SpIsOnLadderProp { get; private set; }
+        public static PropertyInfo PlPedIdProp { get; private set; }
+
+        private static PropertyInfo _settingsPedLimitProp;
+        private static PropertyInfo _settingsVehLimitProp;
+        private static PropertyInfo _settingsShowNameTagProp;
+        private static PropertyInfo _apiConfigShowNameTagProp;
+        private static PropertyInfo _playerDisplayNameTagProp;
+        private static PropertyInfo _syncedPedDisplayNameTagProp;
+        private static FieldInfo _syncedPedShowNameTagField;
+
+        public static List<string> InitializeAndVerify()
+        {
+            var missing = new List<string>();
+            if (_initialized) return missing;
+            _initialized = true;
+
+            try
+            {
+                Assembly asm = typeof(SyncedPed).Assembly;
+                BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                BindingFlags statFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+                Type poolType = asm.GetType("RageCoop.Client.EntityPool");
+                if (poolType != null)
+                {
+                    GetPedByHandle = poolType.GetMethod("GetPedByHandle", statFlags, null, new Type[] { typeof(int) }, null);
+                    GetVehicleByHandle = poolType.GetMethod("GetVehicleByHandle", statFlags, null, new Type[] { typeof(int) }, null);
+                    PedsByIdField = poolType.GetField("PedsByID", statFlags);
+                    VehsByIdField = poolType.GetField("VehiclesByID", statFlags);
+                }
+
+                Type mainType = asm.GetType("RageCoop.Client.Main");
+                if (mainType != null)
+                {
+                    MainTickedField = mainType.GetField("Ticked", statFlags);
+                    MainSettingsField = mainType.GetField("Settings", statFlags | BindingFlags.DeclaredOnly)
+                                     ?? mainType.GetField("Settings", statFlags);
+                    object settings = MainSettingsField?.GetValue(null);
+                    if (settings != null)
+                    {
+                        Type st = settings.GetType();
+                        _settingsPedLimitProp = st.GetProperty("WorldPedSoftLimit", instFlags);
+                        _settingsVehLimitProp = st.GetProperty("WorldVehicleSoftLimit", instFlags);
+                        _settingsShowNameTagProp = st.GetProperty("ShowPlayerNameTag", instFlags);
+                    }
+                }
+
+                Type cfgType = typeof(API.Config);
+                _apiConfigShowNameTagProp = cfgType.GetProperty("ShowPlayerNameTag", statFlags)
+                                         ?? cfgType.GetProperty("DisplayNameTag", statFlags);
+
+                Type netType = asm.GetType("RageCoop.Client.Networking");
+                if (netType != null)
+                {
+                    NetSendVehicleMethod = netType.GetMethod("SendVehicle", statFlags, null, new Type[] { typeof(SyncedVehicle), typeof(bool) }, null);
+                    NetSendPedMethod = netType.GetMethod("SendPed", statFlags, null, new Type[] { typeof(SyncedPed), typeof(bool) }, null);
+                }
+
+                Type seType = typeof(SyncedEntity);
+                SvPosProp = seType.GetProperty("Position", instFlags);
+                SvVelProp = seType.GetProperty("Velocity", instFlags);
+                SvQuatProp = seType.GetProperty("Quaternion", instFlags);
+                SvIsReadyProp = seType.GetProperty("IsReady", instFlags);
+
+                Type svType = typeof(SyncedVehicle);
+                SvRotVelProp = svType.GetProperty("RotationVelocity", instFlags);
+                SvFlagsProp = svType.GetProperty("Flags", instFlags);
+                SvIsAircraftField = svType.GetField("IsAircraft", instFlags);
+                if (SvFlagsProp != null) VehFlagsEnumType = SvFlagsProp.PropertyType;
+
+                Type spType = typeof(SyncedPed);
+                SpWeaponObjField = spType.GetField("_weaponObj", instFlags);
+                SpLastWeaponCompField = spType.GetField("_lastWeaponComponents", instFlags);
+                SpWeaponCompProp = spType.GetProperty("WeaponComponents", instFlags);
+                SpCurWeaponHashProp = spType.GetProperty("CurrentWeaponHash", instFlags);
+                SpSpeedProp = spType.GetProperty("Speed", instFlags);
+                SpIsPlayerProp = spType.GetProperty("IsPlayer", instFlags) ?? seType.GetProperty("IsPlayer", instFlags);
+                SpOwnerIdProp = spType.GetProperty("OwnerID", instFlags) ?? seType.GetProperty("OwnerID", instFlags);
+                SpPlayerProp = spType.GetProperty("Player", instFlags) ?? spType.GetProperty("Owner", instFlags) ?? seType.GetProperty("Owner", instFlags);
+                SpIsRagdollProp = spType.GetProperty("IsRagdoll", instFlags);
+                SpCurrentVehProp = spType.GetProperty("CurrentVehicle", instFlags);
+                SpSeatProp = spType.GetProperty("Seat", instFlags);
+                SpIsParaFreeFallProp = spType.GetProperty("IsInParachuteFreeFall", instFlags);
+                SpIsParaOpenProp = spType.GetProperty("IsParachuteOpen", instFlags);
+                SpIsOnLadderProp = spType.GetProperty("IsOnLadder", instFlags);
+                _syncedPedDisplayNameTagProp = spType.GetProperty("DisplayNameTag", instFlags);
+                _syncedPedShowNameTagField = spType.GetField("_showNametag", instFlags);
+
+                Type plType = typeof(RageCoop.Client.Player);
+                PlPedIdProp = plType.GetProperty("PedID", instFlags);
+                _playerDisplayNameTagProp = plType.GetProperty("DisplayNameTag", instFlags);
+
+                if (PedsByIdField == null) missing.Add("EntityPool.PedsByID");
+                if (VehsByIdField == null) missing.Add("EntityPool.VehiclesByID");
+                if (GetPedByHandle == null) missing.Add("EntityPool.GetPedByHandle");
+                if (GetVehicleByHandle == null) missing.Add("EntityPool.GetVehicleByHandle");
+                if (MainSettingsField == null) missing.Add("Main.Settings");
+
+                if (missing.Count > 0)
+                {
+                    string summary = string.Join(", ", missing);
+                    CoopLog.Warning("RAGECOOP bridge missing member(s): " + summary);
+                    Notification.PostTicker("~y~Grand Coop V:~w~ RAGECOOP compatibility notice (missing: " + summary + ")", false);
+                }
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.Init", ex);
+            }
+
+            return missing;
+        }
+
+        public static string BoostEntityLimits(int pedLimit, int vehLimit, bool forceSet)
+        {
+            try
+            {
+                object settings = MainSettingsField?.GetValue(null);
+                if (settings == null) return "nullSettings";
+
+                int oldP = _settingsPedLimitProp != null ? (int)_settingsPedLimitProp.GetValue(settings, null) : -1;
+                int oldV = _settingsVehLimitProp != null ? (int)_settingsVehLimitProp.GetValue(settings, null) : -1;
+
+                if (_settingsPedLimitProp != null && (forceSet || oldP < pedLimit))
+                    _settingsPedLimitProp.SetValue(settings, pedLimit, null);
+                if (_settingsVehLimitProp != null && (forceSet || oldV < vehLimit))
+                    _settingsVehLimitProp.SetValue(settings, vehLimit, null);
+
+                int newP = _settingsPedLimitProp != null ? (int)_settingsPedLimitProp.GetValue(settings, null) : -1;
+                int newV = _settingsVehLimitProp != null ? (int)_settingsVehLimitProp.GetValue(settings, null) : -1;
+                return string.Format(CultureInfo.InvariantCulture, "ped({0}->{1}) veh({2}->{3})", oldP, newP, oldV, newV);
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.BoostLimits", ex);
+                return "ERR:" + ex.Message;
+            }
+        }
+
+        public static void SetPlayerNameTagsVisible(bool visible, ref bool savedShowNameTag)
+        {
+            try
+            {
+                object settings = MainSettingsField?.GetValue(null);
+                if (settings != null && _settingsShowNameTagProp != null && _settingsShowNameTagProp.CanWrite)
+                {
+                    if (!visible)
+                    {
+                        object cur = _settingsShowNameTagProp.GetValue(settings, null);
+                        savedShowNameTag = (cur is bool) ? (bool)cur : true;
+                        _settingsShowNameTagProp.SetValue(settings, false, null);
+                    }
+                    else
+                    {
+                        _settingsShowNameTagProp.SetValue(settings, savedShowNameTag, null);
+                    }
+                }
+
+                if (_apiConfigShowNameTagProp != null && _apiConfigShowNameTagProp.CanWrite)
+                {
+                    _apiConfigShowNameTagProp.SetValue(null, visible ? savedShowNameTag : false, null);
+                }
+
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null)
+                {
+                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                    {
+                        RageCoop.Client.Player pl = kv.Value;
+                        if (pl == null) continue;
+                        if (_playerDisplayNameTagProp != null && _playerDisplayNameTagProp.CanWrite)
+                            _playerDisplayNameTagProp.SetValue(pl, visible, null);
+
+                        if (pl.Character != null)
+                        {
+                            if (_syncedPedDisplayNameTagProp != null && _syncedPedDisplayNameTagProp.CanWrite)
+                                _syncedPedDisplayNameTagProp.SetValue(pl.Character, visible, null);
+                            if (_syncedPedShowNameTagField != null)
+                                _syncedPedShowNameTagField.SetValue(pl.Character, visible);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.NameTags", ex);
+            }
+        }
+
+#if GRANDCOOP_DEVTOOLS
+        public static void SetScriptCurrentResource(ClientScript script, ClientResource res)
+        {
+            if (script == null || res == null) return;
+            try
+            {
+                PropertyInfo curResProp = typeof(ClientScript).GetProperty(
+                    "CurrentResource",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                curResProp?.SetValue(script, res, null);
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.SetResource", ex);
+            }
+        }
+
+        public static void UnregisterScriptHandlers(Type scriptType)
+        {
+            if (scriptType == null) return;
+            try
+            {
+                FieldInfo fi = typeof(API).GetField(
+                    "CustomEventHandlers",
+                    BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                if (fi == null) return;
+
+                Dictionary<int, List<Action<CustomEventReceivedArgs>>> dict =
+                    fi.GetValue(null) as Dictionary<int, List<Action<CustomEventReceivedArgs>>>;
+                if (dict == null) return;
+
+                lock (dict)
+                {
+                    List<int> keys = new List<int>(dict.Keys);
+                    for (int i = 0; i < keys.Count; i++)
+                    {
+                        if (!dict.TryGetValue(keys[i], out List<Action<CustomEventReceivedArgs>> list) || list == null)
+                            continue;
+
+                        var filtered = new List<Action<CustomEventReceivedArgs>>(list.Count);
+                        bool removedAny = false;
+                        for (int j = 0; j < list.Count; j++)
+                        {
+                            Action<CustomEventReceivedArgs> h = list[j];
+                            if (h != null && h.Method != null && h.Method.DeclaringType == scriptType)
+                            {
+                                removedAny = true;
+                                continue;
+                            }
+                            filtered.Add(h);
+                        }
+
+                        if (removedAny) dict[keys[i]] = filtered;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.UnregisterHandlers", ex);
+            }
+        }
+#endif
+    }
+}

@@ -127,60 +127,32 @@ namespace StoryCoopSync
 
         private void InitSyncStabilizerReflection()
         {
-            try
-            {
-                Assembly asm = typeof(SyncedPed).Assembly;
-                BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                BindingFlags statFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-
-                Type mainType = asm.GetType("RageCoop.Client.Main");
-                if (mainType != null)
-                {
-                    _mainTickedField = mainType.GetField("Ticked", statFlags);
-                }
-
-                Type netType = asm.GetType("RageCoop.Client.Networking");
-                if (netType != null)
-                {
-                    _netSendVehicleMethod = netType.GetMethod("SendVehicle", statFlags, null, new Type[] { typeof(SyncedVehicle), typeof(bool) }, null);
-                    _netSendPedMethod = netType.GetMethod("SendPed", statFlags, null, new Type[] { typeof(SyncedPed), typeof(bool) }, null);
-                }
-
-                Type seType = typeof(SyncedEntity);
-                _svPosProp = seType.GetProperty("Position", instFlags);
-                _svVelProp = seType.GetProperty("Velocity", instFlags);
-                _svQuatProp = seType.GetProperty("Quaternion", instFlags);
-                _svIsReadyProp = seType.GetProperty("IsReady", instFlags);
-
-                Type svType = typeof(SyncedVehicle);
-                _svRotVelProp = svType.GetProperty("RotationVelocity", instFlags);
-                _svFlagsProp = svType.GetProperty("Flags", instFlags);
-                _svIsAircraftField = svType.GetField("IsAircraft", instFlags);
-                if (_svFlagsProp != null)
-                {
-                    _vehFlagsEnumType = _svFlagsProp.PropertyType;
-                }
-
-                Type spType = typeof(SyncedPed);
-                _spWeaponObjField = spType.GetField("_weaponObj", instFlags);
-                _spLastWeaponCompField = spType.GetField("_lastWeaponComponents", instFlags);
-                _spWeaponCompProp = spType.GetProperty("WeaponComponents", instFlags);
-                _spCurWeaponHashProp = spType.GetProperty("CurrentWeaponHash", instFlags);
-                _spSpeedProp = spType.GetProperty("Speed", instFlags);
-                _spIsPlayerProp = spType.GetProperty("IsPlayer", instFlags) ?? seType.GetProperty("IsPlayer", instFlags);
-                _spOwnerIdProp = spType.GetProperty("OwnerID", instFlags) ?? seType.GetProperty("OwnerID", instFlags);
-                _spPlayerProp = spType.GetProperty("Player", instFlags) ?? spType.GetProperty("Owner", instFlags) ?? seType.GetProperty("Owner", instFlags);
-                _spIsRagdollProp = spType.GetProperty("IsRagdoll", instFlags);
-                _spCurrentVehProp = spType.GetProperty("CurrentVehicle", instFlags);
-                _spSeatProp = spType.GetProperty("Seat", instFlags);
-                _spIsParaFreeFallProp = spType.GetProperty("IsInParachuteFreeFall", instFlags);
-                _spIsParaOpenProp = spType.GetProperty("IsParachuteOpen", instFlags);
-                _spIsOnLadderProp = spType.GetProperty("IsOnLadder", instFlags);
-
-                Type plType = typeof(RageCoop.Client.Player);
-                _plPedIdProp = plType.GetProperty("PedID", instFlags);
-            }
-            catch { }
+            _mainTickedField = RageCoopBridge.MainTickedField;
+            _netSendVehicleMethod = RageCoopBridge.NetSendVehicleMethod;
+            _netSendPedMethod = RageCoopBridge.NetSendPedMethod;
+            _svPosProp = RageCoopBridge.SvPosProp;
+            _svVelProp = RageCoopBridge.SvVelProp;
+            _svQuatProp = RageCoopBridge.SvQuatProp;
+            _svIsReadyProp = RageCoopBridge.SvIsReadyProp;
+            _svRotVelProp = RageCoopBridge.SvRotVelProp;
+            _svFlagsProp = RageCoopBridge.SvFlagsProp;
+            _svIsAircraftField = RageCoopBridge.SvIsAircraftField;
+            _vehFlagsEnumType = RageCoopBridge.VehFlagsEnumType;
+            _spWeaponObjField = RageCoopBridge.SpWeaponObjField;
+            _spLastWeaponCompField = RageCoopBridge.SpLastWeaponCompField;
+            _spWeaponCompProp = RageCoopBridge.SpWeaponCompProp;
+            _spCurWeaponHashProp = RageCoopBridge.SpCurWeaponHashProp;
+            _spSpeedProp = RageCoopBridge.SpSpeedProp;
+            _spIsPlayerProp = RageCoopBridge.SpIsPlayerProp;
+            _spOwnerIdProp = RageCoopBridge.SpOwnerIdProp;
+            _spPlayerProp = RageCoopBridge.SpPlayerProp;
+            _spIsRagdollProp = RageCoopBridge.SpIsRagdollProp;
+            _spCurrentVehProp = RageCoopBridge.SpCurrentVehProp;
+            _spSeatProp = RageCoopBridge.SpSeatProp;
+            _spIsParaFreeFallProp = RageCoopBridge.SpIsParaFreeFallProp;
+            _spIsParaOpenProp = RageCoopBridge.SpIsParaOpenProp;
+            _spIsOnLadderProp = RageCoopBridge.SpIsOnLadderProp;
+            _plPedIdProp = RageCoopBridge.PlPedIdProp;
         }
 
         private void CleanupSyncStabilizer()
@@ -204,7 +176,7 @@ namespace StoryCoopSync
                 object val = _mainTickedField.GetValue(null);
                 if (val is ulong) return (ulong)val;
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L179", coopEx); }
             return 0UL;
         }
 
@@ -219,7 +191,7 @@ namespace StoryCoopSync
                     _netSendVehicleMethod.Invoke(null, new object[] { sv, true });
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L194", coopEx); }
         }
 
         private void ForceSendPedFullSyncNow(SyncedPed sp)
@@ -233,7 +205,7 @@ namespace StoryCoopSync
                     _netSendPedMethod.Invoke(null, new object[] { sp, true });
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L208", coopEx); }
         }
 
         // ============================================================
@@ -279,7 +251,7 @@ namespace StoryCoopSync
                             _markedPersistentVehHandles.Add(myCurVehHandle);
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L254", coopEx); }
                 }
             }
             if (meValid && me.LastVehicle != null && me.LastVehicle.Exists())
@@ -314,7 +286,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L289", coopEx); }
 
             ulong ticked = GetRageCoopTicked();
             DateTime now = DateTime.UtcNow;
@@ -381,7 +353,7 @@ namespace StoryCoopSync
                                         "id={0} m=0x{1:X} air={2} stray=1 tot={3}",
                                         dropId, dropModel, isAir ? 1 : 0, _buddyHijackDropsCount), 1.0);
                                 }
-                                catch { }
+                                catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L356", coopEx); }
                                 continue;
                             }
                         }
@@ -398,7 +370,7 @@ namespace StoryCoopSync
                                     _markedPersistentVehHandles.Add(v.Handle);
                                 }
                             }
-                            catch { }
+                            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L373", coopEx); }
                         }
                     }
                     continue;
@@ -432,7 +404,7 @@ namespace StoryCoopSync
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L407", coopEx); }
                 }
 
                 // 1. ANTI-DESPAWN PERSISTENCE:
@@ -450,7 +422,7 @@ namespace StoryCoopSync
                             _markedPersistentVehHandles.Add(v.Handle);
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L425", coopEx); }
                 }
 
                 // 1b. REMOTE HEALTH / FALSE-FIRE GUARD:
@@ -488,7 +460,7 @@ namespace StoryCoopSync
                             Function.Call(Hash.SET_ENTITY_PROOFS, v.Handle, false, false, false, false, false, false, false, false);
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L463", coopEx); }
                 }
 
                 // 2. ANTI-DESPAWN HIGH-FPS OUT-OF-SYNC PROTECTION:
@@ -513,7 +485,7 @@ namespace StoryCoopSync
                     {
                         if (!(bool)_svIsReadyProp.GetValue(sv, null)) continue;
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L488", coopEx); }
                 }
 
                 // 3. SURGICAL ANTI-FLYING GUARD (ONLY INTERVENES ON EXPLOSIVE SPIKES!):
@@ -563,7 +535,7 @@ namespace StoryCoopSync
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L538", coopEx); }
                 }
 
                 // 4. ANTI-FLICKER HEADLIGHTS & BRAKE LIGHTS:
@@ -626,7 +598,7 @@ namespace StoryCoopSync
                             Function.Call(Hash.SET_VEHICLE_BRAKE_LIGHTS, v.Handle, true);
                         }
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L601", coopEx); }
                 }
             }
 
@@ -740,7 +712,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L715", coopEx); }
             }
         }
 
@@ -780,7 +752,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L755", coopEx); }
             return 0;
         }
 
@@ -822,7 +794,7 @@ namespace StoryCoopSync
                         API.SendCustomEvent(EVT_COOP_CMD, "BIKE_SEAT_SYNC", API.LocalPlayerID, vehSyncId, seatIdx, onBike);
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L797", coopEx); }
             }
 
             if (_pedsByIdField == null) return;
@@ -835,7 +807,7 @@ namespace StoryCoopSync
             if (_vehsByIdField != null)
             {
                 try { dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>; }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L810", coopEx); }
             }
 
             List<SyncedPed> peds;
@@ -850,7 +822,7 @@ namespace StoryCoopSync
                 bool isPlayerPed = false;
                 if (_spIsPlayerProp != null)
                 {
-                    try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch { }
+                    try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L825", coopEx); }
                 }
                 if (!isPlayerPed) continue;
 
@@ -858,7 +830,7 @@ namespace StoryCoopSync
                 int ownerId = 0;
                 if (_spOwnerIdProp != null)
                 {
-                    try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch { }
+                    try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L833", coopEx); }
                 }
                 if (ownerId == 0 && _spPlayerProp != null)
                 {
@@ -867,7 +839,7 @@ namespace StoryCoopSync
                         RageCoop.Client.Player spPl = _spPlayerProp.GetValue(sp, null) as RageCoop.Client.Player;
                         if (spPl != null) ownerId = spPl.ID;
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L842", coopEx); }
                 }
 
                 try
@@ -888,15 +860,15 @@ namespace StoryCoopSync
                             Vehicle bike = sv.MainVehicle;
                             if (_spSpeedProp != null)
                             {
-                                try { _spSpeedProp.SetValue(sp, (byte)4, null); } catch { }
+                                try { _spSpeedProp.SetValue(sp, (byte)4, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L863", coopEx); }
                             }
                             if (_spCurrentVehProp != null)
                             {
-                                try { _spCurrentVehProp.SetValue(sp, sv, null); } catch { }
+                                try { _spCurrentVehProp.SetValue(sp, sv, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L867", coopEx); }
                             }
                             if (_spSeatProp != null)
                             {
-                                try { _spSeatProp.SetValue(sp, (VehicleSeat)bst.Seat, null); } catch { }
+                                try { _spSeatProp.SetValue(sp, (VehicleSeat)bst.Seat, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L871", coopEx); }
                             }
                             if (!p.IsDead && (!p.IsInVehicle() || p.CurrentVehicle == null || p.CurrentVehicle.Handle != bike.Handle))
                             {
@@ -909,7 +881,7 @@ namespace StoryCoopSync
                     bool syncRagdoll = false;
                     if (_spIsRagdollProp != null)
                     {
-                        try { syncRagdoll = (bool)_spIsRagdollProp.GetValue(sp, null); } catch { }
+                        try { syncRagdoll = (bool)_spIsRagdollProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L884", coopEx); }
                     }
 
                     if (!p.IsDead && !syncRagdoll)
@@ -928,15 +900,15 @@ namespace StoryCoopSync
                     bool isParaOrLadder = false;
                     if (_spIsParaFreeFallProp != null)
                     {
-                        try { if ((bool)_spIsParaFreeFallProp.GetValue(sp, null)) isParaOrLadder = true; } catch { }
+                        try { if ((bool)_spIsParaFreeFallProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L903", coopEx); }
                     }
                     if (!isParaOrLadder && _spIsParaOpenProp != null)
                     {
-                        try { if ((bool)_spIsParaOpenProp.GetValue(sp, null)) isParaOrLadder = true; } catch { }
+                        try { if ((bool)_spIsParaOpenProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L907", coopEx); }
                     }
                     if (!isParaOrLadder && _spIsOnLadderProp != null)
                     {
-                        try { if ((bool)_spIsOnLadderProp.GetValue(sp, null)) isParaOrLadder = true; } catch { }
+                        try { if ((bool)_spIsOnLadderProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L911", coopEx); }
                     }
 
                     if (!p.IsDead && !p.IsInVehicle() && !syncRagdoll && !isParaOrLadder &&
@@ -947,7 +919,7 @@ namespace StoryCoopSync
                         byte syncSpeed = 0;
                         if (_spSpeedProp != null)
                         {
-                            try { syncSpeed = Convert.ToByte(_spSpeedProp.GetValue(sp, null)); } catch { }
+                            try { syncSpeed = Convert.ToByte(_spSpeedProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L922", coopEx); }
                         }
 
                         if (syncPos.LengthSquared() > 1f)
@@ -986,7 +958,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L961", coopEx); }
             }
         }
 
@@ -1051,7 +1023,7 @@ namespace StoryCoopSync
                         if (sb != null) compsCsv = sb.ToString();
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1026", coopEx); }
 
                 string sig = (on ? "1" : "0") + "|" + curWep + "|" + tint + "|" + compsCsv;
                 bool periodicRefresh = (now - _lastWeaponBroadcastAt).TotalSeconds >= 6.0;
@@ -1117,7 +1089,7 @@ namespace StoryCoopSync
                     Function.Call(Hash.SET_FLASH_LIGHT_ACTIVE_HISTORY, h, loadout.FlashlightOn);
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1092", coopEx); }
         }
 
         private void OnFlashlightSyncReceived(CustomEventReceivedArgs e)
@@ -1205,7 +1177,7 @@ namespace StoryCoopSync
                 else
                     grip = "2h";
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1180", coopEx); }
             return "cover@idles@" + grip + "@" + (highCover ? "high" : "low") + "@_a";
         }
 
@@ -1273,7 +1245,7 @@ namespace StoryCoopSync
                                 Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -4.0f);
                             }
                         }
-                        catch { }
+                        catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1248", coopEx); }
                         st.PlayingAnim = false;
                     }
                     continue;
@@ -1291,7 +1263,7 @@ namespace StoryCoopSync
                                 Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -6.0f);
                             }
                         }
-                        catch { }
+                        catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1266", coopEx); }
                         st.PlayingAnim = false;
                     }
                     continue;
@@ -1309,7 +1281,7 @@ namespace StoryCoopSync
                     {
                         Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -6.0f);
                     }
-                    catch { }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1284", coopEx); }
                 }
 
                 if (!Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, rp.Handle, dict, clip, 3))
@@ -1328,28 +1300,13 @@ namespace StoryCoopSync
         // Compiled ONLY when GRANDCOOP_DEVTOOLS is defined; defaults OFF.
         // Uploads strictly to the server's bounded debug-snapshots folder (never writes into GTA V install).
         // ============================================================
-        private bool _allowDebugSnapshots = ReadPersistedAllowSnapshots();
+        private bool _allowDebugSnapshots = CoopSessionBus.AllowDebugSnapshots;
         private bool _shownSnapOptInHint = false;
         private DateTime _lastSnapshotAt = DateTime.MinValue;
 
-        private static bool ReadPersistedAllowSnapshots()
-        {
-            try
-            {
-                object v = AppDomain.CurrentDomain.GetData("StoryCoopSync_AllowDebugSnaps");
-                if (v is bool) return (bool)v;
-            }
-            catch (Exception ex)
-            {
-                API.Logger?.Warning("[GrandCoopV] ReadPersistedAllowSnapshots failed: " + ex.Message);
-            }
-            return false;
-        }
-
         private static void SavePersistedAllowSnapshots(bool allow)
         {
-            try { AppDomain.CurrentDomain.SetData("StoryCoopSync_AllowDebugSnaps", allow); }
-            catch (Exception ex) { API.Logger?.Warning("[GrandCoopV] SavePersistedAllowSnapshots failed: " + ex.Message); }
+            CoopSessionBus.AllowDebugSnapshots = allow;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1469,7 +1426,7 @@ namespace StoryCoopSync
                     }
                 }
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1429", coopEx); }
             return sb.ToString();
         }
 
@@ -1523,7 +1480,7 @@ namespace StoryCoopSync
             catch (Exception ex)
             {
                 stateText += "note=capture_err_" + ex.GetType().Name + "\n";
-                if (captured != null) { try { captured.Dispose(); } catch { } captured = null; }
+                if (captured != null) { try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1483", coopEx); } captured = null; }
             }
 
             // Encode downscaled JPEG & upload on background thread so GTA V never drops a frame!
@@ -1571,7 +1528,7 @@ namespace StoryCoopSync
                     }
                     finally
                     {
-                        try { captured.Dispose(); } catch { }
+                        try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("SyncStabilizer.L1531", coopEx); }
                     }
 
                     if (jpegBytes == null || jpegBytes.Length == 0)

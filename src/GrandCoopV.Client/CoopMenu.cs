@@ -322,7 +322,7 @@ namespace StoryCoopSync
             try
             {
                 int playerCount = 1;
-                try { if (API.Players != null) playerCount = Math.Max(1, API.Players.Count); } catch { }
+                try { if (API.Players != null) playerCount = Math.Max(1, API.Players.Count); } catch (Exception coopEx) { CoopLog.WarnThrottled("CoopMenu.L325", coopEx); }
                 string roleTag = _isHost ? "MISSION HOST" : "CO-OP PARTNER";
                 string statusSuffix = "";
                 if (_isHost)
@@ -416,11 +416,7 @@ namespace StoryCoopSync
             if (_menuPool != null) _menuPool.HideAll();
             try
             {
-                Action open = StoryCoopCharacterStudio.OpenStudioAction;
-                if (open == null)
-                {
-                    open = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_OpenAction") as Action;
-                }
+                Action open = CoopSessionBus.OpenStudio;
                 if (open != null)
                 {
                     open();
@@ -430,8 +426,9 @@ namespace StoryCoopSync
                     Notification.PostTicker("~y~Grand Coop V:~w~ Press ~g~F6~w~ to open the Online Character & Swag Studio!", false);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                CoopLog.WarnThrottled("CoopMenu.OpenStudio", ex);
                 Notification.PostTicker("~y~Grand Coop V:~w~ Press ~g~F6~w~ to open the Online Character & Swag Studio!", false);
             }
         }
@@ -443,7 +440,7 @@ namespace StoryCoopSync
             {
                 _menuPool.Process();
             }
-            catch { }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("CoopMenu.L443", coopEx); }
         }
 
         private bool HandleMenuKeyDown(Keys key)
@@ -460,10 +457,12 @@ namespace StoryCoopSync
                     // Close F6 Studio if it's currently open so menus never overlap
                     try
                     {
-                        Action closeStudio = AppDomain.CurrentDomain.GetData("StoryCoopCharStudio_CloseAction") as Action;
-                        if (closeStudio != null) closeStudio();
+                        CoopSessionBus.CloseStudio?.Invoke();
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        CoopLog.WarnThrottled("CoopMenu.CloseStudio", ex);
+                    }
                     RefreshMenuState();
                     _mainMenu.Visible = true;
                 }

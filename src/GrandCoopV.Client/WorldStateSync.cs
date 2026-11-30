@@ -368,7 +368,7 @@ namespace StoryCoopSync
                     RageCoop.Client.SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as RageCoop.Client.SyncedVehicle;
                     if (sv != null) syncId = sv.ID;
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("WorldStateSync.L371", coopEx); }
             }
             if (syncId == 0) return;
 
@@ -442,7 +442,7 @@ namespace StoryCoopSync
                         }
                     }
                 }
-                catch { }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("WorldStateSync.L445", coopEx); }
 
                 if (v == null || !v.Exists()) return;
 
