@@ -524,32 +524,13 @@ namespace StoryCoopSync
 
         private void RegisterCutsceneVehiclesAndKeepVisible()
         {
-            // Register common story cutscene vehicle slots with usage=2 (create & animate default cutscene vehicle!)
+            // Register common story cutscene vehicle slots with usage=2 (create & animate default cutscene vehicle).
+            // Synced world vehicles stay hidden during cutscenes (via HideSyncedEntitiesDuringCutscene) so
+            // Partners NEVER see doubled cars inside cutscenes!
             for (int i = 0; i < CommonCutsceneVehicleSlots.Length; i++)
             {
                 Function.Call(Hash.REGISTER_ENTITY_FOR_CUTSCENE, 0, CommonCutsceneVehicleSlots[i], 2, 0, 0);
             }
-
-            // Also keep Host's synced world vehicles visible inside Buddy's cutscene!
-            try
-            {
-                if (_vehsByIdField != null)
-                {
-                    Dictionary<int, SyncedVehicle> d = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
-                    if (d != null)
-                    {
-                        foreach (SyncedVehicle sv in new List<SyncedVehicle>(d.Values))
-                        {
-                            if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
-                            {
-                                sv.MainVehicle.IsVisible = true;
-                                Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sv.MainVehicle.Handle, true, true);
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
         }
 
         private void CopyHostCharacterAndOutfitNow()

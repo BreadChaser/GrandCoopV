@@ -66,6 +66,25 @@ namespace StoryCoopSync
         private DateTime _lastFlashlightCheck = DateTime.MinValue;
         private readonly Dictionary<int, RemoteWeaponLoadout> _remotePlayerWeapons = new Dictionary<int, RemoteWeaponLoadout>();
 
+        // Explicit cover stance sync across players (overrides RageCoop's one-shot DisplayInCover anim bug)
+        private sealed class RemoteCoverState
+        {
+            public bool InCover;
+            public bool HighCover;
+            public bool FacingLeft;
+            public bool AimingFromCover;
+            public float Heading;
+            public DateTime UpdatedAt;
+            public bool PlayingAnim;
+            public string LastDict;
+            public string LastClip;
+        }
+        private DateTime _lastLocalCoverCheck = DateTime.MinValue;
+        private DateTime _lastLocalCoverSend = DateTime.MinValue;
+        private string _lastLocalCoverSig = "";
+        private float _lastLocalCoverHeading = 0f;
+        private readonly Dictionary<int, RemoteCoverState> _remoteCoverStates = new Dictionary<int, RemoteCoverState>();
+
         // Telemetry counters for live verification
         private int _stabVehVelocityClamps = 0;
         private int _stabVehLightFixes = 0;
@@ -125,6 +144,8 @@ namespace StoryCoopSync
             _markedPersistentVehHandles.Clear();
             _remotePlayerWeapons.Clear();
             _lastLocalWeaponSig = "";
+            _remoteCoverStates.Clear();
+            _lastLocalCoverSig = "";
         }
 
         private ulong GetRageCoopTicked()
@@ -177,6 +198,7 @@ namespace StoryCoopSync
             StabilizeRemoteVehicles();
             StabilizeRemotePedWeapons();
             TickLocalAndRemoteFlashlight();
+            TickLocalAndRemoteCover();
         }
 
         private void StabilizeRemoteVehicles()
@@ -860,6 +882,156 @@ namespace StoryCoopSync
                 _remotePlayerWeapons[senderId] = loadout;
                 ApplyRemoteWeaponLoadout(senderId, loadout);
             });
+        }
+
+        // ============================================================
+        // PLAYER COVER STANCE SYNC (HOST <-> PARTNER)
+        // ============================================================
+        private void HandleCoverSyncReceived(int senderId, bool inCover, bool highCover, bool facingLeft, bool aimingFromCover, float heading)
+        {
+            if (!_running || senderId == API.LocalPlayerID) return;
+            RemoteCoverState st;
+            if (!_remoteCoverStates.TryGetValue(senderId, out st))
+            {
+                st = new RemoteCoverState();
+                _remoteCoverStates[senderId] = st;
+            }
+            st.InCover = inCover;
+            st.HighCover = highCover;
+            st.FacingLeft = facingLeft;
+            st.AimingFromCover = aimingFromCover;
+            st.Heading = heading;
+            st.UpdatedAt = DateTime.UtcNow;
+        }
+
+        private static string GetCoverAnimDictForPed(Ped p, bool highCover)
+        {
+            string grip = "2h";
+            try
+            {
+                WeaponGroup wg = p.Weapons.Current.Group;
+                if (wg == WeaponGroup.Unarmed || wg == WeaponGroup.Melee)
+                    grip = "unarmed";
+                else if (wg == WeaponGroup.Pistol || wg == WeaponGroup.Stungun || wg == WeaponGroup.Thrown)
+                    grip = "1h";
+                else
+                    grip = "2h";
+            }
+            catch { }
+            return "cover@idles@" + grip + "@" + (highCover ? "high" : "low") + "@_a";
+        }
+
+        private void TickLocalAndRemoteCover()
+        {
+            DateTime now = DateTime.UtcNow;
+
+            // 1. Broadcast local player's exact cover stance on change (120ms poll + 2.5s heartbeat while in cover)
+            if ((now - _lastLocalCoverCheck).TotalMilliseconds >= 120.0)
+            {
+                _lastLocalCoverCheck = now;
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists())
+                {
+                    bool inCover = !me.IsDead && !me.IsInVehicle() &&
+                                   Function.Call<bool>(Hash.IS_PED_IN_COVER, me.Handle, false);
+                    bool highCover = inCover && Function.Call<bool>(Hash.IS_PED_IN_HIGH_COVER, me.Handle);
+                    bool facingLeft = inCover && Function.Call<bool>(Hash.IS_PED_IN_COVER_FACING_LEFT, me.Handle);
+                    bool aiming = inCover && Function.Call<bool>(Hash.IS_PED_AIMING_FROM_COVER, me.Handle);
+                    float hdg = me.Heading;
+
+                    string sig = (inCover ? "1" : "0") + (highCover ? "1" : "0") + (facingLeft ? "1" : "0") + (aiming ? "1" : "0");
+                    bool changed = sig != _lastLocalCoverSig;
+                    bool headingShifted = inCover && Math.Abs(hdg - _lastLocalCoverHeading) > 20f;
+                    bool heartbeat = inCover && (now - _lastLocalCoverSend).TotalSeconds >= 2.5;
+
+                    if (changed || headingShifted || heartbeat)
+                    {
+                        bool enteredOrLeft = (string.IsNullOrEmpty(_lastLocalCoverSig) && inCover) ||
+                                             (!string.IsNullOrEmpty(_lastLocalCoverSig) && (_lastLocalCoverSig[0] == '1') != inCover);
+                        _lastLocalCoverSig = sig;
+                        _lastLocalCoverHeading = hdg;
+                        _lastLocalCoverSend = now;
+                        API.SendCustomEvent(EVT_COOP_CMD, "COVER_SYNC", API.LocalPlayerID, inCover, highCover, facingLeft, aiming, hdg);
+                        if (enteredOrLeft)
+                        {
+                            SendDiag("COVER_TX", "in=" + (inCover ? 1 : 0) + " hi=" + (highCover ? 1 : 0) + " L=" + (facingLeft ? 1 : 0), 0.5);
+                        }
+                    }
+                }
+            }
+
+            // 2. Every frame: maintain accurate cover stance animation on remote players (survives RageCoop WalkTo ClearAll!)
+            if (_remoteCoverStates.Count == 0) return;
+
+            foreach (KeyValuePair<int, RemoteCoverState> kv in _remoteCoverStates)
+            {
+                RemoteCoverState st = kv.Value;
+                Ped rp = GetRemotePlayerPed(kv.Key);
+                if (rp == null || !rp.Exists())
+                {
+                    st.PlayingAnim = false;
+                    continue;
+                }
+
+                bool stale = (now - st.UpdatedAt).TotalSeconds > 8.0;
+                if (!st.InCover || stale || rp.IsDead || rp.IsInVehicle())
+                {
+                    if (st.PlayingAnim)
+                    {
+                        try
+                        {
+                            if (!string.IsNullOrEmpty(st.LastDict) && !string.IsNullOrEmpty(st.LastClip))
+                            {
+                                Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -4.0f);
+                            }
+                        }
+                        catch { }
+                        st.PlayingAnim = false;
+                    }
+                    continue;
+                }
+
+                // When peeking/aiming/shooting from cover, yield to RageCoop's aim/shoot animation so gunfire looks natural!
+                if (st.AimingFromCover || rp.IsShooting)
+                {
+                    if (st.PlayingAnim)
+                    {
+                        try
+                        {
+                            if (!string.IsNullOrEmpty(st.LastDict) && !string.IsNullOrEmpty(st.LastClip))
+                            {
+                                Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -6.0f);
+                            }
+                        }
+                        catch { }
+                        st.PlayingAnim = false;
+                    }
+                    continue;
+                }
+
+                string dict = GetCoverAnimDictForPed(rp, st.HighCover);
+                string clip = st.FacingLeft ? "idle_l_corner" : "idle_r_corner";
+                Function.Call(Hash.REQUEST_ANIM_DICT, dict);
+                if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, dict)) continue;
+
+                // Stop previous dict/clip if player swapped weapons or turned left/right in cover
+                if (st.PlayingAnim && (st.LastDict != dict || st.LastClip != clip))
+                {
+                    try
+                    {
+                        Function.Call(Hash.STOP_ANIM_TASK, rp.Handle, st.LastDict, st.LastClip, -6.0f);
+                    }
+                    catch { }
+                }
+
+                if (!Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, rp.Handle, dict, clip, 3))
+                {
+                    Function.Call(Hash.TASK_PLAY_ANIM, rp.Handle, dict, clip, 8.0f, -8.0f, -1, 1, 0.0f, false, false, false);
+                }
+                st.PlayingAnim = true;
+                st.LastDict = dict;
+                st.LastClip = clip;
+            }
         }
     }
 }

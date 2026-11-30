@@ -504,6 +504,42 @@ namespace StoryCoopSync
                 {
                     HandleTakeDriverSeat();
                 }
+                else if (cmd == "HOST_CONTROL_REGROUP" && e.Args.Length >= 4)
+                {
+                    if (!_isHost && !_buddyDowned)
+                    {
+                        float sx = Convert.ToSingle(e.Args[1]);
+                        float sy = Convert.ToSingle(e.Args[2]);
+                        float sz = Convert.ToSingle(e.Args[3]);
+                        bool inVeh = e.Args.Length >= 5 && Convert.ToBoolean(e.Args[4]);
+                        int vehSyncId = e.Args.Length >= 6 ? Convert.ToInt32(e.Args[5]) : 0;
+                        int freeSeatIdx = e.Args.Length >= 7 ? Convert.ToInt32(e.Args[6]) : -1;
+                        Vector3 destPos = new Vector3(sx, sy, sz);
+
+                        if (destPos.LengthSquared() > 1f)
+                        {
+                            // Stop any lingering cutscene on Buddy now that Host has full gameplay control
+                            if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
+                            {
+                                _pendingCutscene = "";
+                                _buddyPlayingCutscene = false;
+                                Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
+                                Function.Call(Hash.REMOVE_CUTSCENE);
+                                RestoreHiddenCutsceneEntities();
+                            }
+
+                            float dist = me.Position.DistanceTo(destPos);
+                            float dz = Math.Abs(me.Position.Z - destPos.Z);
+                            bool needSeat = inVeh && freeSeatIdx >= 0 && !me.IsInVehicle();
+                            if (dist > 8.0f || dz > 3.5f || needSeat)
+                            {
+                                SendDiag("BUDDY_CTRL_WARP", string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                                    "d={0:F1}m dz={1:F1}m inVeh={2}", dist, dz, inVeh ? 1 : 0), 0.5);
+                                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_got_control");
+                            }
+                        }
+                    }
+                }
                 else if (cmd == "HOST_SWITCH_REGROUP" && e.Args.Length >= 4)
                 {
                     if (!_isHost && _autoFollowHostSwitches && !_buddyPlayingCutscene && !_buddyDowned)
@@ -569,6 +605,21 @@ namespace StoryCoopSync
                     float ry = Convert.ToSingle(e.Args[5]);
                     float rz = Convert.ToSingle(e.Args[6]);
                     HandleRadioReqReceived(reqId, vehSyncId, vehModelHash, new Vector3(rx, ry, rz));
+                }
+                else if (cmd == "COVER_SYNC" && e.Args.Length >= 7)
+                {
+                    int senderId = Convert.ToInt32(e.Args[1]);
+                    bool inCov = Convert.ToBoolean(e.Args[2]);
+                    bool hiCov = Convert.ToBoolean(e.Args[3]);
+                    bool faceL = Convert.ToBoolean(e.Args[4]);
+                    bool aimCov = Convert.ToBoolean(e.Args[5]);
+                    float hdg = Convert.ToSingle(e.Args[6]);
+                    HandleCoverSyncReceived(senderId, inCov, hiCov, faceL, aimCov, hdg);
+                }
+                else if (cmd == "KILL_DUP_VEH" && e.Args.Length >= 2)
+                {
+                    int syncId = Convert.ToInt32(e.Args[1]);
+                    HandleKillDupVehCommand(syncId);
                 }
             });
         }

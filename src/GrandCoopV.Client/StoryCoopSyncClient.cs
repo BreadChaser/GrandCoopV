@@ -114,6 +114,9 @@ namespace StoryCoopSync
         private bool _hostCutsceneActive = false;
         private string _hostCutsceneSentName = "";
         private DateTime _hostCutsceneStartTime = DateTime.MinValue;
+        private bool _hostWaitControlAfterCutscene = false;
+        private DateTime _hostCutsceneEndedAt = DateTime.MinValue;
+        private DateTime _hostControlRegainedAt = DateTime.MinValue;
 
         // Host protagonist-switch & mission-warp detection state
         private int _lastHostTrackModelHash = 0;
@@ -134,6 +137,23 @@ namespace StoryCoopSync
         private bool _smoothRegroupFrozePed = false;
         private DateTime _postCutsceneGroundWatchUntil = DateTime.MinValue;
         private DateTime _lastAirSnapAt = DateTime.MinValue;
+
+        // Key story teammates whose AI must NEVER shoot Co-op Partners (Prologue Brad/Trevor/Michael, Lamar, Ron, etc.)
+        private static readonly HashSet<int> ProtectedStoryAllyModels = BuildProtectedStoryAllyModels();
+
+        private static HashSet<int> BuildProtectedStoryAllyModels()
+        {
+            string[] names = new string[]
+            {
+                "player_zero", "player_one", "player_two",
+                "ig_brad", "cs_brad", "ig_lamardavis", "ig_nervousron",
+                "ig_wade", "ig_lestercrest", "ig_chef", "ig_floyd",
+                "ig_davenorton", "ig_stretch", "ig_jimmy", "ig_amandatownley", "ig_tracey"
+            };
+            HashSet<int> set = new HashSet<int>();
+            for (int i = 0; i < names.Length; i++) set.Add(ComputeJoaatHash(names[i]));
+            return set;
+        }
 
         // Shopkeeper / service NPC model hashes that Clean World MUST NEVER delete on Partners
         private static readonly HashSet<int> ProtectedShopClerkModels = BuildProtectedShopClerkModels();
@@ -780,6 +800,8 @@ namespace StoryCoopSync
                 if (!_hostCutsceneActive)
                 {
                     _hostCutsceneActive = true;
+                    _hostWaitControlAfterCutscene = false;
+                    _hostControlRegainedAt = DateTime.MinValue;
                     _hostCutsceneSentName = "";
                     _hostCutsceneStartTime = DateTime.UtcNow;
                     SyncHostLiveCutsceneOutfits(true);
@@ -813,6 +835,9 @@ namespace StoryCoopSync
                 _hostCutsceneSentName = "";
                 _lastHostCutsceneOutfitSigs.Clear();
                 SendHostCutsceneStop();
+                _hostWaitControlAfterCutscene = true;
+                _hostCutsceneEndedAt = DateTime.UtcNow;
+                _hostControlRegainedAt = DateTime.MinValue;
             }
 
             // 2. Mission Dialogue Audio + Subtitles capture
@@ -1154,8 +1179,14 @@ namespace StoryCoopSync
                         {
                             if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
                             {
-                                sv.MainVehicle.IsVisible = true;
-                                Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sv.MainVehicle.Handle, true, true);
+                                // Hide remote synced world vehicles during cutscenes so they NEVER double-up
+                                // on top of the cutscene's own animated vehicles!
+                                if (sv.MainVehicle.IsVisible)
+                                {
+                                    sv.MainVehicle.IsVisible = false;
+                                    Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sv.MainVehicle.Handle, false, false);
+                                    _hiddenForCutscene.Add(sv.MainVehicle);
+                                }
                             }
                         }
                     }
@@ -1382,6 +1413,59 @@ namespace StoryCoopSync
                 return;
             }
 
+            // Wait until Host ACTUALLY regains gameplay control after a cutscene (handles fades, teleports,
+            // North Yankton -> Los Santos jumps, interior exits) and snap Partner RIGHT NEXT TO HOST!
+            if (_hostWaitControlAfterCutscene)
+            {
+                DateTime now = DateTime.UtcNow;
+                if ((now - _hostCutsceneEndedAt).TotalSeconds > 18.0)
+                {
+                    _hostWaitControlAfterCutscene = false;
+                    _hostControlRegainedAt = DateTime.MinValue;
+                }
+                else
+                {
+                    bool hasControl = Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle) &&
+                                      !Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) &&
+                                      !Function.Call<bool>(Hash.IS_SCREEN_FADING_OUT) &&
+                                      !Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) &&
+                                      !Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS);
+                    if (hasControl)
+                    {
+                        if (_hostControlRegainedAt == DateTime.MinValue)
+                        {
+                            _hostControlRegainedAt = now;
+                        }
+                        else if ((now - _hostControlRegainedAt).TotalMilliseconds >= 260.0)
+                        {
+                            _hostWaitControlAfterCutscene = false;
+                            _hostControlRegainedAt = DateTime.MinValue;
+                            Vector3 sendPos;
+                            bool inVeh;
+                            int vehSyncId;
+                            int freeSeatIdx;
+                            GetHostPositionAndVehicleSyncInfo(out sendPos, out inVeh, out vehSyncId, out freeSeatIdx);
+                            if (sendPos.LengthSquared() > 1f)
+                            {
+                                if (!inVeh && !IsPedInAircraftOrParachute(me))
+                                {
+                                    float gz;
+                                    if (TryFindSafeGroundZ(sendPos, true, out gz)) sendPos.Z = gz + 0.20f;
+                                }
+                                API.SendCustomEvent(EVT_COOP_CMD, "HOST_CONTROL_REGROUP", sendPos.X, sendPos.Y, sendPos.Z, inVeh, vehSyncId, freeSeatIdx);
+                                SendDiag("HOST_CTRL_REGROUP", string.Format(CultureInfo.InvariantCulture,
+                                    "pos=({0:F0},{1:F0},{2:F1}) inVeh={3} seat={4}",
+                                    sendPos.X, sendPos.Y, sendPos.Z, inVeh ? 1 : 0, freeSeatIdx), 0.5);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _hostControlRegainedAt = DateTime.MinValue;
+                    }
+                }
+            }
+
             int curModel = me.Model.Hash;
             Vector3 curPos = me.Position;
 
@@ -1413,6 +1497,32 @@ namespace StoryCoopSync
 
             _lastHostTrackModelHash = curModel;
             _lastHostTrackPos = curPos;
+        }
+
+        private void HandleKillDupVehCommand(int syncId)
+        {
+            if (_isHost || !_running || syncId == 0 || _vehsByIdField == null) return;
+            if (syncId == _buddyMyWingmanSyncId) return;
+            try
+            {
+                Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                if (dv == null || !dv.ContainsKey(syncId)) return;
+                SyncedVehicle sv = dv[syncId];
+                if (sv == null || !sv.IsLocal) return;
+                Vehicle v = sv.MainVehicle;
+                if (v == null || !v.Exists()) return;
+
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists() && me.IsInVehicle() && me.CurrentVehicle == v) return;
+
+                Function.Call(Hash.SET_ENTITY_COLLISION, v.Handle, false, false);
+                Function.Call(Hash.SET_ENTITY_ALPHA, v.Handle, 0, false);
+                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, v.Handle, true, true);
+                v.Delete();
+                _delVehsCount++;
+                SendDiag("BUDDY_KILL_DUP", "id=" + syncId + " m=0x" + v.Model.Hash.ToString("X"), 0.5);
+            }
+            catch { }
         }
 
         private void OnCutsceneStopReceived(CustomEventReceivedArgs e)
@@ -2352,6 +2462,8 @@ namespace StoryCoopSync
                             if (pPed.RelationshipGroup.Hash != buddyGroupHash)
                             {
                                 pPed.RelationshipGroup = _buddyGroup;
+                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, pPed.Handle, buddyGroupHash);
+                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, pPed.Handle, buddyGroupHash);
                             }
                         }
                     }
@@ -2359,7 +2471,9 @@ namespace StoryCoopSync
             }
             catch { }
 
-            SetMutualRel(2, myGroup, buddyGroupHash);
+            // CRITICAL: 0 = Companion (NOT 2 = Like!), so teammates in PLAYER's group (Prologue Trevor/Brad, etc.)
+            // treat Co-op Partners as full squadmates and NEVER shoot them!
+            SetMutualRel(0, myGroup, buddyGroupHash);
 
             if (_isHost)
             {
@@ -2367,6 +2481,7 @@ namespace StoryCoopSync
                 int copGroup = Function.Call<int>(Hash.GET_HASH_KEY, "COP");
                 int armyGroup = Function.Call<int>(Hash.GET_HASH_KEY, "ARMY");
                 int hostWantedNow = Game.Player.WantedLevel;
+                int mySquadGroup = Function.Call<int>(Hash.GET_PLAYER_GROUP, Game.Player.Handle);
                 SetMutualRel(hostWantedNow > 0 ? 5 : 3, copGroup, buddyGroupHash);
                 SetMutualRel(hostWantedNow >= 4 ? 5 : 3, armyGroup, buddyGroupHash);
 
@@ -2383,7 +2498,10 @@ namespace StoryCoopSync
                     if (remotePlayerHandles.Contains(p.Handle)) continue;
 
                     int pGroup = p.RelationshipGroup.Hash;
-                    if (pGroup == buddyGroupHash || pGroup == _syncPedGroupHash || pGroup == copGroup || pGroup == armyGroup) continue;
+                    if (pGroup == buddyGroupHash || pGroup == _syncPedGroupHash || pGroup == copGroup || pGroup == armyGroup || pGroup == myGroup) continue;
+                    if (ProtectedStoryAllyModels.Contains(p.Model.Hash)) continue;
+                    if (Function.Call<bool>(Hash.IS_PED_IN_GROUP, p.Handle) &&
+                        Function.Call<int>(Hash.GET_PED_GROUP_INDEX, p.Handle) == mySquadGroup) continue;
 
                     int relToMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
                     int relGroup = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_GROUPS, pGroup, myGroup);
@@ -2415,17 +2533,26 @@ namespace StoryCoopSync
 
                     int relToMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
                     int relGroup = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_GROUPS, pGroup, myGroup);
+                    bool inMySquad = Function.Call<bool>(Hash.IS_PED_IN_GROUP, p.Handle) &&
+                                     Function.Call<int>(Hash.GET_PED_GROUP_INDEX, p.Handle) == mySquadGroup;
+                    bool isKnownAlly = (pGroup == myGroup) || inMySquad || ProtectedStoryAllyModels.Contains(p.Model.Hash) ||
+                                       (relToMe >= 0 && relToMe <= 2) || (relGroup >= 0 && relGroup <= 2);
 
-                    // Mission allies (Lamar, Ron, teammates) -> Companion with COOP_BUDDY ONLY
-                    if ((relToMe >= 0 && relToMe <= 2) || (relGroup >= 0 && relGroup <= 2))
+                    // Mission allies (Prologue Trevor/Brad, Lamar, Ron, heist crew) -> Companion with COOP_BUDDY!
+                    if (isKnownAlly)
                     {
                         SetMutualRel(0, pGroup, buddyGroupHash);
+                        Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
                         if (p.IsInCombat)
                         {
                             Ped target = p.CombatTarget;
                             if (target != null && target.Exists() && remotePlayerHandles.Contains(target.Handle))
                             {
                                 p.Task.ClearAll();
+                                Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
+                                SendDiag("ALLY_FF_STOP", string.Format(CultureInfo.InvariantCulture,
+                                    "m=0x{0:X} grp=0x{1:X} relMe={2} relGrp={3} squad={4}",
+                                    p.Model.Hash, pGroup, relToMe, relGroup, inMySquad ? 1 : 0), 1.5);
                             }
                         }
                     }
@@ -2651,6 +2778,12 @@ namespace StoryCoopSync
                 Vehicle myVeh = (me != null && me.Exists() && me.IsInVehicle()) ? me.CurrentVehicle : null;
                 int myVehHandle = (myVeh != null && myVeh.Exists()) ? myVeh.Handle : 0;
 
+                // Keep every remote player ped pinned in COOP_BUDDY every 200ms and interrupt any ally friendly-fire fast!
+                int buddyGroupHash = _buddyGroup.Hash;
+                int myGroup = me.RelationshipGroup.Hash;
+                int mySquadGroup = Function.Call<int>(Hash.GET_PLAYER_GROUP, Game.Player.Handle);
+                SetMutualRel(0, myGroup, buddyGroupHash);
+
                 HashSet<int> remotePlayerHandles = new HashSet<int>();
                 Dictionary<int, RageCoop.Client.Player> players = API.Players;
                 if (players != null)
@@ -2661,7 +2794,42 @@ namespace StoryCoopSync
                         RageCoop.Client.Player pl = kv.Value;
                         if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
                         {
-                            remotePlayerHandles.Add(pl.Character.MainPed.Handle);
+                            Ped rp = pl.Character.MainPed;
+                            remotePlayerHandles.Add(rp.Handle);
+                            if (rp.RelationshipGroup.Hash != buddyGroupHash)
+                            {
+                                rp.RelationshipGroup = _buddyGroup;
+                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, rp.Handle, buddyGroupHash);
+                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, rp.Handle, buddyGroupHash);
+                            }
+                        }
+                    }
+                }
+
+                // Fast 200ms teammate friendly-fire guard (catches Prologue Trevor/Brad & squad AI instantly!)
+                if (remotePlayerHandles.Count > 0)
+                {
+                    Ped[] nearPeds = World.GetNearbyPeds(me, 85f);
+                    for (int i = 0; i < nearPeds.Length; i++)
+                    {
+                        Ped p = nearPeds[i];
+                        if (p == null || !p.Exists() || p.IsDead || p == me || remotePlayerHandles.Contains(p.Handle)) continue;
+                        int pGrp = p.RelationshipGroup.Hash;
+                        bool inSquad = Function.Call<bool>(Hash.IS_PED_IN_GROUP, p.Handle) &&
+                                       Function.Call<int>(Hash.GET_PED_GROUP_INDEX, p.Handle) == mySquadGroup;
+                        int relMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
+                        bool isAlly = (pGrp == myGroup) || inSquad || ProtectedStoryAllyModels.Contains(p.Model.Hash) || (relMe >= 0 && relMe <= 2);
+                        if (!isAlly) continue;
+
+                        SetMutualRel(0, pGrp, buddyGroupHash);
+                        Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
+                        if (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle))
+                        {
+                            p.Task.ClearAll();
+                            Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
+                            SendDiag("ALLY_FF_STOP", string.Format(CultureInfo.InvariantCulture,
+                                "fast m=0x{0:X} grp=0x{1:X} relMe={2} squad={3}",
+                                p.Model.Hash, pGrp, relMe, inSquad ? 1 : 0), 1.5);
                         }
                     }
                 }
@@ -2727,8 +2895,11 @@ namespace StoryCoopSync
                                 sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, hasRemotePlayer ? 1 : 0, isWingman ? 1 : 0), 4.0);
                         }
 
-                        // Delete ANY unoccupied duplicate clone overlapping a Host mission vehicle (even if moving or Buddy is nearby!)
-                        if (!hasRemotePlayer && !isWingman && sameModel && dist < dupRad)
+                        // Delete ANY unoccupied duplicate clone overlapping a Host mission vehicle (same model within dupRad,
+                        // OR ANY model clipping within 3.0m like a cutscene RancherXL on top of a mission car!)
+                        // AND tell Partner to delete it at the source ("KILL_DUP_VEH") so RAGECOOP never respawns it!
+                        bool exactOverlapAnyModel = dist < 3.0f;
+                        if (!hasRemotePlayer && !isWingman && ((sameModel && dist < dupRad) || exactOverlapAnyModel))
                         {
                             int killedId = sv.ID;
                             int killedModel = rv.Model.Hash;
@@ -2741,9 +2912,10 @@ namespace StoryCoopSync
                             rv.Delete();
                             _delVehsCount++;
                             _dupVehKillsCount++;
+                            API.SendCustomEvent(EVT_COOP_CMD, "KILL_DUP_VEH", killedId);
                             SendDiag("DUP_VEH_KILL", string.Format(CultureInfo.InvariantCulture,
-                                "rvId={0} model=0x{1:X} d={2:F1}m spd={3:F1} lvHP={4} lvEng={5:F0} total={6}",
-                                killedId, killedModel, dist, killedSpeed, lv.Health, lv.EngineHealth, _dupVehKillsCount), 0.5);
+                                "rvId={0} model=0x{1:X} d={2:F1}m same={3} spd={4:F1} lvHP={5} total={6}",
+                                killedId, killedModel, dist, sameModel ? 1 : 0, killedSpeed, lv.Health, _dupVehKillsCount), 0.5);
                             break;
                         }
                     }
@@ -2772,6 +2944,12 @@ namespace StoryCoopSync
 
             try
             {
+                // Keep every remote player ped pinned in COOP_BUDDY every 200ms and interrupt any ally friendly-fire fast!
+                int buddyGroupHash = _buddyGroup.Hash;
+                int myGroup = me.RelationshipGroup.Hash;
+                int mySquadGroup = Function.Call<int>(Hash.GET_PLAYER_GROUP, Game.Player.Handle);
+                SetMutualRel(0, myGroup, buddyGroupHash);
+
                 HashSet<int> remotePlayerHandles = new HashSet<int>();
                 Dictionary<int, RageCoop.Client.Player> players = API.Players;
                 if (players != null)
@@ -2782,7 +2960,42 @@ namespace StoryCoopSync
                         RageCoop.Client.Player pl = kv.Value;
                         if (pl != null && pl.Character != null && pl.Character.MainPed != null && pl.Character.MainPed.Exists())
                         {
-                            remotePlayerHandles.Add(pl.Character.MainPed.Handle);
+                            Ped rp = pl.Character.MainPed;
+                            remotePlayerHandles.Add(rp.Handle);
+                            if (rp.RelationshipGroup.Hash != buddyGroupHash)
+                            {
+                                rp.RelationshipGroup = _buddyGroup;
+                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, rp.Handle, buddyGroupHash);
+                                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, rp.Handle, buddyGroupHash);
+                            }
+                        }
+                    }
+                }
+
+                // Fast 200ms teammate friendly-fire guard (catches Prologue Trevor/Brad & squad AI instantly!)
+                if (remotePlayerHandles.Count > 0)
+                {
+                    Ped[] nearPeds = World.GetNearbyPeds(me, 85f);
+                    for (int i = 0; i < nearPeds.Length; i++)
+                    {
+                        Ped p = nearPeds[i];
+                        if (p == null || !p.Exists() || p.IsDead || p == me || remotePlayerHandles.Contains(p.Handle)) continue;
+                        int pGrp = p.RelationshipGroup.Hash;
+                        bool inSquad = Function.Call<bool>(Hash.IS_PED_IN_GROUP, p.Handle) &&
+                                       Function.Call<int>(Hash.GET_PED_GROUP_INDEX, p.Handle) == mySquadGroup;
+                        int relMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
+                        bool isAlly = (pGrp == myGroup) || inSquad || ProtectedStoryAllyModels.Contains(p.Model.Hash) || (relMe >= 0 && relMe <= 2);
+                        if (!isAlly) continue;
+
+                        SetMutualRel(0, pGrp, buddyGroupHash);
+                        Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
+                        if (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle))
+                        {
+                            p.Task.ClearAll();
+                            Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
+                            SendDiag("ALLY_FF_STOP", string.Format(CultureInfo.InvariantCulture,
+                                "fast m=0x{0:X} grp=0x{1:X} relMe={2} squad={3}",
+                                p.Model.Hash, pGrp, relMe, inSquad ? 1 : 0), 1.5);
                         }
                     }
                 }
