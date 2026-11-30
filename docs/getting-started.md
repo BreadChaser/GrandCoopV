@@ -100,8 +100,8 @@ from loading.
 
 #### Step 4 — Install RAGECOOP-V Client
 
-1. Download the latest **Client** zip from
-   [RAGECOOP/RAGECOOP-V Releases](https://github.com/RAGECOOP/RAGECOOP-V/releases).
+1. Download the **Nightly (`1.5.12.x`) Client** zip from
+   [RAGECOOP/RAGECOOP-V Nightly](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly).
 2. Create a `scripts/` folder inside `Grand Theft Auto V/` if it doesn't exist
    yet, and extract the `RageCoop/` folder inside it.
 
@@ -164,8 +164,8 @@ After the script finishes, skip to
 
 #### Step 1 — Set up RAGECOOP-V Server
 
-1. Download the **Server** release from
-   [RAGECOOP/RAGECOOP-V Releases](https://github.com/RAGECOOP/RAGECOOP-V/releases)
+1. Download the **Nightly (`1.5.12.x`) Server** zip from
+   [RAGECOOP/RAGECOOP-V Nightly](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly)
    for your OS (`RageCoop.Server-win-x64.zip` or `RageCoop.Server-linux-x64.zip`).
 2. Extract it into its own folder (for example `C:\grandcoopv-server` or
    `~/grandcoopv-server`). On Linux, run `chmod +x RageCoop.Server`.

@@ -69,6 +69,7 @@ namespace GrandCoopV.Tests
         {
             string clientDir = Path.Combine(FindRepoRoot(), "src", "GrandCoopV.Client");
             var sendPattern = new Regex(@"SendCustomEvent\s*\(\s*(?:EVT_COOP_CMD|CoopEvents\.CoopCmd)\s*,\s*""([A-Z0-9_]+)""", RegexOptions.Compiled);
+            var typedWalletPattern = new Regex(@"new\s+WalletSpendMessage\s*\(", RegexOptions.Compiled);
 
             var foundCommands = new HashSet<string>(StringComparer.Ordinal);
             foreach (string file in Directory.GetFiles(clientDir, "*.cs", SearchOption.AllDirectories))
@@ -77,6 +78,10 @@ namespace GrandCoopV.Tests
                 foreach (Match m in sendPattern.Matches(src))
                 {
                     foundCommands.Add(m.Groups[1].Value);
+                }
+                if (typedWalletPattern.IsMatch(src))
+                {
+                    foundCommands.Add(WalletSpendMessage.CommandName);
                 }
             }
 

@@ -348,6 +348,7 @@ namespace GrandCoopV.Core
         private readonly string _baselineFilePath;
         private readonly Action<string> _onWarning;
         private PartnerSaveSnapshot _pendingRetrySnapshot;
+        private PartnerSaveSnapshot _deferredRetrySnapshot;
         private int _retryAttemptsRemaining;
         private bool _hasUnrecoveredBaselineFile;
 
@@ -415,25 +416,23 @@ namespace GrandCoopV.Core
             return BaselineRecoveryOutcome.RestoreFailedWillRetry;
         }
 
-        public void EnterPartnerSession(IPartnerSaveBackend backend, DateTime? nowUtc = null, bool allowHotReloadCarry = false)
+        public void EnterPartnerSession(IPartnerSaveBackend backend, DateTime? nowUtc = null)
         {
             if (ActiveSnapshot != null || backend == null) return;
 
-            // Never let pending retries from an earlier failed restore fire mid-session
-            _pendingRetrySnapshot = null;
-            _retryAttemptsRemaining = 0;
-
-            DateTime now = (nowUtc ?? DateTime.UtcNow).ToUniversalTime();
-            if (allowHotReloadCarry && !_hasUnrecoveredBaselineFile)
+            // Defer any pending recovery retry until this session exits instead of dropping it
+            if (_pendingRetrySnapshot != null)
             {
-                PartnerSaveSnapshot hotReloadCarry = TryLoadRecentHotReloadBaseline(backend, now);
-                if (hotReloadCarry != null)
-                {
-                    ActiveSnapshot = hotReloadCarry;
-                    return;
-                }
+                _deferredRetrySnapshot = _pendingRetrySnapshot;
+                _pendingRetrySnapshot = null;
+                _retryAttemptsRemaining = 0;
+            }
+            else if (_hasUnrecoveredBaselineFile && _deferredRetrySnapshot == null)
+            {
+                _deferredRetrySnapshot = TryLoadPersistedBaseline();
             }
 
+            DateTime now = (nowUtc ?? DateTime.UtcNow).ToUniversalTime();
             PartnerSaveSnapshot fresh = backend.CaptureCurrentState();
             fresh.CapturedUtc = now;
             fresh.LastHeartbeatUtc = now;
@@ -449,23 +448,28 @@ namespace GrandCoopV.Core
 
         public bool RecordSessionHeartbeat(IPartnerSaveBackend backend, DateTime nowUtc)
         {
-            if (!IsPartnerActive || _hasUnrecoveredBaselineFile || backend == null) return false;
+            if (!IsPartnerActive || backend == null) return false;
 
-            PartnerSaveIdentity current = backend.GetCurrentIdentity();
-            int playTime = current.PlayTimeSeconds;
-            if (playTime <= 0 && ActiveSnapshot.OriginalModelHash != 0)
-            {
-                playTime = backend.ReadStoryPlayTimeForModel(ActiveSnapshot.OriginalModelHash);
-            }
+            // If an earlier crash recovery is deferred across this session, keep its original
+            // backup file's heartbeat fresh so autosaves never cause a false mismatch later.
+            PartnerSaveSnapshot target = _deferredRetrySnapshot ?? ActiveSnapshot;
+            if (target == null) return false;
+
+            // Always query playtime for the baseline's original protagonist so Freemode
+            // or a fallback story ped never widens the save-identity range with another slot.
+            int playTime = target.OriginalModelHash != 0
+                ? backend.ReadStoryPlayTimeForModel(target.OriginalModelHash)
+                : backend.GetCurrentIdentity().PlayTimeSeconds;
+
             if (playTime > 0)
             {
-                int prev = Math.Max(ActiveSnapshot.SavePlayTimeSeconds, ActiveSnapshot.LastHeartbeatPlayTimeSeconds);
-                if (ActiveSnapshot.SavePlayTimeSeconds <= 0)
-                    ActiveSnapshot.SavePlayTimeSeconds = playTime;
-                ActiveSnapshot.LastHeartbeatPlayTimeSeconds = Math.Max(prev, playTime);
+                int prev = Math.Max(target.SavePlayTimeSeconds, target.LastHeartbeatPlayTimeSeconds);
+                if (target.SavePlayTimeSeconds <= 0)
+                    target.SavePlayTimeSeconds = playTime;
+                target.LastHeartbeatPlayTimeSeconds = Math.Max(prev, playTime);
             }
-            ActiveSnapshot.LastHeartbeatUtc = nowUtc.ToUniversalTime();
-            TrySavePersistedBaseline(ActiveSnapshot);
+            target.LastHeartbeatUtc = nowUtc.ToUniversalTime();
+            TrySavePersistedBaseline(target);
             return true;
         }
 
@@ -484,22 +488,34 @@ namespace GrandCoopV.Core
         {
             failureNotice = null;
             if (ActiveSnapshot == null) return true;
-            PartnerSaveSnapshot snap = ActiveSnapshot;
+            PartnerSaveSnapshot snap = _deferredRetrySnapshot ?? ActiveSnapshot;
             ActiveSnapshot = null;
             CoopWalletCash = -1;
 
-            if (skipRestore || backend == null) return true;
+            if (skipRestore || backend == null)
+            {
+                if (_deferredRetrySnapshot != null)
+                {
+                    _pendingRetrySnapshot = _deferredRetrySnapshot;
+                    _deferredRetrySnapshot = null;
+                    _retryAttemptsRemaining = MaxRestoreRetries;
+                }
+                return true;
+            }
 
             if (ExecuteRestore(backend, snap))
             {
                 TryDeletePersistedBaselineIfMatches(snap.CapturedUtc);
                 _pendingRetrySnapshot = null;
+                _deferredRetrySnapshot = null;
                 _retryAttemptsRemaining = 0;
+                _hasUnrecoveredBaselineFile = false;
                 return true;
             }
 
             // Keep baseline on disk and queue automatic retries instead of silently losing it
             _pendingRetrySnapshot = snap;
+            _deferredRetrySnapshot = null;
             _retryAttemptsRemaining = MaxRestoreRetries;
             _hasUnrecoveredBaselineFile = true;
             failureNotice = "Story character/weapon restore did not complete — keeping backup and retrying.";
@@ -562,18 +578,6 @@ namespace GrandCoopV.Core
                 _onWarning?.Invoke("PartnerSaveGuard: inventory restore failed; keeping persisted baseline.");
             }
             return applied;
-        }
-
-        private PartnerSaveSnapshot TryLoadRecentHotReloadBaseline(IPartnerSaveBackend backend, DateTime nowUtc)
-        {
-            if (string.IsNullOrWhiteSpace(_baselineFilePath) || !File.Exists(_baselineFilePath)) return null;
-            PartnerSaveSnapshot persisted = TryLoadPersistedBaseline();
-            if (persisted == null) return null;
-            DateTime refUtc = persisted.LastHeartbeatUtc == default ? persisted.CapturedUtc : persisted.LastHeartbeatUtc;
-            if (nowUtc - refUtc > TimeSpan.FromMinutes(10)) return null;
-            PartnerSaveIdentity id = backend.GetCurrentIdentity();
-            bool sameSave = id.IsFreemodeModel || IsPlayTimeInSessionRange(id.PlayTimeSeconds, persisted);
-            return (id.IsFreemodeModel || id.ModelHash == persisted.OriginalModelHash) && sameSave ? persisted : null;
         }
 
         private void TryDeletePersistedBaselineIfMatches(DateTime expectedCapturedUtc)

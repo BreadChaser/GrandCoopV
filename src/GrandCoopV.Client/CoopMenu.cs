@@ -252,13 +252,13 @@ namespace GrandCoopV.Client
             _chkOutfitSync = new NativeCheckboxItem(
                 "Auto-Match Host Outfit",
                 "Mirrors Host's mission outfits whenever you play the same Story protagonist (never overrides Online characters).",
-                _syncHostOutfitToBuddy
+                _outfitSync.SyncHostOutfitToBuddy
             );
             _chkOutfitSync.CheckboxChanged += (s, e) =>
             {
                 if (_syncingCheckboxes) return;
-                _syncHostOutfitToBuddy = _chkOutfitSync.Checked;
-                Notification.PostTicker("~y~Grand Coop V:~w~ Auto-Match Host Outfit = " + (_syncHostOutfitToBuddy ? "~g~ON" : "~r~OFF"), false);
+                _outfitSync.SyncHostOutfitToBuddy = _chkOutfitSync.Checked;
+                Notification.PostTicker("~y~Grand Coop V:~w~ Auto-Match Host Outfit = " + (_outfitSync.SyncHostOutfitToBuddy ? "~g~ON" : "~r~OFF"), false);
             };
             _settingsMenu.Add(_chkOutfitSync);
 
@@ -266,7 +266,7 @@ namespace GrandCoopV.Client
                 "Copy Host Character & Outfit Now",
                 "Switches you to Host's exact character model, clothes, hat & glasses."
             );
-            itemCopyOutfit.Activated += (s, e) => RunMenuAction(CopyHostCharacterAndOutfitNow);
+            itemCopyOutfit.Activated += (s, e) => RunMenuAction(_outfitSync.CopyHostCharacterAndOutfitNow);
             _settingsMenu.Add(itemCopyOutfit);
 
             _chkBuddyHud = new NativeCheckboxItem(
@@ -389,7 +389,7 @@ namespace GrandCoopV.Client
                     _chkMediaSync.Checked = _mediaSyncEnabled;
                     _chkMediaSync.Enabled = _isHost;
                 }
-                if (_chkOutfitSync != null) _chkOutfitSync.Checked = _syncHostOutfitToBuddy;
+                if (_chkOutfitSync != null) _chkOutfitSync.Checked = _outfitSync.SyncHostOutfitToBuddy;
                 if (_chkBuddyHud != null) _chkBuddyHud.Checked = _coopHudEnabled;
                 if (_chkAutoFollowSwitch != null) _chkAutoFollowSwitch.Checked = _autoFollowHostSwitches;
                 _syncingCheckboxes = false;
@@ -603,7 +603,7 @@ namespace GrandCoopV.Client
                         SafeArgs.TryGetString(args, 3, out string compStr, 1024) &&
                         SafeArgs.TryGetString(args, 4, out string propStr, 512))
                     {
-                        HandleCutsceneOutfitReceived(slotName, modelHash, compStr, propStr);
+                        _outfitSync.HandleCutsceneOutfitReceived(slotName, modelHash, compStr, propStr);
                     }
                     return;
                 case "RADIO_SYNC":
@@ -612,7 +612,7 @@ namespace GrandCoopV.Client
                         SafeArgs.TryGetFloat(args, 5, out float ry) && SafeArgs.TryGetFloat(args, 6, out float rz) &&
                         SafeArgs.TryGetString(args, 7, out string stationName, 96))
                     {
-                        HandleRadioSyncReceived(radioSenderId, radioVehId, radioModel, new Vector3(rx, ry, rz), stationName);
+                        _radioHud.HandleRadioSyncReceived(radioSenderId, radioVehId, radioModel, new Vector3(rx, ry, rz), stationName);
                     }
                     return;
                 case "RADIO_REQ":
@@ -620,7 +620,7 @@ namespace GrandCoopV.Client
                         SafeArgs.TryGetInt(args, 3, out int reqModel) && SafeArgs.TryGetFloat(args, 4, out float qx) &&
                         SafeArgs.TryGetFloat(args, 5, out float qy) && SafeArgs.TryGetFloat(args, 6, out float qz))
                     {
-                        HandleRadioReqReceived(reqId, reqVehId, reqModel, new Vector3(qx, qy, qz));
+                        _radioHud.HandleRadioReqReceived(reqId, reqVehId, reqModel, new Vector3(qx, qy, qz));
                     }
                     return;
                 case "COVER_SYNC":

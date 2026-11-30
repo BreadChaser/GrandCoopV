@@ -76,8 +76,6 @@ namespace GrandCoopV.Client
         private Vector3 _lastHostObjPos = Vector3.Zero;
         private bool _lastHostHasObj = false;
         private string _lastHostObjHint = "";
-        private int _lastFullVehPromptHandle = 0;
-        private DateTime _lastFullVehPromptAt = DateTime.MinValue;
 
         private static readonly VehicleSeat[] AllPassengerSeats = new VehicleSeat[]
         {
@@ -453,7 +451,7 @@ namespace GrandCoopV.Client
             v.IsPersistent = true;
             if (!isAir && !isBoat)
             {
-                try { v.PlaceOnGround(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ConfigureSpawnedWingmanVehicle", coopEx); }
+                try { v.PlaceOnGround(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ConfigureSpawnedWingmanVehicle.PlaceOnGround", coopEx); }
             }
 
             try
@@ -467,7 +465,7 @@ namespace GrandCoopV.Client
                 int trnMax = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v.Handle, 13);
                 if (trnMax > 0) Function.Call(Hash.SET_VEHICLE_MOD, v.Handle, 13, trnMax - 1, false);
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ConfigureSpawnedWingmanVehicle", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ConfigureSpawnedWingmanVehicle.UpgradeMods", coopEx); }
 
             if (hostVeh != null && hostVeh.Exists())
             {
@@ -572,7 +570,7 @@ namespace GrandCoopV.Client
                         }
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickBuddyWingmanSeat", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickBuddyWingmanSeat.LookupVehById", coopEx); }
             }
 
             // Fallback lookup by Host's remote ped vehicle when seating into Host's car
@@ -586,7 +584,7 @@ namespace GrandCoopV.Client
                         found = hp.CurrentVehicle;
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickBuddyWingmanSeat", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickBuddyWingmanSeat.SeatIntoWingman", coopEx); }
             }
 
             if (found != null && found.Exists())

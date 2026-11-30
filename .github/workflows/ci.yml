@@ -14,7 +14,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 6.0.x
+          dotnet-version: 6.0.428
 
       - name: Cache pinned upstream reference assemblies
         id: refs-cache
@@ -23,20 +23,36 @@ jobs:
           path: .ci-refs
           key: grandcoopv-ci-refs-${{ hashFiles('scripts/fetch-ci-refs.sh') }}
 
-      - name: Fetch SHA-256 verified reference assemblies
+      - name: Fetch SHA-256 verified reference assemblies (RAGECOOP-V 1.5.12.x, SHVDN3, LemonUI)
         if: steps.refs-cache.outputs.cache-hit != 'true'
         run: bash scripts/fetch-ci-refs.sh "$PWD/.ci-refs"
 
-      - name: Run check gate, build Server & Release Client, package & verify zip via build.sh
+      - name: Run check gate, build Server & Release Client, and verify bit-for-bit reproducible zip
         run: |
           GTAV_DIR="$PWD/.ci-refs/gtav" \
           SERVER_REFS_DIR="$PWD/.ci-refs/server" \
           LEMONUI_DLL="$PWD/.ci-refs/lemon/LemonUI.SHVDN3.dll" \
           bash ./build.sh
+          HASH_PASS1="$(sha256sum dist/GrandCoopV-*.zip | awk '{print $1}')"
+          echo "Pass 1 hashes:"
           sha256sum dist/GrandCoopV-*.zip dist/Resources/Server/GrandCoopV/*.dll dist/Resources/Client/GrandCoopV/*.dll
+
+          GTAV_DIR="$PWD/.ci-refs/gtav" \
+          SERVER_REFS_DIR="$PWD/.ci-refs/server" \
+          LEMONUI_DLL="$PWD/.ci-refs/lemon/LemonUI.SHVDN3.dll" \
+          bash ./build.sh
+          HASH_PASS2="$(sha256sum dist/GrandCoopV-*.zip | awk '{print $1}')"
+          if [ "$HASH_PASS1" != "$HASH_PASS2" ]; then
+            echo "FAIL: non-deterministic release build ($HASH_PASS1 != $HASH_PASS2)"
+            exit 1
+          fi
+          echo "Reproducible release zip verified: $HASH_PASS2"
 
       - name: Run headless RageCoop.Server smoke & legacy-migration test
         run: bash scripts/smoke-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server"
+
+      - name: Run real-server multi-peer wire integration suite (wallet race, mismatch isolation, failover)
+        run: bash scripts/wire-test-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server" "$PWD/.ci-refs/server"
 
       - name: Build GrandCoopV.Client DevTools (.NET Framework 4.8)
         run: |

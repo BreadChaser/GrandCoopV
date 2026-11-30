@@ -208,7 +208,10 @@ namespace GrandCoopV.Tests
             var hostSpendEvts = transport.DrainEvents();
             Assert.Contains(hostSpendEvts, e => e.ClientId == 2 && (string)e.Args[0] == "WALLET_SPEND_DENIED" && (int)e.Args[1] == 88);
 
-            // Seed real Host balance ($10,000), then confirm rejected client 1 is 100% isolated from ALL events & wallet
+            // Seed real Host balance ($10,000), then confirm rejected client 1 is 100% isolated from ALL events, wallet, and profiles
+            var profilePersistence = new FakeProfilePersistence();
+            var profileRouter = new CharacterProfileRouter(transport, profilePersistence, membership: router.Membership);
+
             router.HandleHostState(2, "GoodHost", new HostStateMessage(0, 10000, 0, 0, false, 0, 0, 0, false, 0, false, "", "", true, 0, 0, 0, 5, 100, "").Encode());
             transport.DrainEvents();
             Assert.Equal(10000, router.CurrentWalletBalance);
@@ -222,9 +225,20 @@ namespace GrandCoopV.Tests
             router.HandleVehDamage(1, "StaleClient", new VehDamageMessage(1, 0, 0, 0, 100f, 100f, 0f, 0f).Encode());
             router.HandleBuddyWanted(1, new BuddyWantedMessage(3).Encode());
 
+            // Rejected peer MUST also be isolated from CharacterProfileRouter (no save, no CharLoad, no CharSync!)
+            DateTime now = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
+            Assert.False(profileRouter.HandleCharSave(1, "StaleClient", new object[] { "EN=1;GEN=0;HAIR=12" }, now));
+            profileRouter.HandleCharReq(1, "StaleClient");
+            Assert.Empty(profilePersistence.Saved);
             Assert.Equal(10000, router.CurrentWalletBalance);
             Assert.Equal(2, router.CurrentHostId);
             Assert.Empty(transport.DrainEvents());
+
+            // Accepted peer saving a profile MUST sync to other accepted peers only (NEVER to rejected client 1!)
+            Assert.True(profileRouter.HandleCharSave(3, "GoodPartner", new object[] { "EN=1;GEN=0;HAIR=15" }, now));
+            var profileEvts = transport.DrainEvents();
+            Assert.Contains(profileEvts, e => e.ClientId == 2 && e.EventId == CoopEvents.CharSync);
+            Assert.DoesNotContain(profileEvts, e => e.ClientId == 1);
         }
 
         private sealed class FakeProfilePersistence : IProfilePersistence

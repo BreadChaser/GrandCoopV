@@ -157,8 +157,16 @@ namespace GrandCoopV.Client
                 if (missing.Count > 0)
                 {
                     string summary = string.Join(", ", missing);
-                    CoopLog.Warning("RAGECOOP bridge missing member(s): " + summary);
+                    CoopLog.Warning("RAGECOOP bridge missing required member(s): " + summary);
                     Notification.PostTicker("~y~Grand Coop V:~w~ RAGECOOP compatibility notice (missing: " + summary + ")", false);
+                }
+
+                var optionalMissing = new List<string>();
+                if (PlPedIdProp == null) optionalMissing.Add("Player.PedID");
+                if (_playerDisplayNameTagProp == null) optionalMissing.Add("Player.DisplayNameTag");
+                if (optionalMissing.Count > 0)
+                {
+                    CoopLog.Info("RAGECOOP optional member(s) absent on this build (using fallback): " + string.Join(", ", optionalMissing));
                 }
             }
             catch (Exception ex)

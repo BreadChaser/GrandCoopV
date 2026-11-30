@@ -279,7 +279,7 @@ namespace GrandCoopV.Client
                 if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
                 {
                     HideSyncedEntitiesDuringCutscene();
-                    ApplyLiveCutsceneActorOutfits();
+                    _outfitSync.ApplyLiveCutsceneActorOutfits();
                 }
                 else
                 {
@@ -294,7 +294,7 @@ namespace GrandCoopV.Client
 
             if (Function.Call<bool>(Hash.CAN_REQUEST_ASSETS_FOR_CUTSCENE_ENTITY))
             {
-                ApplyHostOutfitToCutsceneProtagonist();
+                _outfitSync.ApplyHostOutfitToCutsceneProtagonist();
             }
 
             if (Function.Call<bool>(Hash.HAS_CUTSCENE_LOADED))
@@ -308,9 +308,9 @@ namespace GrandCoopV.Client
 
                 // Register dressed Michael/Franklin/Trevor stand-in peds (usage=0, Rockstar-native!)
                 // with Host's exact clothes & props, plus cutscene vehicles!
-                RegisterProtagonistsWithHostOutfitsForCutscene();
-                ApplyHostOutfitToCutsceneProtagonist();
-                RegisterCutsceneVehiclesAndKeepVisible();
+                _outfitSync.RegisterProtagonistsWithHostOutfitsForCutscene();
+                _outfitSync.ApplyHostOutfitToCutsceneProtagonist();
+                _outfitSync.RegisterCutsceneVehiclesAndKeepVisible();
 
                 Function.Call(Hash.START_CUTSCENE, 0);
                 SendTelemetry("CS_STARTED name=" + played);

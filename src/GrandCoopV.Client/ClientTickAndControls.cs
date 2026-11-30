@@ -23,7 +23,7 @@ namespace GrandCoopV.Client
         // ============================================================
         private void OnTick()
         {
-            if (!_running || IsSuperseded())
+            if (!_running || _hotReload.IsSuperseded())
             {
                 OnStop();
                 return;
@@ -34,14 +34,14 @@ namespace GrandCoopV.Client
 
             DrawMenuIfOpen();
             TickSyncStabilizer();
-            TickVehicleRadioSync();
+            _radioHud.TickVehicleRadioSync(_menuOpen);
             CheckLocalMeleeSwing();
             TickRemoteMeleeAnim();
 
             DateTime now = DateTime.UtcNow;
 
             _partnerSession.Tick(now);
-            _roleSession.MaybeRetryHandshake(now, () => API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, GetLoadedClientHash()));
+            _roleSession.MaybeRetryHandshake(now, () => API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, HotReloadController.GetLoadedClientHash()));
 
             // Every frame on Host: detect cutscene start/stop BEFORE hiding or restoring entities
             // so pre-cutscene remote vehicle snapshots and Frame-0 post-cutscene shields never race.
@@ -54,7 +54,7 @@ namespace GrandCoopV.Client
             {
                 TickHostWingmanSpawn();
                 CheckHostProtagonistSwitch();
-                TickHostWorldStateScan(now);
+                _worldState.TickHostWorldStateScan(now);
                 // EVERY FRAME on Host: stop double vehicles & physics clipping BEFORE GTA V resolves a single crash impulse!
                 GuardHostAgainstDuplicateRemoteVehicles();
             }
@@ -77,9 +77,18 @@ namespace GrandCoopV.Client
                 TickPendingDialogue();
                 TickPendingCutscene();
                 TickBuddyAutoRespawnAndRegroup();
-                TickBuddyDoorSync();
+                _doorSync.TickBuddyDoorSync();
                 TickBuddyWingmanSeat();
-                DrawBuddyMissionHud();
+                _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
+                    _coopHudEnabled,
+                    _lastHostInMission,
+                    _menuOpen,
+                    _buddyPlayingCutscene,
+                    _lastHostHasObj,
+                    _lastHostObjPos,
+                    _lastHostObjHint,
+                    _lastHostHpPct,
+                    _lastHostArmorVal));
             }
 
             // Every 200ms on Host: fast detection of dialogue lines, cutscenes & ally mission vehicle durability shield
@@ -97,7 +106,7 @@ namespace GrandCoopV.Client
                 RunPeriodicSync();
                 if (_roleKnown && !_isHost)
                 {
-                    CheckPartnerFullVehiclePrompt();
+                    _radioHud.CheckPartnerFullVehiclePrompt(_buddyPlayingCutscene, _menuOpen);
                 }
             }
 
@@ -123,18 +132,15 @@ namespace GrandCoopV.Client
             }
 
             // Every 750ms on both Host & Buddy: sync driven vehicle damage (doors, windows, tires, body/engine health)
-            if (_roleKnown && (now - _lastVehDmgSend).TotalMilliseconds >= 750)
+            if (_roleKnown)
             {
-                _lastVehDmgSend = now;
-                CheckAndSendVehicleDamage();
+                _worldState.MaybeCheckAndSendVehicleDamage(now);
             }
 
             // Every 1.2s on both Host & Buddy: sync outfits, hats, glasses, helmets & cutscene clothes
-            if (_roleKnown && (now - _lastOutfitCheck).TotalMilliseconds >= 1200)
+            if (_roleKnown)
             {
-                _lastOutfitCheck = now;
-                CheckAndSendLocalOutfit();
-                ReapplyRemotePlayerProps();
+                _outfitSync.MaybeTickOutfitCheck(now);
             }
 
             // Every 5s on both Host & Buddy: stream live diagnostics to server console
@@ -173,7 +179,7 @@ namespace GrandCoopV.Client
 
         // Bulletproof live remote-player Ped resolver:
         // RageCoop's pl.Character.MainPed can go NULL or point to a recycled random NPC handle after respawns/cutscenes/model swaps!
-        // Always prefer EntityPool.PedsByID[pl.PedID] or live SyncedPed (IsPlayer / OwnerID) verified against pl.Position!
+        // Uses optional Player.PedID when present, otherwise scans live SyncedPed entries (IsPlayer / OwnerID) verified against pl.Position.
         private Ped GetRemotePlayerPed(int playerId)
         {
             try
@@ -203,7 +209,7 @@ namespace GrandCoopV.Client
                                         return directSp.MainPed;
                                 }
                             }
-                            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed", coopEx); }
+                            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed.PedIdLookup", coopEx); }
                         }
 
                         // 2. Scan live SyncedPeds in EntityPool for IsPlayer / matching OwnerID / closest to netPos
@@ -219,13 +225,13 @@ namespace GrandCoopV.Client
                             bool isPlayerPed = false;
                             if (_spIsPlayerProp != null)
                             {
-                                try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed", coopEx); }
+                                try { isPlayerPed = (bool)_spIsPlayerProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed.IsPlayerProp", coopEx); }
                             }
 
                             int ownerId = 0;
                             if (_spOwnerIdProp != null)
                             {
-                                try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed", coopEx); }
+                                try { ownerId = Convert.ToInt32(_spOwnerIdProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed.OwnerIdProp", coopEx); }
                             }
                             if (ownerId == 0 && _spPlayerProp != null)
                             {
@@ -234,7 +240,7 @@ namespace GrandCoopV.Client
                                     RageCoop.Client.Player spPl = _spPlayerProp.GetValue(sp, null) as RageCoop.Client.Player;
                                     if (spPl != null) ownerId = spPl.ID;
                                 }
-                                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed", coopEx); }
+                                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed.OwnerPlayerProp", coopEx); }
                             }
 
                             float d = hasNetPos ? sp.MainPed.Position.DistanceTo(netPos) : 0f;
@@ -267,7 +273,7 @@ namespace GrandCoopV.Client
                     bool charIsPlayer = true;
                     if (_spIsPlayerProp != null)
                     {
-                        try { charIsPlayer = (bool)_spIsPlayerProp.GetValue(pl.Character, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed", coopEx); }
+                        try { charIsPlayer = (bool)_spIsPlayerProp.GetValue(pl.Character, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed.CharIsPlayerProp", coopEx); }
                     }
                     if (charIsPlayer && (!hasNetPos || pl.Character.MainPed.Position.DistanceTo(netPos) < 35f))
                     {
@@ -275,13 +281,13 @@ namespace GrandCoopV.Client
                     }
                 }
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRemotePlayerPed.Fallback", coopEx); }
             return null;
         }
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
-            if (!_running || IsSuperseded())
+            if (!_running || _hotReload.IsSuperseded())
             {
                 OnStop();
                 return;

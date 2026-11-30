@@ -19,17 +19,22 @@ namespace GrandCoopV.Core
         private readonly SaveRateLimiter _rateLimiter;
         private readonly IServerSessionTransport _transport;
         private readonly IProfilePersistence _persistence;
+        private readonly SessionMembership _membership;
 
         public CharacterProfileRouter(
             IServerSessionTransport transport,
             IProfilePersistence persistence,
             int maxSavesPerWindow = 6,
-            int windowSeconds = 5)
+            int windowSeconds = 5,
+            SessionMembership membership = null)
         {
             _transport = transport ?? throw new ArgumentNullException(nameof(transport));
             _persistence = persistence ?? throw new ArgumentNullException(nameof(persistence));
             _rateLimiter = new SaveRateLimiter(maxSavesPerWindow, windowSeconds);
+            _membership = membership;
         }
+
+        private bool IsPeerAccepted(int playerId) => _membership == null || _membership.IsAccepted(playerId);
 
         public void HandlePlayerDisconnected(int playerId, string username)
         {
@@ -47,6 +52,12 @@ namespace GrandCoopV.Core
 
         public bool HandleCharSave(int playerId, string username, object[] args, DateTime nowUtc)
         {
+            if (!IsPeerAccepted(playerId))
+            {
+                _transport.LogWarning($"[CharProfileServer] Ignored profile save from unaccepted peer '{username}' (id={playerId})");
+                return false;
+            }
+
             string rawPayload = (args != null && args.Length > 0) ? args[0] as string : null;
             if (string.IsNullOrWhiteSpace(rawPayload))
             {
@@ -97,6 +108,12 @@ namespace GrandCoopV.Core
 
         public void HandleCharReq(int playerId, string username)
         {
+            if (!IsPeerAccepted(playerId))
+            {
+                _transport.LogWarning($"[CharProfileServer] Ignored profile request from unaccepted peer '{username}' (id={playerId})");
+                return;
+            }
+
             string savedProfile = _persistence.LoadProfile(username ?? string.Empty) ?? string.Empty;
             _transport.SendToClient(playerId, CoopEvents.CharLoad, savedProfile);
 
@@ -147,7 +164,11 @@ namespace GrandCoopV.Core
         {
             List<ConnectedPeerInfo> peers = _transport.SnapshotReadyPeers(excludeClientId: excludeId);
             var ids = new List<int>(peers.Count);
-            for (int i = 0; i < peers.Count; i++) ids.Add(unchecked((int)peers[i].Id));
+            for (int i = 0; i < peers.Count; i++)
+            {
+                int id = unchecked((int)peers[i].Id);
+                if (IsPeerAccepted(id)) ids.Add(id);
+            }
             return ids;
         }
     }

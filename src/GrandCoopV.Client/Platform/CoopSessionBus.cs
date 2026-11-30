@@ -14,6 +14,13 @@ namespace GrandCoopV.Client
         public static bool AllowDebugSnapshots { get; set; }
         public static Func<int, Ped> ResolveRemotePlayerPed { get; set; }
         public static Action<int, Action, Action<string>> RequestPartnerShopPurchase { get; set; }
+        public static RoleSessionController RoleSession { get; set; }
+        public static event Action<bool, bool, bool, int> RoleChanged;
+
+        public static void NotifyRoleChanged(bool hadRole, bool wasHost, bool isHost, int hostPlayerId)
+        {
+            RoleChanged?.Invoke(hadRole, wasHost, isHost, hostPlayerId);
+        }
 
         public static void ClearStudioHooks()
         {

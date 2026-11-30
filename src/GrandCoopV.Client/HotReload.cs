@@ -9,11 +9,23 @@ using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
-    public partial class StoryCoopSyncClient
+    internal sealed class HotReloadController
     {
-        private bool _skipPartnerRestoreOnStop = false;
+        private readonly StoryCoopSyncClient _owner;
+        private readonly Func<bool> _isRunning;
+        private readonly Action _stopOwner;
+
         private static readonly string CachedAssemblyHash = ComputeAssemblyHash();
         private static string _hotReloadedHashOverride = string.Empty;
+
+        public bool SkipPartnerRestoreOnStop { get; set; }
+
+        public HotReloadController(StoryCoopSyncClient owner, Func<bool> isRunning, Action stopOwner)
+        {
+            _owner = owner;
+            _isRunning = isRunning;
+            _stopOwner = stopOwner;
+        }
 
         private static string ComputeAssemblyHash()
         {
@@ -34,7 +46,7 @@ namespace GrandCoopV.Client
             }
         }
 
-        private static string GetLoadedClientHash()
+        public static string GetLoadedClientHash()
         {
             return !string.IsNullOrEmpty(_hotReloadedHashOverride) ? _hotReloadedHashOverride : CachedAssemblyHash;
         }
@@ -50,15 +62,15 @@ namespace GrandCoopV.Client
             _hotReloadedHashOverride = hash ?? string.Empty;
         }
 
-        private bool IsSuperseded()
+        public bool IsSuperseded()
         {
-            ClientResource res = CurrentResource;
-            return res != null && res.Scripts != null && !res.Scripts.Contains(this);
+            ClientResource res = _owner.CurrentResource;
+            return res != null && res.Scripts != null && !res.Scripts.Contains(_owner);
         }
 
-        private void OnClientHotReloadChunk(CustomEventReceivedArgs e)
+        public void OnClientHotReloadChunk(CustomEventReceivedArgs e)
         {
-            if (!_running || IsSuperseded() || _hotReloadInProgress) return;
+            if (!_isRunning() || IsSuperseded() || _hotReloadInProgress) return;
             if (e == null || e.Args == null || e.Args.Length < 5) return;
 
             if (!SafeArgs.TryGetString(e.Args, 0, out string rawHash, 128) || string.IsNullOrWhiteSpace(rawHash)) return;
@@ -103,7 +115,7 @@ namespace GrandCoopV.Client
 
         private void PerformLiveHotSwap(byte[] dllBytes, string hash, string dllName)
         {
-            if (!_running || IsSuperseded())
+            if (!_isRunning() || IsSuperseded())
             {
                 _hotReloadInProgress = false;
                 return;
@@ -113,7 +125,7 @@ namespace GrandCoopV.Client
             var startedNew = new List<ClientScript>();
             try
             {
-                ClientResource resRef = CurrentResource;
+                ClientResource resRef = _owner.CurrentResource;
                 Assembly oldAsm = typeof(StoryCoopSyncClient).Assembly;
 
                 Assembly newAsm = Assembly.Load(dllBytes);
@@ -154,7 +166,7 @@ namespace GrandCoopV.Client
                 }
 
                 stoppedOld = true;
-                _skipPartnerRestoreOnStop = true;
+                SkipPartnerRestoreOnStop = true;
 
                 try
                 {
@@ -165,7 +177,7 @@ namespace GrandCoopV.Client
                     CoopLog.WarnThrottled("HotReload.StopStudio", ex);
                 }
 
-                this.OnStop();
+                _stopOwner();
 
                 if (resRef != null && resRef.Scripts != null)
                 {
@@ -197,7 +209,7 @@ namespace GrandCoopV.Client
             }
         }
 #else
-        private bool IsSuperseded() => false;
+        public bool IsSuperseded() => false;
 #endif
     }
 }

@@ -55,7 +55,7 @@ namespace GrandCoopV.Client
                 _lastHostHasObj = hasObj;
                 _lastHostObjPos = new Vector3(ox, oy, oz);
                 _lastHostObjHint = hostObjHint;
-                ApplySyncedHostDoors(encodedDoors);
+                _doorSync.ApplySyncedHostDoors(encodedDoors);
                 Ped me = Game.Player.Character;
                 if (me == null || !me.Exists()) return;
 
@@ -499,7 +499,7 @@ namespace GrandCoopV.Client
                         SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
                         if (sv != null && (_hostOriginatedVehIds.Contains(sv.ID) || sv.ID == _buddyMyWingmanSyncId)) continue;
                     }
-                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.SweepPartnerLocalVehicles", coopEx); }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.SweepPartnerLocalVehicles.LookupSyncVeh", coopEx); }
                 }
 
                 Ped drv = v.Driver;
@@ -541,7 +541,7 @@ namespace GrandCoopV.Client
                     _delVehsCount++;
                 }
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.SweepPartnerLocalVehicles", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.SweepPartnerLocalVehicles.DeleteLoop", coopEx); }
         }
 
 
@@ -556,7 +556,7 @@ namespace GrandCoopV.Client
                     return zone.Trim();
                 }
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetSafeLocationLabel", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetSafeLocationLabel.Zone", coopEx); }
             try
             {
                 string street = World.GetStreetName(pos);
@@ -565,7 +565,7 @@ namespace GrandCoopV.Client
                     return street.Trim();
                 }
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetSafeLocationLabel", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetSafeLocationLabel.Street", coopEx); }
             return "";
         }
 
@@ -591,7 +591,7 @@ namespace GrandCoopV.Client
             string blipsPayload = CollectHostBlips(me, isMission, out hasObj, out objPos, out primaryBlipColor, out primaryBlipSprite);
             string objHint = BuildHostObjectiveHint(isMission, hasObj, objPos, primaryBlipColor, primaryBlipSprite);
 
-            string encodedDoors = BuildHostDoorsPayload(me);
+            string encodedDoors = _doorSync.BuildHostDoorsPayload(me);
             Vector3 hostPos = me.Position;
             int maxWanted = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
             int hpPct = Math.Max(0, Math.Min(100, (int)(((me.Health - 100f) / Math.Max(1f, me.MaxHealth - 100f)) * 100f)));

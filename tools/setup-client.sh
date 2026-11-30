@@ -6,7 +6,7 @@
 set -euo pipefail
 
 SHVDN_API_URL="https://api.github.com/repos/scripthookvdotnet/scripthookvdotnet-nightly/releases/latest"
-RAGECOOP_API_URL="https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/latest"
+RAGECOOP_API_URL="https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/tags/nightly"
 SCRIPTHOOKV_URL="http://www.dev-c.com/gtav/scripthookv/"
 USER_AGENT="GrandCoopV-Setup"
 

@@ -108,7 +108,7 @@ namespace GrandCoopV.Client
                     _hostCutsceneSentName = "";
                     _hostCutsceneStartTime = DateTime.UtcNow;
                     SnapshotHostPreCutsceneRemoteVehicles();
-                    SyncHostLiveCutsceneOutfits(true);
+                    _outfitSync.SyncHostLiveCutsceneOutfits(true);
                 }
                 HideSyncedEntitiesDuringCutscene();
             }
@@ -118,7 +118,7 @@ namespace GrandCoopV.Client
                 _hostCutsceneEndedAt = DateTime.UtcNow;
                 RestoreHiddenCutsceneEntities();
                 _hostCutsceneSentName = "";
-                _lastHostCutsceneOutfitSigs.Clear();
+                _outfitSync.ClearHostCutsceneOutfitSigs();
                 SendHostCutsceneStop();
                 _hostWaitControlAfterCutscene = true;
                 _hostControlRegainedAt = DateTime.MinValue;
@@ -136,7 +136,7 @@ namespace GrandCoopV.Client
             // 1. Cutscene name resolution + periodic outfit sync (transitions handled per-frame in TickHostCutsceneState)
             if (_hostCutsceneActive)
             {
-                SyncHostLiveCutsceneOutfits(false);
+                _outfitSync.SyncHostLiveCutsceneOutfits(false);
 
                 if (string.IsNullOrEmpty(_hostCutsceneSentName) &&
                     (DateTime.UtcNow - _hostCutsceneStartTime).TotalSeconds <= 4.0)
@@ -147,7 +147,7 @@ namespace GrandCoopV.Client
                         if (Function.Call<bool>(Hash.HAS_THIS_CUTSCENE_LOADED, cname))
                         {
                             _hostCutsceneSentName = cname;
-                            SyncHostLiveCutsceneOutfits(true);
+                            _outfitSync.SyncHostLiveCutsceneOutfits(true);
                             API.SendCustomEvent(EVT_CUTSCENE_START, cname);
                             if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured cutscene: " + cname);
                             break;
@@ -582,7 +582,7 @@ namespace GrandCoopV.Client
                         }
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities.UnhidePeds", coopEx); }
             }
 
             // Build list of nearby local Host mission vehicles so we apply pairwise no-collision BEFORE restoring world collision
@@ -608,7 +608,7 @@ namespace GrandCoopV.Client
                         }
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities.UnhideVehs", coopEx); }
             }
 
             for (int i = 0; i < _hiddenForCutscene.Count; i++)
@@ -621,7 +621,7 @@ namespace GrandCoopV.Client
                         _hiddenForCutscene[i].IsVisible = true;
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities.ReshowNametags", coopEx); }
             }
             for (int i = 0; i < _collisionDisabledCutsceneVehs.Count; i++)
             {
@@ -651,17 +651,17 @@ namespace GrandCoopV.Client
                         Function.Call(Hash.SET_ENTITY_COLLISION, cv.Handle, true, true);
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities.CleanupStandIns", coopEx); }
             }
             _collisionDisabledCutsceneVehs.Clear();
             _hiddenForCutscene.Clear();
-            CleanupCutsceneStandInPeds();
+            _outfitSync.CleanupCutsceneStandInPeds();
             try
             {
                 Ped me = Game.Player.Character;
                 if (me != null && me.Exists()) me.IsVisible = true;
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RestoreHiddenCutsceneEntities.RestoreLocalVis", coopEx); }
         }
 
         private void OnCutsceneStartReceived(CustomEventReceivedArgs e)
@@ -680,7 +680,7 @@ namespace GrandCoopV.Client
 
                 _pendingCutscene = cname;
                 _pendingCutsceneRequestedAt = DateTime.UtcNow;
-                PreloadCutsceneStandInModels();
+                _outfitSync.PreloadCutsceneStandInModels();
                 Function.Call(Hash.REQUEST_CUTSCENE, cname, 8);
             });
         }

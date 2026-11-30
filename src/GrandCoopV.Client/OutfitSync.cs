@@ -5,13 +5,68 @@ using System.Text;
 using GTA;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Protocol;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
-    public partial class StoryCoopSyncClient
+    internal sealed class OutfitSyncController
     {
+        private readonly Func<bool> _isRunning;
+        private readonly Func<bool> _isHost;
+        private readonly Func<bool> _isBuddyPlayingCutscene;
+        private readonly Func<int, Ped> _getRemotePlayerPed;
+        private readonly Func<int, bool> _isStoryProtagonistModel;
+        private readonly Action<string, string, double> _sendDiag;
+
+        public OutfitSyncController(
+            Func<bool> isRunning,
+            Func<bool> isHost,
+            Func<bool> isBuddyPlayingCutscene,
+            Func<int, Ped> getRemotePlayerPed,
+            Func<int, bool> isStoryProtagonistModel,
+            Action<string, string, double> sendDiag)
+        {
+            _isRunning = isRunning;
+            _isHost = isHost;
+            _isBuddyPlayingCutscene = isBuddyPlayingCutscene;
+            _getRemotePlayerPed = getRemotePlayerPed;
+            _isStoryProtagonistModel = isStoryProtagonistModel;
+            _sendDiag = sendDiag;
+        }
+
+        public bool SyncHostOutfitToBuddy
+        {
+            get => _syncHostOutfitToBuddy;
+            set => _syncHostOutfitToBuddy = value;
+        }
+
+        public void ResetBroadcastCache()
+        {
+            _lastLocalOutfitSig = "";
+        }
+
+        public void ClearHostCutsceneOutfitSigs()
+        {
+            _lastHostCutsceneOutfitSigs.Clear();
+        }
+
+        public void ResetHostOutfitCache()
+        {
+            _hasHostOutfit = false;
+        }
+
+        public void MaybeTickOutfitCheck(DateTime now)
+        {
+            if ((now - _lastOutfitCheck).TotalMilliseconds >= 1200)
+            {
+                _lastOutfitCheck = now;
+                CheckAndSendLocalOutfit();
+                ReapplyRemotePlayerProps();
+            }
+        }
+
         private static readonly int[] SyncedPropSlots = new int[] { 0, 1, 2, 6, 7 }; // Hat, Glasses, Ears, Watch, Bracelet
 
         private static readonly string[] CommonCutsceneVehicleSlots = new string[]
@@ -154,7 +209,7 @@ namespace GrandCoopV.Client
             return null;
         }
 
-        private void CheckAndSendLocalOutfit()
+        public void CheckAndSendLocalOutfit()
         {
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
@@ -174,12 +229,12 @@ namespace GrandCoopV.Client
             if (sig != _lastLocalOutfitSig)
             {
                 _lastLocalOutfitSig = sig;
-                API.SendCustomEvent(EVT_OUTFIT_SYNC, API.LocalPlayerID, modelHash, compStr, propStr, _isHost);
+                API.SendCustomEvent(CoopEvents.OutfitSync, new OutfitSyncMessage(API.LocalPlayerID, modelHash, compStr, propStr, _isHost()).Encode());
             }
 
             // On Host: also track any other nearby Story Protagonist NPCs (Michael/Franklin/Trevor)
             // so multi-protagonist cutscenes ALWAYS dress ALL protagonists in Host's exact outfits!
-            if (_isHost)
+            if (_isHost())
             {
                 try
                 {
@@ -189,7 +244,7 @@ namespace GrandCoopV.Client
                         Ped p = near[i];
                         if (p == null || !p.Exists() || p == me) continue;
                         int mh = p.Model.Hash;
-                        if (mh == modelHash || !IsStoryProtagonistModel(mh)) continue;
+                        if (mh == modelHash || !_isStoryProtagonistModel(mh)) continue;
 
                         string cStr, pStr;
                         CapturePedHandleOutfitStrings(p.Handle, out cStr, out pStr);
@@ -200,19 +255,19 @@ namespace GrandCoopV.Client
                             _lastHostNearbyProtagSigs[mh] = pSig;
                             string[] aliases = GetCutsceneSlotAliasesForModel(mh);
                             string primarySlot = aliases != null && aliases.Length > 0 ? aliases[0] : "";
-                            API.SendCustomEvent(EVT_COOP_CMD, "CS_OUTFIT", primarySlot, mh, cStr, pStr);
+                            API.SendCustomEvent(CoopEvents.CoopCmd, "CS_OUTFIT", primarySlot, mh, cStr, pStr);
                         }
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CheckAndSendLocalOutfit", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSyncController.CheckAndSendLocalOutfit", coopEx); }
             }
         }
 
         // On Host: capture the EXACT live outfits of every protagonist actor inside the active cutscene
         // (including mission-scripted outfits applied the frame the cutscene starts!) and stream to Partners.
-        private void SyncHostLiveCutsceneOutfits(bool force)
+        public void SyncHostLiveCutsceneOutfits(bool force)
         {
-            if (!_isHost || !_running) return;
+            if (!_isHost() || !_isRunning()) return;
             DateTime now = DateTime.UtcNow;
             if (!force && (now - _lastHostCutsceneOutfitScan).TotalMilliseconds < 350.0) return;
             _lastHostCutsceneOutfitScan = now;
@@ -249,7 +304,7 @@ namespace GrandCoopV.Client
                             ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, slot, 0);
                         }
                     }
-                    catch { ent = 0; }
+                    catch (Exception ex) { CoopLog.WarnThrottled("OutfitSyncController.GetCutsceneEntity", ex); ent = 0; }
 
                     if (ent == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ent) || !Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent))
                         continue;
@@ -264,16 +319,16 @@ namespace GrandCoopV.Client
                     if (force || !_lastHostCutsceneOutfitSigs.TryGetValue(slot, out prev) || prev != sig)
                     {
                         _lastHostCutsceneOutfitSigs[slot] = sig;
-                        API.SendCustomEvent(EVT_COOP_CMD, "CS_OUTFIT", slot, actualModel, cStr, pStr);
+                        API.SendCustomEvent(CoopEvents.CoopCmd, "CS_OUTFIT", slot, actualModel, cStr, pStr);
                     }
                     break;
                 }
             }
         }
 
-        private void HandleCutsceneOutfitReceived(string slotName, int modelHash, string compStr, string propStr)
+        public void HandleCutsceneOutfitReceived(string slotName, int modelHash, string compStr, string propStr)
         {
-            if (_isHost || !_running) return;
+            if (_isHost() || !_isRunning()) return;
             if (IsFreemodePedModel(modelHash)) return;
 
             StoredPedOutfit outfit = ParseStoredPedOutfit(modelHash, compStr, propStr);
@@ -287,16 +342,16 @@ namespace GrandCoopV.Client
             }
 
             // If a cutscene is currently playing on Partner, apply directly onto the live cutscene actor right away!
-            if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+            if (_isBuddyPlayingCutscene() || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
             {
                 _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
                 ApplyLiveCutsceneActorOutfits();
             }
         }
 
-        private void OnOutfitSyncReceived(CustomEventReceivedArgs e)
+        public void OnOutfitSyncReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || !GrandCoopV.Protocol.OutfitSyncMessage.TryDecode(e?.Args, out GrandCoopV.Protocol.OutfitSyncMessage msg)) return;
+            if (!_isRunning() || !OutfitSyncMessage.TryDecode(e?.Args, out OutfitSyncMessage msg)) return;
             int senderId = msg.SenderId;
             int modelHash = msg.ModelHash;
             string compStr = msg.CompStr;
@@ -305,7 +360,7 @@ namespace GrandCoopV.Client
 
             API.QueueAction(() =>
             {
-                if (!_running) return;
+                if (!_isRunning()) return;
 
                 StoredPedOutfit parsed = ParseStoredPedOutfit(modelHash, compStr, propStr);
                 int[] draw = parsed.Draw;
@@ -315,7 +370,7 @@ namespace GrandCoopV.Client
                 int[] pTex = parsed.PropTex;
 
                 // If sender uses a custom Freemode character, CharacterCreator owns their full look — yield cleanly!
-                Ped remotePed = GetRemotePlayerPed(senderId);
+                Ped remotePed = _getRemotePlayerPed(senderId);
                 if (IsFreemodePedModel(modelHash) || IsPlayerUsingFreemodeProfile(senderId, remotePed))
                 {
                     _remotePropIdx.Remove(senderId);
@@ -335,7 +390,7 @@ namespace GrandCoopV.Client
 
                 // Cache Host's full outfit for Buddy cutscenes & optional Buddy outfit mirroring
                 // (never cache or mirror Freemode outfits through OutfitSync!)
-                if (fromHost && !_isHost && !IsFreemodePedModel(modelHash) && !IsPlayerUsingFreemodeProfile(senderId, remotePed))
+                if (fromHost && !_isHost() && !IsFreemodePedModel(modelHash) && !IsPlayerUsingFreemodeProfile(senderId, remotePed))
                 {
                     _hostModelHash = modelHash;
                     _hostDraw = draw;
@@ -357,7 +412,7 @@ namespace GrandCoopV.Client
                         }
                     }
 
-                    if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                    if (_isBuddyPlayingCutscene() || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
                     {
                         _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
                         ApplyLiveCutsceneActorOutfits();
@@ -366,11 +421,11 @@ namespace GrandCoopV.Client
             });
         }
 
-        private void ReapplyRemotePlayerProps()
+        public void ReapplyRemotePlayerProps()
         {
             foreach (KeyValuePair<int, int[]> kv in _remotePropIdx)
             {
-                Ped rp = GetRemotePlayerPed(kv.Key);
+                Ped rp = _getRemotePlayerPed(kv.Key);
                 if (rp != null && rp.Exists() && !IsPlayerUsingFreemodeProfile(kv.Key, rp) && _remotePropTex.ContainsKey(kv.Key))
                 {
                     ApplyPropsToPed(rp, kv.Value, _remotePropTex[kv.Key]);
@@ -439,7 +494,7 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void ApplyHostOutfitToCutsceneProtagonist()
+        public void ApplyHostOutfitToCutsceneProtagonist()
         {
             // Apply cached outfits for ALL 3 protagonists across all common Rockstar cutscene slot names
             foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
@@ -460,9 +515,9 @@ namespace GrandCoopV.Client
 
         // While cutscene is actively playing on Partner, directly enforce Host's exact clothes & props
         // onto every live protagonist actor (including clearing unwanted default hats/glasses!).
-        private void ApplyLiveCutsceneActorOutfits()
+        public void ApplyLiveCutsceneActorOutfits()
         {
-            if (_isHost || !_running) return;
+            if (_isHost() || !_isRunning()) return;
             DateTime now = DateTime.UtcNow;
             if ((now - _lastBuddyLiveCutsceneOutfitApply).TotalMilliseconds < 150.0) return;
             _lastBuddyLiveCutsceneOutfitApply = now;
@@ -482,7 +537,7 @@ namespace GrandCoopV.Client
                     appliedHandles.Add(ent);
                     ApplyComponentsToPedHandle(ent, o.Draw, o.Tex, o.Pal);
                     ApplyPropsToPedHandle(ent, o.PropIdx, o.PropTex);
-                    SendDiag("CS_CLOTHES", "slot=" + kv.Key + " m=0x" + o.ModelHash.ToString("X"), 5.0);
+                    _sendDiag("CS_CLOTHES", "slot=" + kv.Key + " m=0x" + o.ModelHash.ToString("X"), 5.0);
                 }
             }
 
@@ -508,18 +563,18 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void PreloadCutsceneStandInModels()
+        public void PreloadCutsceneStandInModels()
         {
             foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
             {
-                if (IsStoryProtagonistModel(kv.Key))
+                if (_isStoryProtagonistModel(kv.Key))
                 {
                     Function.Call(Hash.REQUEST_MODEL, kv.Key);
                 }
             }
         }
 
-        private void CleanupCutsceneStandInPeds()
+        public void CleanupCutsceneStandInPeds()
         {
             for (int i = 0; i < _cutsceneStandInPedHandles.Count; i++)
             {
@@ -533,7 +588,7 @@ namespace GrandCoopV.Client
                         if (ent != null && ent.Exists()) ent.Delete();
                     }
                 }
-                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CleanupCutsceneStandInPeds", coopEx); }
+                catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSyncController.CleanupCutsceneStandInPeds", coopEx); }
             }
             _cutsceneStandInPedHandles.Clear();
         }
@@ -542,7 +597,7 @@ namespace GrandCoopV.Client
         // Spawns a real temporary Michael/Franklin/Trevor Ped dressed in Host's EXACT clothes & props,
         // and registers THAT real ped with usage=0 (CU_ANIMATE_EXISTING_SCRIPT_ENTITY) — identical to
         // how Rockstar's own SP mission scripts pass PLAYER_PED_ID() into cutscenes!
-        private void RegisterProtagonistsWithHostOutfitsForCutscene()
+        public void RegisterProtagonistsWithHostOutfitsForCutscene()
         {
             CleanupCutsceneStandInPeds();
 
@@ -601,13 +656,13 @@ namespace GrandCoopV.Client
 
                                 _cutsceneStandInPedHandles.Add(handle);
                                 registeredReal = true;
-                                SendDiag("CS_STANDIN", string.Format(CultureInfo.InvariantCulture,
+                                _sendDiag("CS_STANDIN", string.Format(CultureInfo.InvariantCulture,
                                     "name={0} c3={1}/{2} c4={3}/{4} c11={5}/{6}",
                                     primaryName, outfit.Draw[3], outfit.Tex[3], outfit.Draw[4], outfit.Tex[4], outfit.Draw[11], outfit.Tex[11]), 2.0);
                             }
                         }
                     }
-                    catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RegisterProtagonistsWithHostOutfitsForCutscene", coopEx); }
+                    catch (Exception coopEx) { CoopLog.WarnThrottled("OutfitSyncController.RegisterProtagonistsWithHostOutfitsForCutscene", coopEx); }
                 }
 
                 if (!registeredReal)
@@ -617,7 +672,7 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void RegisterCutsceneVehiclesAndKeepVisible()
+        public void RegisterCutsceneVehiclesAndKeepVisible()
         {
             // Register common story cutscene vehicle slots with usage=2 (create & animate default cutscene vehicle).
             // Synced world vehicles stay hidden during cutscenes (via HideSyncedEntitiesDuringCutscene) so
@@ -628,9 +683,9 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void CopyHostCharacterAndOutfitNow()
+        public void CopyHostCharacterAndOutfitNow()
         {
-            if (_isHost)
+            if (_isHost())
             {
                 _lastLocalOutfitSig = "";
                 CheckAndSendLocalOutfit();

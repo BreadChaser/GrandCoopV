@@ -577,15 +577,15 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void PartnerSaveGuard_FailedRecoveryDoesNotFireDuringNextSessionOrOverwriteBackup()
+        public void PartnerSaveGuard_FailedRecoveryDefersAcrossSessionKeepsHeartbeatAndRestoresOnExit()
         {
-            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-m1-" + Guid.NewGuid().ToString("N") + ".dat");
+            string tmpPath = Path.Combine(Path.GetTempPath(), "grandcoopv-m2-chained-" + Guid.NewGuid().ToString("N") + ".dat");
             try
             {
                 DateTime t0 = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc);
                 var backend = new RecordingPartnerSaveBackend
                 {
-                    ModelHash = unchecked((int)0x0D7114C9),
+                    ModelHash = unchecked((int)0x0D7114C9), // Michael
                     Money = 4500,
                     PlayTimeSeconds = 3600,
                     Weapons = BuildEndgame55RealWeaponFixture()
@@ -593,10 +593,10 @@ namespace GrandCoopV.Tests
 
                 var gPrev = new PartnerSaveGuard(tmpPath);
                 gPrev.EnterPartnerSession(backend, t0);
-                string originalFileContent = File.ReadAllText(tmpPath);
 
-                // Crash in Freemode -> reconnect -> recovery fails -> immediately enters Partner session
+                // Crash in Freemode with a co-op weapon -> reconnect -> recovery fails -> enters new Partner session
                 backend.ModelHash = 0x705E61F2;
+                gPrev.GrantSessionWeapon(backend, 0x6D544C99u, 20);
                 backend.FailNextModelSwap = true;
 
                 var gNext = new PartnerSaveGuard(tmpPath);
@@ -604,14 +604,36 @@ namespace GrandCoopV.Tests
                     gNext.RecoverOrDiscardStaleBaseline(backend, t0.AddMinutes(5), out _));
                 Assert.True(gNext.HasPendingRestoreRetry);
 
-                gNext.EnterPartnerSession(backend, t0.AddMinutes(6), allowHotReloadCarry: false);
+                gNext.EnterPartnerSession(backend, t0.AddMinutes(6));
 
-                // Retry MUST be disabled while active in the new session, and MUST NOT touch model or overwrite backup file!
+                // Retry MUST be deferred while active in the new session (no mid-session swap!)
                 Assert.False(gNext.HasPendingRestoreRetry);
                 Assert.False(gNext.TryRetryPendingRestore(backend, out _));
                 Assert.Equal(0x705E61F2, backend.ModelHash);
                 Assert.True(File.Exists(tmpPath));
-                Assert.Equal(originalFileContent, File.ReadAllText(tmpPath));
+
+                // Heartbeat during the session MUST advance the preserved original backup's hbSaveId
+                // using Michael's playtime even if wearing Freemode or another protagonist fallback (L3)
+                backend.PlayTimeSeconds = 3600 + 1800;
+                Assert.True(gNext.RecordSessionHeartbeat(backend, t0.AddMinutes(36)));
+                PartnerSaveSnapshot onDisk = PartnerBaselinePersistence.Deserialize(File.ReadAllText(tmpPath));
+                Assert.NotNull(onDisk);
+                Assert.Equal(unchecked((int)0x0D7114C9), onDisk.OriginalModelHash); // Original pre-crash baseline preserved!
+                Assert.Equal(55, onDisk.OriginalWeapons.Count);
+                Assert.Equal(3600 + 1800, onDisk.LastHeartbeatPlayTimeSeconds);
+
+                // If exit restore fails again, retry MUST re-arm and finish on the next tick!
+                backend.FailNextModelSwap = true;
+                Assert.False(gNext.ExitPartnerSession(backend, skipRestore: false, out _));
+                Assert.True(gNext.HasPendingRestoreRetry);
+                Assert.True(File.Exists(tmpPath));
+
+                Assert.True(gNext.TryRetryPendingRestore(backend, out string doneNotice));
+                Assert.NotNull(doneNotice);
+                Assert.False(File.Exists(tmpPath));
+                Assert.Equal(unchecked((int)0x0D7114C9), backend.ModelHash);
+                Assert.Equal(55, backend.Weapons.Count);
+                Assert.DoesNotContain(backend.Weapons, w => w.WeaponHash == 0x6D544C99u);
             }
             finally
             {

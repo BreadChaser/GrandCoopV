@@ -23,6 +23,10 @@ Quick operational reference for building, testing, and contributing to Grand Coo
   ```bash
   bash scripts/smoke-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server"
   ```
+- **Real-server multi-peer wire integration suite (wallet race, mismatch isolation, failover):**
+  ```bash
+  bash scripts/wire-test-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server" "$PWD/.ci-refs/server"
+  ```
 - **DevTools client build (includes opt-in hot-reload & debug snapshots):**
   ```bash
   dotnet build src/GrandCoopV.Client/GrandCoopV.Client.csproj -c Release \
@@ -38,5 +42,5 @@ Quick operational reference for building, testing, and contributing to Grand Coo
 3. Zero save-flagged `STAT_SET_INT` writes, zero `F9`/`F12` hotkey collisions, zero unchecked `Convert.To*(e.Args...)`, zero `AppDomain` shared-store keys, and zero empty `catch` blocks across `src/`.
 4. `BindingFlags.NonPublic` lives exclusively in `src/GrandCoopV.Client/Platform/RageCoopBridge.cs`; `Hash.SET_PLAYER_MODEL` lives exclusively in `src/GrandCoopV.Client/Platform/PlayerModelService.cs`.
 5. Release client DLLs must exclude dev-only hot-reload (`OnClientHotReloadChunk`); packaged zip must contain exactly 4 DLLs with zero `.pdb`/`.deps.json`.
-6. All `src/` files `<= 1,100` lines, all methods `<= 150` lines, semantic `Class.Method` log tags, `GrandCoopV.Client` / `GrandCoopV.Server` namespaces.
+6. All `src/` files `<= 1,100` lines, all methods `<= 150` lines, unique semantic `Class.Method` log tags, zero silent `catch { return/continue; }` blocks, `StoryCoopSyncClient` partials `<= 10` files / `<= 7,400` total lines, `GrandCoopV.Client` / `GrandCoopV.Server` namespaces.
 7. Never credit prior-build test runs to a new version in `docs/verification/`.

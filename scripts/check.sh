@@ -41,15 +41,15 @@ if [ "$SET_MODEL_CALLS" -ne 1 ]; then
   exit 1
 fi
 
-echo "==> Checking empty catch blocks across ALL of src/..."
-EMPTY_CATCH="$(grep -rnE 'catch\s*(\([^)]*\))?\s*\{\s*\}' src/ || true)"
+echo "==> Checking empty and silent catch blocks across ALL of src/..."
+EMPTY_CATCH="$(grep -rnE 'catch\s*(\([^)]*\))?\s*\{\s*(return|continue)?\s*;?\s*\}' src/ || true)"
 if [ -n "$EMPTY_CATCH" ]; then
-  echo "FAIL: empty catch block found in src/:"
+  echo "FAIL: empty or silent catch block found in src/:"
   echo "$EMPTY_CATCH"
   exit 1
 fi
 
-echo "==> Checking namespaces, semantic log tags, and file/method size limits..."
+echo "==> Checking namespaces, unique semantic log tags, and class/file/method size limits..."
 if grep -rn "namespace StoryCoopSync" src/; then
   echo "FAIL: legacy namespace StoryCoopSync found in src/ (use GrandCoopV.Client / GrandCoopV.Server)"
   exit 1
@@ -59,19 +59,32 @@ if grep -rnE 'WarnThrottled\("[^"]*\.L[0-9]+"' src/; then
   exit 1
 fi
 python3 - <<'PY'
-import glob, os, re, sys
+import collections, glob, os, re, sys
 
 root = "src"
 max_file_lines = 1100
 max_method_lines = 150
+max_sync_client_partials = 10
+max_sync_client_total_lines = 7400
 nested_type_re = re.compile(r'\b(class|struct|enum|interface)\s+[A-Za-z_]')
+warn_tag_re = re.compile(r'WarnThrottled\s*\(\s*"([^"]+)"')
 errors = []
+warn_tags = collections.defaultdict(list)
+sync_client_partials = 0
+sync_client_lines = 0
 
 for path in sorted(glob.glob(f"{root}/**/*.cs", recursive=True)):
     if "/obj/" in path or "/bin/" in path:
         continue
     with open(path, encoding="utf-8") as f:
         lines = f.readlines()
+    text = "".join(lines)
+    if "partial class StoryCoopSyncClient" in text:
+        sync_client_partials += 1
+        sync_client_lines += len(lines)
+    for idx_w, l in enumerate(lines, 1):
+        for m in warn_tag_re.finditer(l):
+            warn_tags[m.group(1)].append(f"{path}:{idx_w}")
     if len(lines) > max_file_lines:
         errors.append(f"file too large ({len(lines)} > {max_file_lines}): {path}")
 
@@ -138,6 +151,14 @@ for path in sorted(glob.glob(f"{root}/**/*.cs", recursive=True)):
                         if length > max_method_lines:
                             errors.append(f"method too long ({length} > {max_method_lines}): {path}:{start_line}-{idx} {sig[:80]}")
                 depth = max(0, depth - 1)
+
+if sync_client_partials > max_sync_client_partials:
+    errors.append(f"StoryCoopSyncClient partial file count too large ({sync_client_partials} > {max_sync_client_partials})")
+if sync_client_lines > max_sync_client_total_lines:
+    errors.append(f"StoryCoopSyncClient total lines too large ({sync_client_lines} > {max_sync_client_total_lines})")
+for tag, locs in sorted(warn_tags.items()):
+    if len(locs) > 1:
+        errors.append(f"duplicate WarnThrottled tag '{tag}' ({len(locs)}x): {', '.join(locs)}")
 
 if errors:
     for err in errors:

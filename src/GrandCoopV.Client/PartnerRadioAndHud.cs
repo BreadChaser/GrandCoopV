@@ -6,25 +6,91 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Protocol;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
-    public partial class StoryCoopSyncClient
+    internal readonly struct BuddyHudSnapshot
     {
+        public readonly bool Enabled;
+        public readonly bool HostInMission;
+        public readonly bool MenuOpen;
+        public readonly bool PlayingCutscene;
+        public readonly bool HostHasObjective;
+        public readonly Vector3 HostObjectivePos;
+        public readonly string HostObjectiveHint;
+        public readonly int HostHealthPct;
+        public readonly int HostArmor;
+
+        public BuddyHudSnapshot(
+            bool enabled,
+            bool hostInMission,
+            bool menuOpen,
+            bool playingCutscene,
+            bool hostHasObjective,
+            Vector3 hostObjectivePos,
+            string hostObjectiveHint,
+            int hostHealthPct,
+            int hostArmor)
+        {
+            Enabled = enabled;
+            HostInMission = hostInMission;
+            MenuOpen = menuOpen;
+            PlayingCutscene = playingCutscene;
+            HostHasObjective = hostHasObjective;
+            HostObjectivePos = hostObjectivePos;
+            HostObjectiveHint = hostObjectiveHint;
+            HostHealthPct = hostHealthPct;
+            HostArmor = hostArmor;
+        }
+    }
+
+    internal sealed class PartnerRadioHudController
+    {
+        public delegate bool TryFindFreeSeatDelegate(Vehicle veh, out VehicleSeat freeSeat);
+
+        private readonly Func<bool> _isRunning;
+        private readonly RoleSessionController _roleSession;
+        private readonly Func<Ped> _getHostRemotePed;
+        private readonly Func<int, Ped> _getRemotePlayerPed;
+        private readonly TryFindFreeSeatDelegate _tryFindFreePassengerSeat;
+
+        private int _lastFullVehPromptHandle = 0;
+        private DateTime _lastFullVehPromptAt = DateTime.MinValue;
+
+        public void ResetFullVehiclePrompt()
+        {
+            _lastFullVehPromptHandle = 0;
+        }
+
+        public PartnerRadioHudController(
+            Func<bool> isRunning,
+            RoleSessionController roleSession,
+            Func<Ped> getHostRemotePed,
+            Func<int, Ped> getRemotePlayerPed,
+            TryFindFreeSeatDelegate tryFindFreePassengerSeat)
+        {
+            _isRunning = isRunning;
+            _roleSession = roleSession;
+            _getHostRemotePed = getHostRemotePed;
+            _getRemotePlayerPed = getRemotePlayerPed;
+            _tryFindFreePassengerSeat = tryFindFreePassengerSeat;
+        }
+
         // ============================================================
         // 3. FULL-VEHICLE F8 WINGMAN HELP TOAST (ONCE PER VEHICLE ENTRY)
         // ============================================================
-        private void CheckPartnerFullVehiclePrompt()
+        public void CheckPartnerFullVehiclePrompt(bool buddyPlayingCutscene, bool menuOpen)
         {
-            if (_isHost || !_running || _buddyPlayingCutscene || _menuOpen) return;
+            if (_roleSession.IsHost || !_isRunning() || buddyPlayingCutscene || menuOpen) return;
             if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE)) return;
 
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
 
-            Ped hp = GetHostRemotePed();
+            Ped hp = _getHostRemotePed();
             if (hp == null || !hp.Exists() || !hp.IsInVehicle())
             {
                 _lastFullVehPromptHandle = 0;
@@ -46,7 +112,7 @@ namespace GrandCoopV.Client
             if (hostVeh.Handle == _lastFullVehPromptHandle) return;
 
             VehicleSeat freeSeat;
-            if (TryFindFreePassengerSeat(hostVeh, out freeSeat)) return;
+            if (_tryFindFreePassengerSeat(hostVeh, out freeSeat)) return;
 
             DateTime now = DateTime.UtcNow;
             if ((now - _lastFullVehPromptAt).TotalSeconds < 8.0) return;
@@ -62,40 +128,40 @@ namespace GrandCoopV.Client
         // ============================================================
         // 4. MINIMAL CO-OP PARTNER HUD ON BUDDY DURING MISSIONS
         // ============================================================
-        private void DrawBuddyMissionHud()
+        public void DrawBuddyMissionHud(BuddyHudSnapshot hud)
         {
-            if (_isHost || !_running || !_coopHudEnabled || !_lastHostInMission) return;
-            if (_menuOpen || _buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE)) return;
+            if (_roleSession.IsHost || !_isRunning() || !hud.Enabled || !hud.HostInMission) return;
+            if (hud.MenuOpen || hud.PlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE)) return;
 
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
             string objStr = "";
-            if (_lastHostHasObj && _lastHostObjPos.Length() > 1f)
+            if (hud.HostHasObjective && hud.HostObjectivePos.Length() > 1f)
             {
-                int dist = (int)me.Position.DistanceTo(_lastHostObjPos);
-                if (!string.IsNullOrEmpty(_lastHostObjHint))
+                int dist = (int)me.Position.DistanceTo(hud.HostObjectivePos);
+                if (!string.IsNullOrEmpty(hud.HostObjectiveHint))
                 {
-                    objStr = "  |  ~y~" + _lastHostObjHint + "~w~ (" + dist + "m)";
+                    objStr = "  |  ~y~" + hud.HostObjectiveHint + "~w~ (" + dist + "m)";
                 }
                 else
                 {
                     objStr = "  |  ~y~Obj:~w~ " + dist + "m";
                 }
             }
-            else if (!string.IsNullOrEmpty(_lastHostObjHint))
+            else if (!string.IsNullOrEmpty(hud.HostObjectiveHint))
             {
-                objStr = "  |  ~y~" + _lastHostObjHint + "~w~";
+                objStr = "  |  ~y~" + hud.HostObjectiveHint + "~w~";
             }
 
-            string hostHpCol = _lastHostHpPct > 50 ? "~g~" : (_lastHostHpPct > 25 ? "~y~" : "~r~");
-            string armStr = _lastHostArmorVal > 0 ? (" ~b~+" + _lastHostArmorVal + "~w~") : "";
-            string text = "~g~CO-OP~w~  Host: " + hostHpCol + _lastHostHpPct + "%~w~" + armStr + objStr + "  |  ~y~F8~w~ Ride";
+            string hostHpCol = hud.HostHealthPct > 50 ? "~g~" : (hud.HostHealthPct > 25 ? "~y~" : "~r~");
+            string armStr = hud.HostArmor > 0 ? (" ~b~+" + hud.HostArmor + "~w~") : "";
+            string text = "~g~CO-OP~w~  Host: " + hostHpCol + hud.HostHealthPct + "%~w~" + armStr + objStr + "  |  ~y~F8~w~ Ride";
 
             // Subtle compact pill at top-center so it never overlaps minimap or subtitles
             float x = 0.50f;
             float y = 0.012f;
-            float w = !string.IsNullOrEmpty(_lastHostObjHint) ? 0.44f : 0.34f;
+            float w = !string.IsNullOrEmpty(hud.HostObjectiveHint) ? 0.44f : 0.34f;
             float h = 0.026f;
 
             Function.Call(Hash.DRAW_RECT, x, y + h * 0.5f, w, h, 10, 14, 22, 165);
@@ -217,15 +283,15 @@ namespace GrandCoopV.Client
             }
         }
 
-        private int GetVehicleSyncIdForRadio(Vehicle v)
+        public int GetVehicleSyncIdForRadio(Vehicle v)
         {
-            if (v == null || !v.Exists() || _getVehicleByHandle == null) return 0;
+            if (v == null || !v.Exists() || RageCoopBridge.GetVehicleByHandle == null) return 0;
             try
             {
-                SyncedVehicle sv = _getVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
+                SyncedVehicle sv = RageCoopBridge.GetVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle;
                 if (sv != null) return sv.ID;
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetVehicleSyncIdForRadio", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("PartnerRadioHudController.GetVehicleSyncIdForRadio", coopEx); }
             return 0;
         }
 
@@ -239,7 +305,7 @@ namespace GrandCoopV.Client
                 foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
                 {
                     if (kv.Key == API.LocalPlayerID) continue;
-                    Ped rp = GetRemotePlayerPed(kv.Key);
+                    Ped rp = _getRemotePlayerPed(kv.Key);
                     if (rp == null || !rp.Exists()) continue;
                     if (rp.IsInVehicle() && rp.CurrentVehicle != null && rp.CurrentVehicle.Exists() &&
                         rp.CurrentVehicle.Handle == v.Handle)
@@ -248,7 +314,7 @@ namespace GrandCoopV.Client
                     }
                 }
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.VehicleHasAnotherRemotePlayer", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("PartnerRadioHudController.VehicleHasAnotherRemotePlayer", coopEx); }
             return false;
         }
 
@@ -263,16 +329,16 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_VEH_RADIO_STATION, v.Handle, norm);
                 Function.Call(Hash.SET_RADIO_TO_STATION_NAME, norm);
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ApplyRadioStationToVehicle", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("PartnerRadioHudController.ApplyRadioStationToVehicle", coopEx); }
         }
 
         private void BroadcastVehicleRadioStation(Vehicle v, string stationName)
         {
-            if (v == null || !v.Exists() || !_running || !API.IsOnServer) return;
+            if (v == null || !v.Exists() || !_isRunning() || !API.IsOnServer) return;
             string norm = NormalizeRadioStationName(stationName);
             int syncId = GetVehicleSyncIdForRadio(v);
             Vector3 p = v.Position;
-            API.SendCustomEvent(EVT_COOP_CMD, "RADIO_SYNC", API.LocalPlayerID, syncId, v.Model.Hash, p.X, p.Y, p.Z, norm);
+            API.SendCustomEvent(CoopEvents.CoopCmd, "RADIO_SYNC", API.LocalPlayerID, syncId, v.Model.Hash, p.X, p.Y, p.Z, norm);
         }
 
         private static string StepRadioStation(string current, int delta)
@@ -302,7 +368,7 @@ namespace GrandCoopV.Client
             }
             if (senderId != 0)
             {
-                Ped sp = GetRemotePlayerPed(senderId);
+                Ped sp = _getRemotePlayerPed(senderId);
                 if (sp != null && sp.Exists() && sp.IsInVehicle() && sp.CurrentVehicle != null &&
                     sp.CurrentVehicle.Exists() && sp.CurrentVehicle.Handle == myVeh.Handle)
                 {
@@ -331,12 +397,12 @@ namespace GrandCoopV.Client
                 FeedPost post = Notification.PostTicker("~y~Radio:~w~ " + GetFriendlyRadioName(stationName), false);
                 if (post != null) _lastRadioTickerHandle = post.Handle;
             }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ShowRadioTicker", coopEx); }
+            catch (Exception coopEx) { CoopLog.WarnThrottled("PartnerRadioHudController.ShowRadioTicker", coopEx); }
         }
 
-        private void HandleRadioSyncReceived(int senderId, int vehSyncId, int vehModelHash, Vector3 vehPos, string stationName)
+        public void HandleRadioSyncReceived(int senderId, int vehSyncId, int vehModelHash, Vector3 vehPos, string stationName)
         {
-            if (!_running || senderId == API.LocalPlayerID) return;
+            if (!_isRunning() || senderId == API.LocalPlayerID) return;
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || !me.IsInVehicle()) return;
             Vehicle myVeh = me.CurrentVehicle;
@@ -362,9 +428,9 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void HandleRadioReqReceived(int requesterId, int vehSyncId, int vehModelHash, Vector3 vehPos)
+        public void HandleRadioReqReceived(int requesterId, int vehSyncId, int vehModelHash, Vector3 vehPos)
         {
-            if (!_running || requesterId == API.LocalPlayerID) return;
+            if (!_isRunning() || requesterId == API.LocalPlayerID) return;
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || !me.IsInVehicle()) return;
             Vehicle myVeh = me.CurrentVehicle;
@@ -377,9 +443,9 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void TickVehicleRadioSync()
+        public void TickVehicleRadioSync(bool menuOpen)
         {
-            if (!_running || !_roleKnown) return;
+            if (!_isRunning() || !_roleSession.RoleKnown) return;
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists())
             {
@@ -419,7 +485,7 @@ namespace GrandCoopV.Client
                     _suppressRadioSendUntil = now.AddMilliseconds(2000);
                     int syncId = GetVehicleSyncIdForRadio(v);
                     Vector3 vp = v.Position;
-                    API.SendCustomEvent(EVT_COOP_CMD, "RADIO_REQ", API.LocalPlayerID, syncId, v.Model.Hash, vp.X, vp.Y, vp.Z);
+                    API.SendCustomEvent(CoopEvents.CoopCmd, "RADIO_REQ", API.LocalPlayerID, syncId, v.Model.Hash, vp.X, vp.Y, vp.Z);
                 }
                 else if (VehicleHasAnotherRemotePlayer(v))
                 {
@@ -436,7 +502,7 @@ namespace GrandCoopV.Client
             }
 
             // Allow PASSENGERS to change the car's radio even when another player (remote ped) is driving!
-            if (v.Driver != me && !_menuOpen && !API.IsChatFocused)
+            if (v.Driver != me && !menuOpen && !API.IsChatFocused)
             {
                 Function.Call(Hash.ENABLE_CONTROL_ACTION, 0, (int)GTA.Control.VehicleNextRadio, true);
                 Function.Call(Hash.ENABLE_CONTROL_ACTION, 0, (int)GTA.Control.VehiclePrevRadio, true);
