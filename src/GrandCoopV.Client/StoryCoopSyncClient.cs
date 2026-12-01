@@ -173,6 +173,9 @@ namespace GrandCoopV.Client
         private readonly HashSet<int> _hostCutsceneSpawnedRemoteVehIds = new HashSet<int>();
         private readonly HashSet<int> _hostOriginatedVehIds = new HashSet<int>();
         private readonly HashSet<int> _hostOriginatedVehHandles = new HashSet<int>();
+#if GRANDCOOP_DEVTOOLS
+        private readonly BugReportController _bugReport = new BugReportController();
+#endif
         private readonly HashSet<int> _boostedAllyVehHandles = new HashSet<int>();
         private readonly HashSet<int> _reportedDeadAllyVehHandles = new HashSet<int>();
         private readonly Dictionary<string, DateTime> _diagCooldowns = new Dictionary<string, DateTime>();

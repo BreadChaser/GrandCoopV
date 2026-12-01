@@ -218,6 +218,18 @@ namespace GrandCoopV.Client
             _recoveryMenu.Add(itemResync);
 
 #if GRANDCOOP_DEVTOOLS
+            NativeItem itemBugReport = new NativeItem(
+                "Send Bug Report + Screenshot",
+                "Opens a message box: type what went wrong and hit Enter to send your message + game screenshot.",
+                "F10"
+            );
+            itemBugReport.Activated += (s, e) => RunMenuAction(() =>
+            {
+                if (_menuPool != null) _menuPool.HideAll();
+                _bugReport.OpenPrompt();
+            });
+            _recoveryMenu.Add(itemBugReport);
+
             NativeItem itemSnap = new NativeItem(
                 "Capture Sync Comparison Snapshot",
                 "Dev-only: captures your GTA V frame + entity sync dump (and opted-in peers' frames) to compare visual desync."
@@ -225,6 +237,13 @@ namespace GrandCoopV.Client
             itemSnap.Activated += (s, e) => RunMenuAction(RequestSyncedDebugSnapshotPair);
             _recoveryMenu.Add(itemSnap);
 #endif
+
+            NativeItem itemResetWeps = new NativeItem(
+                "Reset My Co-op Weapons (Starter Kit)",
+                "Partner only: resets your separate co-op weapon inventory to Pistol & Knife without touching your SP save."
+            );
+            itemResetWeps.Activated += (s, e) => RunMenuAction(() => _partnerSession.ResetCoopLoadoutToStarter());
+            _recoveryMenu.Add(itemResetWeps);
 
             NativeItem itemRetry = new NativeItem(
                 "Kill Self (Retry / Skip Mission)",

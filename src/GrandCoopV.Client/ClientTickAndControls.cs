@@ -33,6 +33,9 @@ namespace GrandCoopV.Client
                 return;
 
             DrawMenuIfOpen();
+#if GRANDCOOP_DEVTOOLS
+            _bugReport.Tick(SubmitUserBugReport);
+#endif
             TickSyncStabilizer();
             _radioHud.TickVehicleRadioSync(_menuOpen);
             CheckLocalMeleeSwing();
@@ -314,6 +317,15 @@ namespace GrandCoopV.Client
                 return;
             }
             if (API.IsChatFocused) return;
+#if GRANDCOOP_DEVTOOLS
+            if (_bugReport.IsOpen) return;
+            if (e.KeyCode == Keys.F10 && !e.Shift && !e.Control && !e.Alt)
+            {
+                if (_menuPool != null) _menuPool.HideAll();
+                _bugReport.OpenPrompt();
+                return;
+            }
+#endif
             if (HandleMenuKeyDown(e.KeyCode)) return;
 
             if (e.KeyCode == Keys.F8)
@@ -446,6 +458,7 @@ namespace GrandCoopV.Client
                 }
             }
 
+            _worldState.EnsurePartnerInteriorLoaded(dest, me, GetHostRemotePed());
             Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
             if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
             {

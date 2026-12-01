@@ -42,8 +42,9 @@ namespace GrandCoopV.Client
             // Cargo Ship (intact vs sunk) & Train Crash & Red Carpet
             "cargoship", "sunkcargoship", "canyonriver01", "canyonriver01_traincrash", "railing_start", "railing_end",
             "redCarpet", "ch3_rd2_bishopschickengraffiti", "cs5_04_mazebillboardgraffiti", "cs5_roads_ronoilgraffiti",
-            // Grapeseed / Paleto / Morgue / Torture Warehouse
-            "coronertrash", "Coroner_Int_on", "Coroner_Int_off", "id2_14_during_door", "id2_14_during1", "id2_14_during2", "id2_14_on_fire", "id2_14_post_no_int", "id2_14_pre_no_int"
+            // Grapeseed / Paleto / Morgue / Torture Warehouse / Mission Interiors
+            "coronertrash", "Coroner_Int_on", "Coroner_Int_off", "id2_14_during_door", "id2_14_during1", "id2_14_during2", "id2_14_on_fire", "id2_14_post_no_int", "id2_14_pre_no_int",
+            "v_recycle", "v_foundry", "v_abattoir", "v_sweat"
         };
 
         private struct InteriorPropDef
@@ -121,11 +122,85 @@ namespace GrandCoopV.Client
         private DateTime _lastIplPassCompleted = DateTime.MinValue;
         private DateTime _lastPriorityIplCheck = DateTime.MinValue;
         private long _lastPriorityIplMask = -1;
+        private int _lastPinnedInteriorId = 0;
+        private DateTime _lastVoidRescueAt = DateTime.MinValue;
 
         public void ResetPartnerAppliedCache()
         {
             _lastAppliedIplStr = "";
             _lastAppliedPropMask = -1;
+            _lastPinnedInteriorId = 0;
+        }
+
+        // Uncaps, enables, and pins any story mission interior (e.g. Recycling Plant, Foundry, Morgue)
+        // at the Host's or Partner's position so Partners never fall through disabled mission floors.
+        public void EnsurePartnerInteriorLoaded(Vector3 hostPos, Ped me, Ped hostPed)
+        {
+            if (_isHost() || !_isRunning()) return;
+            try
+            {
+                int hostInt = 0;
+                if (hostPed != null && hostPed.Exists())
+                {
+                    hostInt = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, hostPed.Handle);
+                }
+                if (hostInt <= 0 && hostPos.LengthSquared() > 1f)
+                {
+                    hostInt = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, hostPos.X, hostPos.Y, hostPos.Z);
+                }
+                if (hostInt > 0)
+                {
+                    UncapAndPinInterior(hostInt, hostPos);
+                }
+
+                if (me != null && me.Exists())
+                {
+                    int myInt = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, me.Handle);
+                    if (myInt <= 0)
+                    {
+                        Vector3 mp = me.Position;
+                        myInt = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, mp.X, mp.Y, mp.Z);
+                    }
+                    if (myInt > 0 && myInt != hostInt)
+                    {
+                        UncapAndPinInterior(myInt, me.Position);
+                    }
+
+                    // Rescue Partner if they slipped through an interior floor before collision finished streaming
+                    if (hostInt > 0 && hostPos.LengthSquared() > 1f && !me.IsInVehicle() && !me.IsDead &&
+                        me.IsFalling && me.Position.Z < hostPos.Z - 6.0f &&
+                        me.Position.DistanceTo2D(hostPos) < 60f &&
+                        (DateTime.UtcNow - _lastVoidRescueAt).TotalSeconds >= 2.0)
+                    {
+                        _lastVoidRescueAt = DateTime.UtcNow;
+                        Function.Call(Hash.REQUEST_COLLISION_AT_COORD, hostPos.X, hostPos.Y, hostPos.Z);
+                        me.PositionNoOffset = hostPos + new Vector3(0f, 0f, 0.35f);
+                        me.Velocity = Vector3.Zero;
+                        _sendTelemetry("PARTNER_INTERIOR_VOID_RESCUE int=" + hostInt);
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("WorldStateSync.EnsurePartnerInteriorLoaded", ex); }
+        }
+
+        private void UncapAndPinInterior(int interiorId, Vector3 pos)
+        {
+            if (interiorId <= 0) return;
+            if (pos.LengthSquared() > 1f)
+            {
+                Function.Call(Hash.REQUEST_COLLISION_AT_COORD, pos.X, pos.Y, pos.Z);
+            }
+            bool disabled = Function.Call<bool>(Hash.IS_INTERIOR_DISABLED, interiorId);
+            bool capped = Function.Call<bool>(Hash.IS_INTERIOR_CAPPED, interiorId);
+            bool ready = Function.Call<bool>(Hash.IS_INTERIOR_READY, interiorId);
+            if (interiorId != _lastPinnedInteriorId || disabled || capped || !ready)
+            {
+                Function.Call(Hash.DISABLE_INTERIOR, interiorId, false);
+                Function.Call(Hash.CAP_INTERIOR, interiorId, false);
+                Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, interiorId);
+                Function.Call(Hash.REFRESH_INTERIOR, interiorId);
+                _lastPinnedInteriorId = interiorId;
+            }
         }
 
         public void MaybeCheckAndSendVehicleDamage(DateTime now)

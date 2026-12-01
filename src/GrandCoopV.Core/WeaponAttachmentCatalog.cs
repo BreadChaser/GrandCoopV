@@ -402,6 +402,18 @@ namespace GrandCoopV.Core
             return true;
         }
 
+        public const uint StarterPistolHash = 0x1B06D571u; // WEAPON_PISTOL
+        public const uint StarterKnifeHash = 0x99B507EAu;  // WEAPON_KNIFE
+
+        public static List<SavedWeaponEntry> CreateDefaultStarterLoadout()
+        {
+            return new List<SavedWeaponEntry>
+            {
+                new SavedWeaponEntry { WeaponHash = StarterPistolHash, Ammo = 120, TintIndex = 0, Components = new List<uint>() },
+                new SavedWeaponEntry { WeaponHash = StarterKnifeHash, Ammo = 1, TintIndex = 0, Components = new List<uint>() }
+            };
+        }
+
         public static void SaveToFile(string path, IReadOnlyList<SavedWeaponEntry> weapons)
         {
             if (string.IsNullOrWhiteSpace(path) || weapons == null) return;

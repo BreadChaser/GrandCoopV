@@ -51,6 +51,8 @@ namespace GrandCoopV.Client
             "trevorstrailertidy", "trevorstrailertrash", "trv1_trail_end", "trv1_trail_finish", "trv1_trail_start",
             "ufo", "ufo_eye", "v_carshowroom", "v_garment", "v_tunnel_hole",
             "v_tunnel_hole_swap",
+            "v_recycle", "v_foundry", "v_abattoir", "v_sweat", "v_sweatempty", "v_sweat_NoDirLight",
+            "v_torture", "v_morgue", "v_hospital", "v_fib01", "v_fib02", "v_fib03", "v_fib04", "v_farmhouse",
         };
     }
 }

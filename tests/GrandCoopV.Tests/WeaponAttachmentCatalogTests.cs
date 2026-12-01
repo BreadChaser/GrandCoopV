@@ -113,6 +113,21 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void PartnerLoadoutPersistence_DefaultStarterLoadoutRoundTripsCleanly()
+        {
+            List<SavedWeaponEntry> starter = PartnerLoadoutPersistence.CreateDefaultStarterLoadout();
+            Assert.Equal(2, starter.Count);
+            Assert.Equal(PartnerLoadoutPersistence.StarterPistolHash, starter[0].WeaponHash);
+            Assert.Equal(120, starter[0].Ammo);
+            Assert.Equal(PartnerLoadoutPersistence.StarterKnifeHash, starter[1].WeaponHash);
+
+            List<SavedWeaponEntry> parsed = PartnerLoadoutPersistence.Deserialize(PartnerLoadoutPersistence.Serialize(starter));
+            Assert.NotNull(parsed);
+            Assert.Equal(2, parsed.Count);
+            Assert.Equal(PartnerLoadoutPersistence.StarterPistolHash, parsed[0].WeaponHash);
+        }
+
+        [Fact]
         public void WorldInteractionPolicy_ClassifiesVendingAtmAndBenchProps()
         {
             int sodaHash = unchecked((int)WeaponAttachmentCatalog.ComputeJoaat("prop_vend_soda_01"));
