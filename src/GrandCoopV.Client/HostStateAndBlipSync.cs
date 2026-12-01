@@ -442,7 +442,7 @@ namespace GrandCoopV.Client
                     continue;
                 }
 
-                if (!_cleanWorldEnabled || buddyInCutscene) continue;
+                if (!_suppressingLocalWorld || buddyInCutscene) continue;
                 if (p.IsInVehicle() && p.CurrentVehicle == me.CurrentVehicle) continue;
                 if (ProtectedShopClerkModels.Contains(p.Model.Hash)) continue;
 
@@ -454,7 +454,7 @@ namespace GrandCoopV.Client
                 _delPedsCount++;
             }
 
-            if (_cleanWorldEnabled && !buddyInCutscene)
+            if (_suppressingLocalWorld && !buddyInCutscene)
             {
                 SweepPartnerLocalVehicles(me, remotePlayerHandles);
             }

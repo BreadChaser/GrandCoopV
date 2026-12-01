@@ -198,6 +198,7 @@ namespace GrandCoopV.Client
         private DateTime _buddyDownedAt = DateTime.MinValue;
         private DateTime _buddySpawnProtectUntil = DateTime.MinValue;
         private Vector3 _lastSeenHostPos = Vector3.Zero;
+        private bool _suppressingLocalWorld = false;
 
         public override void OnStart()
         {
@@ -230,6 +231,7 @@ namespace GrandCoopV.Client
             CoopSessionBus.RequestPartnerShopPurchase = RequestPartnerShopPurchaseInternal;
             CoopSessionBus.SavePartnerCoopLoadout = () => _partnerSession.SaveCoopLoadout();
             CoopSessionBus.GetCoopWalletCash = () => _partnerSession.CoopWalletCash;
+            CoopSessionBus.RegisterPersonalVehicleHandle = h => { if (h != 0) _buddyProtectedVehHandles.Add(h); };
             API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostStateReceived);
             API.RegisterCustomEventHandler(EVT_BUDDY_WANTED, OnBuddyWantedReceived);
             API.RegisterCustomEventHandler(EVT_DIALOGUE_START, OnDialogueStartReceived);

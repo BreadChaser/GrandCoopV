@@ -59,10 +59,26 @@ namespace GrandCoopV.Client
                 GuardHostAgainstDuplicateRemoteVehicles();
             }
 
-            // On Buddy: zero local spawn densities every frame (replaces buggy RAGECOOP WorldThread.Traffic!)
+            // On Buddy: distance-aware Clean World (authoritative Host traffic near Host; living GTA V traffic when far away!)
             if (_roleKnown && !_isHost)
             {
-                if (_cleanWorldEnabled)
+                Ped bMe = Game.Player.Character;
+                bool hasHostPos = _lastSeenHostPos.LengthSquared() > 1f;
+                float hostDist = (bMe != null && bMe.Exists() && hasHostPos) ? bMe.Position.DistanceTo(_lastSeenHostPos) : 0f;
+                bool suppressNow = CleanWorldPolicy.ShouldSuppressLocalWorld(_cleanWorldEnabled, hasHostPos, hostDist, _lastHostInMission, _suppressingLocalWorld);
+                if (suppressNow != _suppressingLocalWorld)
+                {
+                    _suppressingLocalWorld = suppressNow;
+                    if (!suppressNow)
+                    {
+                        Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
+                        Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
+                        Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
+                        Function.Call(Hash.SET_RANDOM_BOATS, true);
+                        Function.Call(Hash.SET_RANDOM_TRAINS, true);
+                    }
+                }
+                if (_suppressingLocalWorld)
                 {
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 0);
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 0);

@@ -435,6 +435,7 @@ namespace GrandCoopV.Client
         {
             if (_postCutsceneGroundWatchUntil == DateTime.MinValue || now >= _postCutsceneGroundWatchUntil ||
                 _smoothRegroupPhase != SmoothRegroupPhase.Idle || _buddyPlayingCutscene ||
+                CoopSessionBus.IsInsidePersonalProperty ||
                 me.IsInVehicle() || IsPedInAircraftOrParachute(me) ||
                 (now - _lastAirSnapAt).TotalMilliseconds < 350.0)
             {

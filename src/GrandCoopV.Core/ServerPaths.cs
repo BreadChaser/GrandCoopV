@@ -12,6 +12,7 @@ namespace GrandCoopV.Core
         public string DataDir { get; }
         public string ConfigPath { get; }
         public string ProfilesDir { get; }
+        public string GaragesDir { get; }
         public string ClientResourceDir { get; }
         public string LegacyProfilesDir { get; }
         public string[] LegacyConfigPaths { get; }
@@ -32,6 +33,7 @@ namespace GrandCoopV.Core
             DataDir = resolvedData;
             ConfigPath = Path.Combine(DataDir, "StoryCoopConfig.json");
             ProfilesDir = Path.Combine(DataDir, "profiles");
+            GaragesDir = Path.Combine(DataDir, "garages");
             ClientResourceDir = Path.Combine(ServerRootDir, "Resources", "Client", ResourceName);
             LegacyProfilesDir = Path.Combine(ServerRootDir, "Resources", "Server", "StoryCoopSync", "profiles");
             LegacyConfigPaths = new string[]
