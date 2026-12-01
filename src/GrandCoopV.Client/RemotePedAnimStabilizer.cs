@@ -473,6 +473,132 @@ namespace GrandCoopV.Client
             return true;
         }
 
+        private static HashSet<int> _weaponModelHashes = null;
+        private static DateTime _lastOrphanWeaponSweep = DateTime.MinValue;
+
+        private static HashSet<int> GetWeaponModelHashes()
+        {
+            if (_weaponModelHashes != null) return _weaponModelHashes;
+            var set = new HashSet<int>();
+            try
+            {
+                Array raw = Enum.GetValues(typeof(WeaponHash));
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    uint wh = unchecked((uint)(WeaponHash)raw.GetValue(i));
+                    if (wh == 0 || wh == 0xA2719263u) continue;
+                    int modelHash = Function.Call<int>(Hash.GET_WEAPONTYPE_MODEL, wh);
+                    if (modelHash != 0) set.Add(modelHash);
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.GetWeaponModelHashes", ex); }
+            _weaponModelHashes = set;
+            return set;
+        }
+
+        // Sweeps unattached world weapon props leaked by RAGECOOP's CREATE_WEAPON_OBJECT (including their attached scopes/mags).
+        public static int SweepOrphanedWorldWeaponProps(Vector3 center, Func<int, bool> isManagedMissionProp)
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastOrphanWeaponSweep).TotalMilliseconds < 400.0) return 0;
+            _lastOrphanWeaponSweep = now;
+
+            HashSet<int> wepModels = GetWeaponModelHashes();
+            if (wepModels.Count == 0) return 0;
+
+            int deleted = 0;
+            try
+            {
+                Prop[] nearby = World.GetNearbyProps(center, 65f);
+                if (nearby == null || nearby.Length == 0) return 0;
+
+                HashSet<int> heldHandles = null;
+                for (int i = 0; i < nearby.Length; i++)
+                {
+                    Prop prop = nearby[i];
+                    if (prop == null || !prop.Exists()) continue;
+                    if (!wepModels.Contains(prop.Model.Hash)) continue;
+                    int h = prop.Handle;
+                    if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, h)) continue;
+                    if (isManagedMissionProp != null && isManagedMissionProp(h)) continue;
+
+                    if (heldHandles == null)
+                    {
+                        heldHandles = new HashSet<int>();
+                        Ped[] peds = World.GetNearbyPeds(center, 70f);
+                        if (peds != null)
+                        {
+                            for (int k = 0; k < peds.Length; k++)
+                            {
+                                Ped ped = peds[k];
+                                if (ped == null || !ped.Exists()) continue;
+                                Prop held = ped.Weapons.CurrentWeaponObject;
+                                if (held != null && held.Exists()) heldHandles.Add(held.Handle);
+                            }
+                        }
+                    }
+                    if (heldHandles.Contains(h)) continue;
+
+                    Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, h, true, true);
+                    prop.Delete();
+                    deleted++;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.SweepOrphanedWorldWeaponProps", ex); }
+            return deleted;
+        }
+
+        // Renders a real dynamic GTA V spotlight beam for remote players whose weapon or handheld flashlight is ON,
+        // since GTA V does not cast light cones for non-local AI peds via SET_FLASH_LIGHT_ACTIVE_HISTORY alone.
+        public static void RenderRemoteFlashlightBeam(SyncedPed sp, Ped p, bool flashlightOn)
+        {
+            if (!flashlightOn || sp == null || p == null || !p.Exists() || p.IsDead || p.IsInVehicle()) return;
+            try
+            {
+                Vector3 origin = Vector3.Zero;
+                Prop wepObj = p.Weapons.CurrentWeaponObject;
+                if (wepObj != null && wepObj.Exists())
+                {
+                    int bIdx = Function.Call<int>(Hash.GET_ENTITY_BONE_INDEX_BY_NAME, wepObj.Handle, "WAPFlshLasr");
+                    if (bIdx < 0) bIdx = Function.Call<int>(Hash.GET_ENTITY_BONE_INDEX_BY_NAME, wepObj.Handle, "WAPFlshLasr_2");
+                    if (bIdx < 0) bIdx = Function.Call<int>(Hash.GET_ENTITY_BONE_INDEX_BY_NAME, wepObj.Handle, "gun_muzzle");
+                    origin = bIdx >= 0
+                        ? Function.Call<Vector3>(Hash.GET_WORLD_POSITION_OF_ENTITY_BONE, wepObj.Handle, bIdx)
+                        : wepObj.Position;
+                }
+                if (origin.LengthSquared() < 1f)
+                {
+                    origin = p.Bones[Bone.SkelRightHand].Position;
+                }
+                if (origin.LengthSquared() < 1f) return;
+
+                Vector3 dir = Vector3.Zero;
+                bool aiming = ReadBoolProp(RageCoopBridge.SpIsAimingProp, sp);
+                if (aiming && RageCoopBridge.SpAimCoordsProp != null)
+                {
+                    Vector3 aim = ReadVector3Prop(RageCoopBridge.SpAimCoordsProp, sp);
+                    if (aim.LengthSquared() > 1f)
+                    {
+                        Vector3 delta = aim - origin;
+                        if (delta.LengthSquared() > 0.04f) dir = Vector3.Normalize(delta);
+                    }
+                }
+                if (dir.LengthSquared() < 0.01f)
+                {
+                    Vector3 fwd = p.ForwardVector;
+                    dir = Vector3.Normalize(new Vector3(fwd.X, fwd.Y, fwd.Z - 0.12f));
+                }
+
+                Vector3 start = origin + dir * 0.18f;
+                Function.Call(Hash.DRAW_SPOT_LIGHT,
+                    start.X, start.Y, start.Z,
+                    dir.X, dir.Y, dir.Z,
+                    255, 248, 232,
+                    34.0f, 3.2f, 1.0f, 22.0f, 18.0f);
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.RenderRemoteFlashlightBeam", ex); }
+        }
+
         private static byte ReadByteProp(System.Reflection.PropertyInfo prop, object obj)
         {
             if (prop == null) return 0;

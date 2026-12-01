@@ -67,6 +67,9 @@ namespace GrandCoopV.Client
         private static PropertyInfo _settingsVehLimitProp;
         private static PropertyInfo _settingsShowNameTagProp;
         private static PropertyInfo _settingsDisableTrafficProp;
+        private static FieldInfo _mainChatField;
+        private static PropertyInfo _chatFocusedProp;
+        private static PropertyInfo _chatInputProp;
         private static PropertyInfo _apiConfigShowNameTagProp;
         private static PropertyInfo _playerDisplayNameTagProp;
         private static PropertyInfo _syncedPedDisplayNameTagProp;
@@ -97,6 +100,13 @@ namespace GrandCoopV.Client
                 if (mainType != null)
                 {
                     MainTickedField = mainType.GetField("Ticked", statFlags);
+                    _mainChatField = mainType.GetField("MainChat", statFlags);
+                    if (_mainChatField != null)
+                    {
+                        Type ct = _mainChatField.FieldType;
+                        _chatFocusedProp = ct.GetProperty("Focused", instFlags);
+                        _chatInputProp = ct.GetProperty("CurrentInput", instFlags);
+                    }
                     MainSettingsField = mainType.GetField("Settings", statFlags | BindingFlags.DeclaredOnly)
                                      ?? mainType.GetField("Settings", statFlags);
                     object settings = MainSettingsField?.GetValue(null);
@@ -287,6 +297,25 @@ namespace GrandCoopV.Client
                 CoopLog.WarnThrottled("RageCoopBridge.BoostLimits", ex);
                 return "ERR:" + ex.Message;
             }
+        }
+
+        public static void SuppressChatWhileTyping()
+        {
+            try
+            {
+                object chat = _mainChatField?.GetValue(null);
+                if (chat == null) return;
+                if (_chatFocusedProp != null && _chatFocusedProp.CanWrite && (bool)_chatFocusedProp.GetValue(chat, null))
+                {
+                    _chatFocusedProp.SetValue(chat, false, null);
+                }
+                if (_chatInputProp != null && _chatInputProp.CanWrite)
+                {
+                    string cur = _chatInputProp.GetValue(chat, null) as string;
+                    if (!string.IsNullOrEmpty(cur)) _chatInputProp.SetValue(chat, string.Empty, null);
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.SuppressChatWhileTyping", ex); }
         }
 
         public static void SetDisableTraffic(bool disable)

@@ -60,6 +60,17 @@ namespace GrandCoopV.Client
 
         public int MirrorCount => _mirrors.Count;
 
+        public bool IsManagedHandle(int handle)
+        {
+            if (handle == 0 || _mirrors.Count == 0) return false;
+            foreach (KeyValuePair<int, Mirror> kv in _mirrors)
+            {
+                Entity e = kv.Value.Entity;
+                if (e != null && e.Exists() && e.Handle == handle) return true;
+            }
+            return false;
+        }
+
         public void Tick(DateTime now)
         {
             if (!_isRunning() || !API.IsOnServer) return;
