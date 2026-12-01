@@ -680,13 +680,48 @@ namespace GrandCoopV.Client
         // Compiled ONLY when GRANDCOOP_DEVTOOLS is defined; defaults OFF.
         // Uploads strictly to the server's bounded debug-snapshots folder (never writes into GTA V install).
         // ============================================================
-        private bool _allowDebugSnapshots = CoopSessionBus.AllowDebugSnapshots;
+        private bool _allowDebugSnapshots = LoadPersistedAllowSnapshots();
         private bool _shownSnapOptInHint = false;
         private DateTime _lastSnapshotAt = DateTime.MinValue;
+
+        private static string GetAllowSnapshotsPath()
+        {
+            string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(root)) return null;
+            return System.IO.Path.Combine(root, "GrandCoopV", "debug-snapshots.optin");
+        }
+
+        private static bool LoadPersistedAllowSnapshots()
+        {
+            if (CoopSessionBus.AllowDebugSnapshots) return true;
+            try
+            {
+                string path = GetAllowSnapshotsPath();
+                if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path))
+                {
+                    string raw = (System.IO.File.ReadAllText(path) ?? string.Empty).Trim();
+                    bool allow = raw == "1" || raw.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    CoopSessionBus.AllowDebugSnapshots = allow;
+                    return allow;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("PedSync.LoadAllowSnapshots", ex); }
+            return false;
+        }
 
         private static void SavePersistedAllowSnapshots(bool allow)
         {
             CoopSessionBus.AllowDebugSnapshots = allow;
+            try
+            {
+                string path = GetAllowSnapshotsPath();
+                if (string.IsNullOrEmpty(path)) return;
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
+                    System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllText(path, allow ? "1" : "0");
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("PedSync.SaveAllowSnapshots", ex); }
         }
 
         [StructLayout(LayoutKind.Sequential)]

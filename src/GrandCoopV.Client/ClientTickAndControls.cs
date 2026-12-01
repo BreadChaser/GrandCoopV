@@ -71,6 +71,7 @@ namespace GrandCoopV.Client
                 if (suppressNow != _suppressingLocalWorld)
                 {
                     _suppressingLocalWorld = suppressNow;
+                    RageCoopBridge.SetDisableTraffic(suppressNow);
                     if (!suppressNow)
                     {
                         // Use balanced population budget (2) instead of max (3) so far-roam traffic stays lightweight
