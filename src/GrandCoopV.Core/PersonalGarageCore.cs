@@ -7,14 +7,13 @@ using GrandCoopV.Protocol;
 namespace GrandCoopV.Core
 {
     // Pure hysteresis policy for Partner Clean World:
-    // Near Host -> suppress local traffic/peds so Host's world is authoritative (zero duplicates).
-    // Far from Host -> pause local suppression so Partner gets living GTA V traffic/peds/parked cars.
+    // Near Host (inside server's 500m NPC streaming bubble + 50m margin) or during any active mission ->
+    // suppress local traffic/peds so Host stays 100% traffic authority (zero cross-stream duplicates/desync).
+    // Far from Host in free roam (>= 620m) -> pause suppression so Partner gets living GTA V streets.
     public static class CleanWorldPolicy
     {
-        public const float FreeRoamSuppressRadius = 260f;
-        public const float FreeRoamResumeRadius = 320f;
-        public const float MissionSuppressRadius = 340f;
-        public const float MissionResumeRadius = 400f;
+        public const float FreeRoamSuppressRadius = 550f;
+        public const float FreeRoamResumeRadius = 620f;
 
         public static bool ShouldSuppressLocalWorld(
             bool cleanWorldEnabled,
@@ -24,18 +23,16 @@ namespace GrandCoopV.Core
             bool currentlySuppressing)
         {
             if (!cleanWorldEnabled) return false;
-            if (!hasHostPos) return false;
+            if (hostInMission) return true;
+            if (!hasHostPos) return true;
             if (float.IsNaN(distanceToHost) || float.IsInfinity(distanceToHost) || distanceToHost < 0f)
                 return true;
 
-            float suppressRadius = hostInMission ? MissionSuppressRadius : FreeRoamSuppressRadius;
-            float resumeRadius = hostInMission ? MissionResumeRadius : FreeRoamResumeRadius;
-
             if (currentlySuppressing)
             {
-                return distanceToHost < resumeRadius;
+                return distanceToHost < FreeRoamResumeRadius;
             }
-            return distanceToHost <= suppressRadius;
+            return distanceToHost <= FreeRoamSuppressRadius;
         }
     }
 

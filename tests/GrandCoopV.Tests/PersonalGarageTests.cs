@@ -28,22 +28,24 @@ namespace GrandCoopV.Tests
         [Fact]
         public void CleanWorldPolicy_UsesHysteresisNearVsFarFromHost()
         {
-            // Free roam: near host stays suppressed
+            // Free roam: anywhere inside 550m (beyond 500m NPC streaming bubble) stays Host-authoritative
             Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 120f, false, true));
-            // Between 260m and 320m stays in current state (no flicker!)
-            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 290f, false, true));
-            Assert.False(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 290f, false, false));
-            // Past 320m pauses suppression so Partner gets living traffic/peds
-            Assert.False(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 350f, false, true));
-            // Driving back inside 260m re-engages Clean World
-            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 240f, false, false));
+            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 490f, false, false));
+            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 550f, false, false));
+            // Between 550m and 620m stays in current state (no flicker)
+            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 585f, false, true));
+            Assert.False(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 585f, false, false));
+            // Past 620m pauses suppression so far Partner gets living traffic/peds outside Host's stream bubble
+            Assert.False(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 650f, false, true));
+            // Driving back inside 550m re-engages Clean World well before reaching Host's traffic
+            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 540f, false, false));
             // Disabled setting always returns false
             Assert.False(CleanWorldPolicy.ShouldSuppressLocalWorld(false, true, 10f, true, true));
-            // Active mission widens bubble (350m still suppressed, 420m living world)
-            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 350f, true, true));
-            Assert.False(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 420f, true, true));
-            // Before first HostState arrives, don't prematurely nuke cars around a far Partner
-            Assert.False(CleanWorldPolicy.ShouldSuppressLocalWorld(true, false, 0f, false, false));
+            // Active mission ALWAYS keeps Host as sole traffic authority regardless of distance
+            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 400f, true, false));
+            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, true, 1800f, true, false));
+            // Before first HostState arrives, default to Host-authoritative so joining next to Host spawns zero stray traffic
+            Assert.True(CleanWorldPolicy.ShouldSuppressLocalWorld(true, false, 0f, false, false));
         }
 
         [Fact]
