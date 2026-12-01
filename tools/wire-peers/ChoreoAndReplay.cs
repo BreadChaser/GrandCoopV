@@ -509,6 +509,173 @@ namespace GrandCoopV.WireTest
             return 0;
         }
 
+        public static int RunAnimStress(string hostAddr, int port, float zOffset, string pass)
+        {
+            const int durationSec = 40;
+            const ushort FlagAiming = 0x0001;
+            const ushort FlagInCover = 0x0400;
+            const ushort FlagInLowCover = 0x0800;
+            const ushort FlagCoverFacingLeft = 0x1000;
+
+            Console.WriteLine($"=== GRAND COOP V ANIM-STRESS HARNESS (duration={durationSec}s, zOffset={zOffset:F2}) -> {hostAddr}:{port} ===");
+            using var peer = new RageCoopWirePeer("AnimPeer", 777005, pass);
+            if (!peer.Connect(hostAddr, port)) return 2;
+
+            peer.SendCustomEvent(CoopEvents.Hello, new ClientHelloMessage(CoopVersion.ProtocolVersion, "ANIM_PEER").Encode());
+            Thread.Sleep(700);
+            if (peer.IsHost == true)
+            {
+                peer.SendCustomEvent(CoopEvents.HostSwap, "PASS");
+                Thread.Sleep(400);
+            }
+
+            var waitSw = Stopwatch.StartNew();
+            while (!peer.HasOtherPlayerPos && waitSw.Elapsed.TotalSeconds < 25.0) Thread.Sleep(100);
+            if (!peer.HasOtherPlayerPos)
+            {
+                Console.WriteLine("[AnimPeer] ERROR: Never received real player position.");
+                return 3;
+            }
+            var hdgSw = Stopwatch.StartNew();
+            while (!peer.HasOtherPlayerHeading && hdgSw.Elapsed.TotalSeconds < 1.5) Thread.Sleep(50);
+
+            Vec3 rawAnchor = peer.LastOtherPlayerPos;
+            Vec3 anchor = new Vec3(rawAnchor.X, rawAnchor.Y, rawAnchor.Z + zOffset);
+            float anchorHdg = peer.HasOtherPlayerHeading ? peer.LastOtherPlayerHeading : 0f;
+            double rad = anchorHdg * Math.PI / 180.0;
+            Vec3 fwd = new Vec3((float)-Math.Sin(rad), (float)Math.Cos(rad), 0f);
+            Vec3 right = new Vec3((float)Math.Cos(rad), (float)Math.Sin(rad), 0f);
+            float facePlayerHdg = NormalizeHeading(anchorHdg + 180f);
+            float rightHdg = NormalizeHeading(anchorHdg - 90f);
+            float leftHdg = NormalizeHeading(anchorHdg + 90f);
+
+            Console.WriteLine($"ANCHOR_LOCKED pos={anchor} heading={anchorHdg:F1}");
+            peer.SendCustomEvent(CoopEvents.CharSave, StreetBossProfile, peer.PedId);
+
+            var rifleComps = new Dictionary<uint, bool> { { CompArFlashlight, true } };
+            int stage = 0;
+            bool sentHighCover = false;
+            bool sentLowCover = false;
+            bool sentExitCover = false;
+            bool sentPunch1 = false;
+            bool sentPunch2 = false;
+            bool sentKick = false;
+            int tick = 0;
+            var sw = Stopwatch.StartNew();
+
+            while (sw.Elapsed.TotalSeconds < durationSec && peer.Connected)
+            {
+                double t = sw.Elapsed.TotalSeconds;
+                bool isFull = (tick % 10) == 0;
+
+                if (t < 8.0)
+                {
+                    if (stage != 1) { stage = 1; Console.WriteLine($"STAGE_START=1 t={t:F1}s WALK_WITH_LAG_JITTER"); }
+                    float lateral = -3.2f + (float)(t * 0.85);
+                    // Inject periodic 1.0m lag jump to expose RAGECOOP's 5*dist^2 quadratic ice-skate
+                    float lagJump = ((int)(t * 1.5) % 2 == 1) ? 0.9f : 0f;
+                    Vec3 pos = Offset(anchor, fwd, 5.4f, right, lateral + lagJump, 0f);
+                    Vec3 vel = Scale(right, 1.6f);
+                    peer.SendPedSync(pos, rightHdg, isFull, ModelFreemodeMale, WeaponCarbineRifle, rifleComps, speed: 1, velocity: vel);
+                }
+                else if (t < 16.0)
+                {
+                    if (stage != 2) { stage = 2; Console.WriteLine($"STAGE_START=2 t={t:F1}s RUN_AND_SPRINT_GAIT"); }
+                    double st = t - 8.0;
+                    if (st < 4.0)
+                    {
+                        float lateral = -4.2f + (float)(st * 2.1);
+                        Vec3 pos = Offset(anchor, fwd, 5.8f, right, lateral, 0f);
+                        Vec3 vel = Scale(right, 3.8f);
+                        peer.SendPedSync(pos, rightHdg, isFull, ModelFreemodeMale, WeaponCarbineRifle, rifleComps, speed: 2, velocity: vel);
+                    }
+                    else
+                    {
+                        float lateral = 4.2f - (float)((st - 4.0) * 2.2);
+                        Vec3 pos = Offset(anchor, fwd, 5.8f, right, lateral, 0f);
+                        Vec3 vel = Scale(right, -6.4f);
+                        peer.SendPedSync(pos, leftHdg, isFull, ModelFreemodeMale, WeaponCarbineRifle, rifleComps, speed: 3, velocity: vel);
+                    }
+                }
+                else if (t < 24.0)
+                {
+                    if (stage != 3) { stage = 3; Console.WriteLine($"STAGE_START=3 t={t:F1}s AIM_AND_STRAFE"); }
+                    double st = t - 16.0;
+                    bool strafing = st >= 4.0;
+                    float lateral = strafing ? (-1.5f + (float)((st - 4.0) * 0.9)) : 0f;
+                    Vec3 pos = Offset(anchor, fwd, 5.0f, right, lateral, 0f);
+                    Vec3 vel = strafing ? Scale(right, 1.6f) : default;
+                    Vec3 aimTarget = Offset(anchor, fwd, 18.0f, right, 4.0f, 1.5f);
+                    peer.SendPedSync(pos, anchorHdg, isFull, ModelFreemodeMale, WeaponCarbineRifle, rifleComps, speed: (byte)(strafing ? 1 : 0), velocity: vel, extraFlags: FlagAiming, aimCoords: aimTarget);
+                }
+                else if (t < 32.0)
+                {
+                    if (stage != 4) { stage = 4; Console.WriteLine($"STAGE_START=4 t={t:F1}s COVER_HIGH_AND_LOW"); }
+                    double st = t - 24.0;
+                    Vec3 pos = Offset(anchor, fwd, 4.8f, right, 0f, 0f);
+                    if (st < 4.0)
+                    {
+                        if (!sentHighCover)
+                        {
+                            sentHighCover = true;
+                            peer.SendCustomEvent(CoopEvents.CoopCmd, "COVER_SYNC", peer.PedId, true, true, false, false, facePlayerHdg);
+                            Console.WriteLine("[Stage 4] Sent HIGH COVER right (aiming=false)");
+                        }
+                        peer.SendPedSync(pos, facePlayerHdg, isFull, ModelFreemodeMale, WeaponCarbineRifle, rifleComps, speed: 0, extraFlags: FlagInCover);
+                    }
+                    else if (st < 7.2)
+                    {
+                        if (!sentLowCover)
+                        {
+                            sentLowCover = true;
+                            peer.SendCustomEvent(CoopEvents.CoopCmd, "COVER_SYNC", peer.PedId, true, false, true, false, facePlayerHdg);
+                            Console.WriteLine("[Stage 4] Sent LOW COVER left (aiming=false)");
+                        }
+                        peer.SendPedSync(pos, facePlayerHdg, isFull, ModelFreemodeMale, WeaponCarbineRifle, rifleComps, speed: 0, extraFlags: (ushort)(FlagInCover | FlagInLowCover | FlagCoverFacingLeft));
+                    }
+                    else
+                    {
+                        if (!sentExitCover)
+                        {
+                            sentExitCover = true;
+                            peer.SendCustomEvent(CoopEvents.CoopCmd, "COVER_SYNC", peer.PedId, false, false, false, false, facePlayerHdg);
+                            Console.WriteLine("[Stage 4] Sent COVER EXIT");
+                        }
+                        peer.SendPedSync(pos, facePlayerHdg, isFull, ModelFreemodeMale, WeaponCarbineRifle, rifleComps, speed: 0);
+                    }
+                }
+                else
+                {
+                    if (stage != 5) { stage = 5; Console.WriteLine($"STAGE_START=5 t={t:F1}s MELEE_COMBO_AND_IDLE"); }
+                    double st = t - 32.0;
+                    Vec3 pos = Offset(anchor, fwd, 4.2f, right, 0f, 0f);
+                    peer.SendPedSync(pos, facePlayerHdg, isFull, ModelFreemodeMale, WeaponUnarmed, null, speed: 0);
+                    if (!sentPunch1 && st >= 0.8)
+                    {
+                        sentPunch1 = true;
+                        peer.SendCustomEvent(CoopEvents.MeleeSwing, new MeleeSwingMessage(peer.PedId, "short_0_punch", false).Encode());
+                    }
+                    else if (!sentPunch2 && st >= 2.2)
+                    {
+                        sentPunch2 = true;
+                        peer.SendCustomEvent(CoopEvents.MeleeSwing, new MeleeSwingMessage(peer.PedId, "heavy_punch_a", true).Encode());
+                    }
+                    else if (!sentKick && st >= 3.8)
+                    {
+                        sentKick = true;
+                        peer.SendCustomEvent(CoopEvents.MeleeSwing, new MeleeSwingMessage(peer.PedId, "kick_close_a", true).Encode());
+                    }
+                }
+
+                peer.DrainCustomEvents();
+                tick++;
+                Thread.Sleep(50);
+            }
+
+            Console.WriteLine($"=== ANIM-STRESS COMPLETE: ticks={tick}, rxPed={peer.ReceivedPedSyncs}, rxVeh={peer.ReceivedVehSyncs} ===");
+            return 0;
+        }
+
         public static int RunRecord(string hostAddr, int port, string tapePath, int durationSec, string pass)
         {
             if (durationSec < 5) durationSec = 120;

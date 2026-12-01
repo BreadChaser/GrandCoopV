@@ -227,7 +227,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_PED_CAN_EVASIVE_DIVE, p.Handle, false);
 
                 EnforceRemoteBikeSeatLock(sp, p, ownerId, dv, now);
-                StabilizeRemotePedOnFootAnim(sp, p);
+                StabilizeRemotePedOnFootAnim(sp, p, ownerId);
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemotePlayerPed.OnFootAnim", coopEx); }
         }
@@ -283,7 +283,7 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void StabilizeRemotePedOnFootAnim(SyncedPed sp, Ped p)
+        private void StabilizeRemotePedOnFootAnim(SyncedPed sp, Ped p, int ownerId)
         {
             bool syncRagdoll = false;
             if (_spIsRagdollProp != null)
@@ -315,45 +315,22 @@ namespace GrandCoopV.Client
                 try { if ((bool)_spIsOnLadderProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.LadderProp", coopEx); }
             }
 
-            if (p.IsDead || p.IsInVehicle() || syncRagdoll || isParaOrLadder || _svPosProp == null || _svVelProp == null)
+            if (p.IsDead || p.IsInVehicle() || syncRagdoll || isParaOrLadder)
                 return;
 
-            Vector3 syncPos = (Vector3)_svPosProp.GetValue(sp, null);
-            Vector3 syncVel = (Vector3)_svVelProp.GetValue(sp, null);
-            byte syncSpeed = 0;
-            if (_spSpeedProp != null)
+            bool explicitCover = false;
+            bool explicitCoverAim = false;
+            float explicitCoverHdg = p.Heading;
+            RemoteCoverState cov;
+            if (ownerId != 0 && _remoteCoverStates.TryGetValue(ownerId, out cov) && cov != null &&
+                cov.InCover && (DateTime.UtcNow - cov.UpdatedAt).TotalSeconds <= 8.0)
             {
-                try { syncSpeed = Convert.ToByte(_spSpeedProp.GetValue(sp, null)); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.SpeedProp", coopEx); }
+                explicitCover = true;
+                explicitCoverAim = cov.AimingFromCover;
+                explicitCoverHdg = cov.Heading;
             }
-
-            if (syncPos.LengthSquared() <= 1f) return;
-
-            Vector3 curPos = p.Position;
-            Vector3 curVel = p.Velocity;
-            float dist = curPos.DistanceTo(syncPos);
-
-            if (syncSpeed == 0 && syncVel.Length() < 0.2f && dist < 0.55f && curVel.Length() > 0.15f)
-            {
-                p.Velocity = Vector3.Zero;
-            }
-            else if (Math.Abs(syncVel.Z) < 3.5f && dist < 8.0f)
-            {
-                float syncHoriz = new Vector2(syncVel.X, syncVel.Y).Length();
-                float curHoriz = new Vector2(curVel.X, curVel.Y).Length();
-                float maxHoriz = Math.Max(syncHoriz + 2.5f, 8.2f);
-                if (curHoriz > maxHoriz || Math.Abs(curVel.Z) > 3.2f)
-                {
-                    Vector3 corr = (syncPos - curPos) * 2.2f;
-                    float corrHoriz = new Vector2(corr.X, corr.Y).Length();
-                    if (corrHoriz > 4.0f)
-                    {
-                        float s = 4.0f / corrHoriz;
-                        corr.X *= s;
-                        corr.Y *= s;
-                    }
-                    p.Velocity = new Vector3(syncVel.X + corr.X, syncVel.Y + corr.Y, Math.Max(-2.0f, Math.Min(2.0f, syncVel.Z)));
-                }
-            }
+            bool activeMelee = ownerId != 0 && _activeRemoteMelees.ContainsKey(ownerId);
+            RemotePedAnimStabilizer.ApplyOnFoot(sp, p, explicitCover, explicitCoverAim, explicitCoverHdg, activeMelee);
         }
 
         // ============================================================
@@ -678,6 +655,7 @@ namespace GrandCoopV.Client
                     catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TickLocalAndRemoteCover.StopClip", coopEx); }
                 }
 
+                rp.Heading = st.Heading;
                 if (!Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, rp.Handle, dict, clip, 3))
                 {
                     Function.Call(Hash.TASK_PLAY_ANIM, rp.Handle, dict, clip, 8.0f, -8.0f, -1, 1, 0.0f, false, false, false);
