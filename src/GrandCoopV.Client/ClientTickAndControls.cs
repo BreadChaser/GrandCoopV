@@ -71,8 +71,9 @@ namespace GrandCoopV.Client
                     _suppressingLocalWorld = suppressNow;
                     if (!suppressNow)
                     {
-                        Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
-                        Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
+                        // Use balanced population budget (2) instead of max (3) so far-roam traffic stays lightweight
+                        Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 2);
+                        Function.Call(Hash.SET_PED_POPULATION_BUDGET, 2);
                         Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
                         Function.Call(Hash.SET_RANDOM_BOATS, true);
                         Function.Call(Hash.SET_RANDOM_TRAINS, true);
