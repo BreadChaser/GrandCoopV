@@ -44,6 +44,7 @@ namespace GrandCoopV.Tests
                 ["RADIO_SYNC"] = ExpectedSenderRole.BothPeers,
                 ["RADIO_REQ"] = ExpectedSenderRole.BothPeers,
                 ["TAKE_DRIVER_SEAT"] = ExpectedSenderRole.BothPeers,
+                ["WEP_COMP_SYNC"] = ExpectedSenderRole.BothPeers,
 
                 // DevTools-only Host sends
                 ["CAPTURE_SYNC_SNAP"] = ExpectedSenderRole.HostDevOnly

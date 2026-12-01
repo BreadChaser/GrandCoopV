@@ -623,6 +623,16 @@ namespace GrandCoopV.Client
                         _radioHud.HandleRadioReqReceived(reqId, reqVehId, reqModel, new Vector3(qx, qy, qz));
                     }
                     return;
+                case "WEP_COMP_SYNC":
+                    if (SafeArgs.TryGetInt(args, 1, out int wepSenderId) &&
+                        SafeArgs.TryGetInt(args, 2, out int wepHashInt) &&
+                        SafeArgs.TryGetInt(args, 3, out int wepTint, 0, 31))
+                    {
+                        SafeArgs.TryGetString(args, 4, out string wepCompCsv, 256);
+                        _weaponCompSync.HandleWeaponCompSync(
+                            wepSenderId, unchecked((uint)wepHashInt), wepTint, wepCompCsv, _isHost, _currentHostPlayerId);
+                    }
+                    return;
                 case "COVER_SYNC":
                     if (SafeArgs.TryGetInt(args, 1, out int covSenderId) && SafeArgs.TryGetBool(args, 2, out bool inCov) &&
                         SafeArgs.TryGetBool(args, 3, out bool hiCov) && SafeArgs.TryGetBool(args, 4, out bool faceL) &&

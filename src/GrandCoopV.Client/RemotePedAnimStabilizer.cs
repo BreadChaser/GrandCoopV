@@ -14,6 +14,37 @@ namespace GrandCoopV.Client
     {
         private static readonly Dictionary<int, int> LastVehHandleByOwner = new Dictionary<int, int>();
 
+        // Key story teammates whose AI must NEVER shoot Co-op Partners (Prologue Brad/Trevor/Michael, Lamar, Ron, etc.)
+        public static readonly HashSet<int> ProtectedStoryAllyModels = BuildHashSet(new string[]
+        {
+            "player_zero", "player_one", "player_two",
+            "ig_michael", "ig_franklin", "ig_trevor",
+            "ig_brad", "cs_brad", "csb_prolsec", "ig_prolsec_02",
+            "ig_lamardavis", "ig_nervousron", "ig_wade", "ig_lestercrest", "ig_chef", "ig_floyd",
+            "ig_davenorton", "ig_stretch", "ig_jimmy", "ig_amandatownley", "ig_tracey",
+            "ig_packie", "ig_gustavo", "ig_talina", "ig_karim", "ig_norm", "ig_eddie", "ig_paige", "ig_rickie", "ig_daryl", "ig_hugh", "ig_karl"
+        });
+
+        // Shopkeeper / service NPC model hashes that Clean World MUST NEVER delete on Partners
+        public static readonly HashSet<int> ProtectedShopClerkModels = BuildHashSet(new string[]
+        {
+            "s_m_y_ammucity_01", "s_m_m_ammucountry", "s_m_m_autoshop_01", "s_m_m_autoshop_02",
+            "s_m_m_hairdress_01", "s_f_m_fembarber", "u_m_y_tattoo_01",
+            "s_f_y_shop_low", "s_f_y_shop_mid", "s_f_y_shop_high", "s_f_m_shop_high",
+            "mp_m_shopkeep_01", "s_m_y_barman_01", "s_f_y_bartender_01",
+            "s_m_m_bouncer_01", "s_f_y_stripper_01", "s_f_y_stripper_02",
+            "csb_stripper_01", "csb_stripper_02", "mp_f_stripperlite",
+            "s_f_y_sweatshop_01", "s_f_m_sweatshop_01", "s_m_m_cntrybar_01",
+            "s_m_y_xmech_01", "s_m_y_xmech_02", "ig_benny", "mp_m_weapexp_01", "s_m_y_shop_mask"
+        });
+
+        private static HashSet<int> BuildHashSet(string[] names)
+        {
+            var set = new HashSet<int>();
+            for (int i = 0; i < names.Length; i++) set.Add(unchecked((int)WeaponAttachmentCatalog.ComputeJoaat(names[i])));
+            return set;
+        }
+
         public static void ClearCaches()
         {
             LastVehHandleByOwner.Clear();

@@ -356,6 +356,8 @@ namespace GrandCoopV.Client
         {
             if (me.IsDead || me.Health <= 0)
             {
+                List<SavedWeaponEntry> preReviveWeapons = PlayerModelService.SnapshotPedWeapons(me);
+                uint preReviveSelected = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, me.Handle);
                 Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, "respawn_controller");
                 Function.Call(Hash.IGNORE_NEXT_RESTART, true);
                 Vector3 pos = me.Position;
@@ -369,6 +371,10 @@ namespace GrandCoopV.Client
                 me = Game.Player.Character;
                 if (me != null && me.Exists())
                 {
+                    if (preReviveWeapons != null && preReviveWeapons.Count > 0)
+                    {
+                        PlayerModelService.GiveWeaponsToPed(me, preReviveWeapons, preReviveSelected);
+                    }
                     me.Health = 125;
                     me.IsInvincible = true;
                     Function.Call(Hash.SET_PED_TO_RAGDOLL, me.Handle, 2000, 2000, 0, false, false, false);
