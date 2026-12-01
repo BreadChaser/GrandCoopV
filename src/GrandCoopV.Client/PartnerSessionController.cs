@@ -57,15 +57,61 @@ namespace GrandCoopV.Client
         {
             _saveGuard.EnterPartnerSession(_backend, nowUtc);
             _lastHeartbeatAt = nowUtc;
+            RestoreSavedCoopLoadout();
         }
 
         public void ExitPartnerSession(bool skipRestore)
         {
+            if (_saveGuard.IsPartnerActive)
+            {
+                SaveCoopLoadout();
+            }
             if (!_saveGuard.ExitPartnerSession(_backend, skipRestore: skipRestore, out string failNotice) &&
                 !string.IsNullOrEmpty(failNotice))
             {
                 CoopLog.Warning("ExitPartnerSession: " + failNotice);
                 Notification.PostTicker("~r~Grand Coop V:~w~ " + failNotice, false);
+            }
+        }
+
+        public void SaveCoopLoadout()
+        {
+            if (!_saveGuard.IsPartnerActive) return;
+            try
+            {
+                string path = BuildPartnerLoadoutPath();
+                if (string.IsNullOrWhiteSpace(path)) return;
+                GTA.Ped me = GTA.Game.Player.Character;
+                if (me == null || !me.Exists()) return;
+                System.Collections.Generic.List<SavedWeaponEntry> snap = PlayerModelService.SnapshotPedWeapons(me);
+                if (snap != null && snap.Count > 0)
+                {
+                    PartnerLoadoutPersistence.SaveToFile(path, snap);
+                }
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("PartnerSessionController.SaveCoopLoadout", ex);
+            }
+        }
+
+        private void RestoreSavedCoopLoadout()
+        {
+            try
+            {
+                string path = BuildPartnerLoadoutPath();
+                if (string.IsNullOrWhiteSpace(path)) return;
+                System.Collections.Generic.List<SavedWeaponEntry> saved = PartnerLoadoutPersistence.LoadFromFile(path);
+                if (saved == null || saved.Count == 0) return;
+                GTA.Ped me = GTA.Game.Player.Character;
+                if (me == null || !me.Exists()) return;
+                uint curSel = GTA.Native.Function.Call<uint>(GTA.Native.Hash.GET_SELECTED_PED_WEAPON, me.Handle);
+                PlayerModelService.GiveWeaponsToPed(me, saved, curSel);
+                CoopLog.Info("Restored Partner co-op loadout (" + saved.Count + " weapons with attachments)");
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("PartnerSessionController.RestoreSavedCoopLoadout", ex);
             }
         }
 
@@ -164,6 +210,21 @@ namespace GrandCoopV.Client
             catch (Exception ex)
             {
                 CoopLog.WarnThrottled("PartnerSessionController.BuildPartnerBaselinePath", ex);
+                return null;
+            }
+        }
+
+        private static string BuildPartnerLoadoutPath()
+        {
+            try
+            {
+                string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(root)) root = Path.GetTempPath();
+                return Path.Combine(root, "GrandCoopV", "partner-coop-loadout.dat");
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("PartnerSessionController.BuildPartnerLoadoutPath", ex);
                 return null;
             }
         }

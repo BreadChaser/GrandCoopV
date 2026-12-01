@@ -267,7 +267,11 @@ namespace GrandCoopV.Client
             AmmuNation = 1,
             LSCustoms = 2,
             Convenience = 3,
-            WardrobeStudio = 4
+            WardrobeStudio = 4,
+            CarWash = 5,
+            Bar = 6,
+            Safehouse = 7,
+            Masks = 8
         }
 
 

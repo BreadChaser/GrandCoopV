@@ -46,6 +46,7 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Core/VehiclePhysicsPolicy.cs` | Pure remote-vehicle vertical launch / velocity-divergence clamping and remote `VehDamage` ownership guard |
 | `src/GrandCoopV.Core/PedLocomotionPolicy.cs` | Pure remote-ped move-blend ratio, linear lag damping, and cover-position anchor policy |
 | `src/GrandCoopV.Core/DoorSyncPolicy.cs` | Pure building/garage door ratio release policy and close-range remote melee hit validation |
+| `src/GrandCoopV.Core/WeaponAttachmentCatalog.cs` | Pure GTA V Legacy weapon attachment catalog, slot classification, best-bundle selection, world prop interaction classification, and SHA-256 Partner co-op weapon loadout persistence |
 | `src/GrandCoopV.Server/StoryCoopSync.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `ServerSessionRouter` plus config & optional dev hot-reload/snapshots |
 | `src/GrandCoopV.Server/CharacterProfileServer.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `CharacterProfileRouter` |
 | `src/GrandCoopV.Client/Platform/RageCoopBridge.cs` | Sole holder of `BindingFlags.NonPublic` RAGECOOP interop with 15-member startup self-check |
@@ -56,7 +57,7 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Client/RoleSessionController.cs` | Standalone owner of client role state (Host/Partner), Host ID tracking, and HELLO handshake retry cadence |
 | `src/GrandCoopV.Client/PartnerSaveBackend.cs` | GTA V backend for `PartnerSaveGuard` delegating model swaps & snapshots to `PlayerModelService` |
 | `src/GrandCoopV.Client/HotReload.cs` | Dev-only (`#if GRANDCOOP_DEVTOOLS`) transactional reload; excluded from release DLLs |
-| `src/GrandCoopV.Client/` (split modules, all `<=1100` lines, `GrandCoopV.Client`) | `StoryCoopSyncClient`, `ClientTickAndControls`, `CutsceneAndDialogueSync`, `PartnerRespawnAndRegroup`, `HostStateAndBlipSync`, `MissionVehicleGuard`, `RemoteVehicleCollisionShield`, `RemotePedAnimStabilizer`, `CoopMenu`, `CharacterStudio`, `CharacterStudioMenus`, `CharacterPresets`, `CoopShops`, `VehicleStabilizer`, `PedSyncEnhancer`, `WingmanRideManager`, `PartnerRadioAndHud`, `OutfitSync`, `DoorSync`, `WorldStateSync` |
+| `src/GrandCoopV.Client/` (split modules, all `<=1100` lines, `GrandCoopV.Client`) | `StoryCoopSyncClient`, `ClientTickAndControls`, `CutsceneAndDialogueSync`, `PartnerRespawnAndRegroup`, `HostStateAndBlipSync`, `MissionVehicleGuard`, `RemoteVehicleCollisionShield`, `RemotePedAnimStabilizer`, `RemoteWeaponAttachmentSync`, `CoopMenu`, `CharacterStudio`, `CharacterStudioMenus`, `CharacterPresets`, `CoopShops`, `CoopWorldInteractions`, `VehicleStabilizer`, `PedSyncEnhancer`, `WingmanRideManager`, `PartnerRadioAndHud`, `OutfitSync`, `DoorSync`, `WorldStateSync` |
 | `tools/wire-peers/` | Real-protocol RAGECOOP-V test harness (`suite`, `standby-host`, `choreo`, `physics-fight`, `record`, `replay`) |
 | `tests/GrandCoopV.Tests/` | Unit tests, per-role client→server command contract tests, `CharacterProfileRouter` tests, and 4-client server integration harness |
 

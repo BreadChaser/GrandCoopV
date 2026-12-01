@@ -53,6 +53,7 @@ namespace GrandCoopV.Protocol
                 case "RADIO_SYNC":
                 case "RADIO_REQ":
                 case "TAKE_DRIVER_SEAT":
+                case "WEP_COMP_SYNC":
                     return CommandRoute.PeerToOthers;
 
                 // Dev-only diagnostic commands (rejected unless explicitly enabled on server)
@@ -70,7 +71,8 @@ namespace GrandCoopV.Protocol
                    command == "BIKE_SEAT_SYNC" ||
                    command == "RADIO_SYNC" ||
                    command == "RADIO_REQ" ||
-                   command == "TAKE_DRIVER_SEAT";
+                   command == "TAKE_DRIVER_SEAT" ||
+                   command == "WEP_COMP_SYNC";
         }
     }
 }

@@ -110,7 +110,9 @@ namespace GrandCoopV.Client
                 }
 
                 // 4. Sync Weapons + Ammo through the single PartnerSessionController owner
-                _partnerSession.GrantSessionWeapon(unchecked((uint)hostWeapon), hostAmmo);
+                uint hostWepUint = unchecked((uint)hostWeapon);
+                _partnerSession.GrantSessionWeapon(hostWepUint, hostAmmo);
+                _weaponCompSync.ApplyHostAttachmentsToPartnerWeapon(me, hostWepUint);
 
                 // 5. Cutscene protection fallback (when buddy isn't already playing the synced cutscene)
                 if (hostCutscene)

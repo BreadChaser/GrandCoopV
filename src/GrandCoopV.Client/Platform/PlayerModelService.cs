@@ -9,53 +9,100 @@ namespace GrandCoopV.Client
     // Single platform owner for SET_PLAYER_MODEL and cached weapon/component inventory snapshotting.
     internal static class PlayerModelService
     {
-        private static readonly WeaponHash[] AllWeapons = BuildWeaponCatalog();
-        private static readonly WeaponComponentHash[] AllComponents = BuildComponentCatalog();
+        private static readonly string[] ExtraLegacyWeaponNames = new string[]
+        {
+            "WEAPON_CERAMICPISTOL", "WEAPON_PISTOLXM3", "WEAPON_GADGETPISTOL", "WEAPON_NAVYREVOLVER",
+            "WEAPON_MILITARYRIFLE", "WEAPON_HEAVYRIFLE", "WEAPON_TACTICALRIFLE", "WEAPON_BATTLERIFLE",
+            "WEAPON_TECPISTOL", "WEAPON_COMBATSHOTGUN", "WEAPON_PRECISIONRIFLE", "WEAPON_EMPLAUNCHER",
+            "WEAPON_STUNGUN_MP", "WEAPON_CANDYCANE", "WEAPON_SNOWLAUNCHER"
+        };
+
+        private static readonly Dictionary<uint, string> WeaponNamesByHash = new Dictionary<uint, string>();
+        private static readonly Dictionary<uint, string> ComponentNamesByHash = new Dictionary<uint, string>();
+        private static readonly uint[] AllWeaponHashes = BuildWeaponCatalog(WeaponNamesByHash);
+        private static readonly uint[] AllComponentHashes = BuildComponentCatalog(ComponentNamesByHash);
         private static readonly Dictionary<uint, uint[]> ValidComponentsByWeapon = new Dictionary<uint, uint[]>();
 
-        private static WeaponHash[] BuildWeaponCatalog()
+        private static uint[] BuildWeaponCatalog(Dictionary<uint, string> names)
         {
             Array raw = Enum.GetValues(typeof(WeaponHash));
-            var list = new List<WeaponHash>(raw.Length);
+            var list = new List<uint>(raw.Length + ExtraLegacyWeaponNames.Length);
             var seen = new HashSet<uint>();
             foreach (object item in raw)
             {
                 WeaponHash wh = (WeaponHash)item;
                 uint h = unchecked((uint)(int)wh);
                 if (wh == WeaponHash.Unarmed || h == 0 || h == 0xA2719263) continue;
-                if (seen.Add(h)) list.Add(wh);
+                if (seen.Add(h))
+                {
+                    list.Add(h);
+                    names[h] = WeaponAttachmentCatalog.FormatFallbackName(wh.ToString());
+                }
+            }
+            for (int i = 0; i < ExtraLegacyWeaponNames.Length; i++)
+            {
+                string wn = ExtraLegacyWeaponNames[i];
+                uint h = WeaponAttachmentCatalog.ComputeJoaat(wn);
+                if (h != 0 && seen.Add(h))
+                {
+                    list.Add(h);
+                    names[h] = WeaponAttachmentCatalog.FormatFallbackName(wn.StartsWith("WEAPON_", StringComparison.Ordinal) ? wn.Substring(7) : wn);
+                }
             }
             return list.ToArray();
         }
 
-        private static WeaponComponentHash[] BuildComponentCatalog()
+        private static uint[] BuildComponentCatalog(Dictionary<uint, string> names)
         {
             Array raw = Enum.GetValues(typeof(WeaponComponentHash));
-            var list = new List<WeaponComponentHash>(raw.Length);
+            IReadOnlyDictionary<uint, string> extras = WeaponAttachmentCatalog.GetExtraComponentMap();
+            var list = new List<uint>(raw.Length + extras.Count);
             var seen = new HashSet<uint>();
             foreach (object item in raw)
             {
                 WeaponComponentHash comp = (WeaponComponentHash)item;
                 uint h = unchecked((uint)(int)comp);
                 if (comp == WeaponComponentHash.Invalid || h == 0) continue;
-                if (seen.Add(h)) list.Add(comp);
+                if (seen.Add(h))
+                {
+                    list.Add(h);
+                    names[h] = comp.ToString();
+                }
+            }
+            foreach (KeyValuePair<uint, string> kv in extras)
+            {
+                if (kv.Key != 0 && seen.Add(kv.Key))
+                {
+                    list.Add(kv.Key);
+                    names[kv.Key] = kv.Value;
+                }
             }
             return list.ToArray();
         }
 
+        public static string GetFriendlyWeaponName(uint weaponHash)
+        {
+            if (WeaponNamesByHash.TryGetValue(weaponHash, out string name) && !string.IsNullOrEmpty(name))
+            {
+                return name;
+            }
+            return "Weapon 0x" + weaponHash.ToString("X8");
+        }
+
         // Caches only components that a given weapon actually accepts (via DOES_WEAPON_TAKE_WEAPON_COMPONENT)
         // so subsequent snapshots issue ~10 native calls per weapon instead of hundreds.
-        private static uint[] GetCandidateComponentsForWeapon(uint weaponHash)
+        public static uint[] GetCandidateComponentsForWeapon(uint weaponHash)
         {
+            if (weaponHash == 0) return Array.Empty<uint>();
             if (ValidComponentsByWeapon.TryGetValue(weaponHash, out uint[] cached))
             {
                 return cached;
             }
 
             var valid = new List<uint>(16);
-            for (int i = 0; i < AllComponents.Length; i++)
+            for (int i = 0; i < AllComponentHashes.Length; i++)
             {
-                uint cHash = unchecked((uint)(int)AllComponents[i]);
+                uint cHash = AllComponentHashes[i];
                 if (Function.Call<bool>(Hash.DOES_WEAPON_TAKE_WEAPON_COMPONENT, weaponHash, cHash))
                 {
                     valid.Add(cHash);
@@ -64,6 +111,46 @@ namespace GrandCoopV.Client
             uint[] result = valid.ToArray();
             ValidComponentsByWeapon[weaponHash] = result;
             return result;
+        }
+
+        public static List<WeaponAttachmentInfo> GetValidAttachmentsForWeapon(uint weaponHash)
+        {
+            uint[] candidates = GetCandidateComponentsForWeapon(weaponHash);
+            var list = new List<WeaponAttachmentInfo>(candidates.Length);
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                uint ch = candidates[i];
+                ComponentNamesByHash.TryGetValue(ch, out string rawName);
+                list.Add(WeaponAttachmentCatalog.ClassifyComponent(rawName, ch));
+            }
+            list.Sort((a, b) =>
+            {
+                int slotCmp = a.Slot.CompareTo(b.Slot);
+                if (slotCmp != 0) return slotCmp;
+                int defCmp = a.IsStockDefault.CompareTo(b.IsStockDefault);
+                if (defCmp != 0) return defCmp;
+                return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+
+        public static List<uint> GetEquippedComponents(Ped ped, uint weaponHash)
+        {
+            var comps = new List<uint>();
+            if (ped == null || !ped.Exists() || weaponHash == 0 || weaponHash == 0xA2719263u) return comps;
+            int handle = ped.Handle;
+            if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, handle, weaponHash, false)) return comps;
+
+            uint[] candidates = GetCandidateComponentsForWeapon(weaponHash);
+            for (int c = 0; c < candidates.Length; c++)
+            {
+                uint cHash = candidates[c];
+                if (Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON_COMPONENT, handle, weaponHash, cHash))
+                {
+                    comps.Add(cHash);
+                }
+            }
+            return comps;
         }
 
         public static List<SavedWeaponEntry> SnapshotPedWeapons(Ped ped)
@@ -76,9 +163,9 @@ namespace GrandCoopV.Client
             if (ped == null || !ped.Exists()) return result;
 
             int handle = ped.Handle;
-            for (int i = 0; i < AllWeapons.Length; i++)
+            for (int i = 0; i < AllWeaponHashes.Length; i++)
             {
-                uint wHash = unchecked((uint)(int)AllWeapons[i]);
+                uint wHash = AllWeaponHashes[i];
                 if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, handle, wHash, false))
                     continue;
 
@@ -133,7 +220,11 @@ namespace GrandCoopV.Client
                 {
                     for (int c = 0; c < sw.Components.Count; c++)
                     {
-                        Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, handle, sw.WeaponHash, sw.Components[c]);
+                        uint compHash = sw.Components[c];
+                        if (compHash != 0 && Function.Call<bool>(Hash.DOES_WEAPON_TAKE_WEAPON_COMPONENT, sw.WeaponHash, compHash))
+                        {
+                            Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, handle, sw.WeaponHash, compHash);
+                        }
                     }
                 }
             }

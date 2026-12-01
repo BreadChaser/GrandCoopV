@@ -66,6 +66,7 @@ namespace GrandCoopV.Client
 
         private readonly RoleSessionController _roleSession = new RoleSessionController();
         private readonly PartnerSessionController _partnerSession = new PartnerSessionController();
+        private readonly RemoteWeaponAttachmentSync _weaponCompSync = new RemoteWeaponAttachmentSync();
         private DoorSyncController _doorSync;
         private WorldStateSyncController _worldState;
         private OutfitSyncController _outfitSync;
@@ -151,65 +152,9 @@ namespace GrandCoopV.Client
         private DateTime _postCutsceneGroundWatchUntil = DateTime.MinValue;
         private DateTime _lastAirSnapAt = DateTime.MinValue;
 
-        // Key story teammates whose AI must NEVER shoot Co-op Partners (Prologue Brad/Trevor/Michael, Lamar, Ron, etc.)
-        private static readonly HashSet<int> ProtectedStoryAllyModels = BuildProtectedStoryAllyModels();
-
-        private static HashSet<int> BuildProtectedStoryAllyModels()
-        {
-            string[] names = new string[]
-            {
-                "player_zero", "player_one", "player_two",
-                "ig_michael", "ig_franklin", "ig_trevor",
-                "ig_brad", "cs_brad", "csb_prolsec", "ig_prolsec_02",
-                "ig_lamardavis", "ig_nervousron", "ig_wade", "ig_lestercrest", "ig_chef", "ig_floyd",
-                "ig_davenorton", "ig_stretch", "ig_jimmy", "ig_amandatownley", "ig_tracey",
-                "ig_packie", "ig_gustavo", "ig_talina", "ig_karim", "ig_norm", "ig_eddie", "ig_paige", "ig_rickie", "ig_daryl", "ig_hugh", "ig_karl"
-            };
-            HashSet<int> set = new HashSet<int>();
-            for (int i = 0; i < names.Length; i++) set.Add(ComputeJoaatHash(names[i]));
-            return set;
-        }
-
-        // Shopkeeper / service NPC model hashes that Clean World MUST NEVER delete on Partners
-        private static readonly HashSet<int> ProtectedShopClerkModels = BuildProtectedShopClerkModels();
-
-        private static HashSet<int> BuildProtectedShopClerkModels()
-        {
-            string[] names = new string[]
-            {
-                "s_m_y_ammucity_01", "s_m_m_ammucountry", "s_m_m_autoshop_01", "s_m_m_autoshop_02",
-                "s_m_m_hairdress_01", "s_f_m_fembarber", "u_m_y_tattoo_01",
-                "s_f_y_shop_low", "s_f_y_shop_mid", "s_f_y_shop_high", "s_f_m_shop_high",
-                "mp_m_shopkeep_01", "s_m_y_barman_01", "s_f_y_bartender_01",
-                "s_m_m_bouncer_01", "s_f_y_stripper_01", "s_f_y_stripper_02",
-                "csb_stripper_01", "csb_stripper_02", "mp_f_stripperlite"
-            };
-            HashSet<int> set = new HashSet<int>();
-            for (int i = 0; i < names.Length; i++)
-            {
-                set.Add(ComputeJoaatHash(names[i]));
-            }
-            return set;
-        }
-
-        private static int ComputeJoaatHash(string key)
-        {
-            uint hash = 0;
-            if (!string.IsNullOrEmpty(key))
-            {
-                string lower = key.ToLowerInvariant();
-                for (int i = 0; i < lower.Length; i++)
-                {
-                    hash += lower[i];
-                    hash += (hash << 10);
-                    hash ^= (hash >> 6);
-                }
-                hash += (hash << 3);
-                hash ^= (hash >> 11);
-                hash += (hash << 15);
-            }
-            return unchecked((int)hash);
-        }
+        // Protected model sets live in RemotePedAnimStabilizer to keep StoryCoopSyncClient modular.
+        private static HashSet<int> ProtectedStoryAllyModels => RemotePedAnimStabilizer.ProtectedStoryAllyModels;
+        private static HashSet<int> ProtectedShopClerkModels => RemotePedAnimStabilizer.ProtectedShopClerkModels;
 
         // Buddy synced state
         private int _lastAppliedHostMoney = -1;
@@ -283,6 +228,8 @@ namespace GrandCoopV.Client
             CoopSessionBus.RoleSession = _roleSession;
             CoopSessionBus.ResolveRemotePlayerPed = ResolveRemotePlayerPedForBus;
             CoopSessionBus.RequestPartnerShopPurchase = RequestPartnerShopPurchaseInternal;
+            CoopSessionBus.SavePartnerCoopLoadout = () => _partnerSession.SaveCoopLoadout();
+            CoopSessionBus.GetCoopWalletCash = () => _partnerSession.CoopWalletCash;
             API.RegisterCustomEventHandler(EVT_HOST_STATE, OnHostStateReceived);
             API.RegisterCustomEventHandler(EVT_BUDDY_WANTED, OnBuddyWantedReceived);
             API.RegisterCustomEventHandler(EVT_DIALOGUE_START, OnDialogueStartReceived);

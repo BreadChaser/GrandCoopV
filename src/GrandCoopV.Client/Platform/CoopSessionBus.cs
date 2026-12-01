@@ -14,6 +14,8 @@ namespace GrandCoopV.Client
         public static bool AllowDebugSnapshots { get; set; }
         public static Func<int, Ped> ResolveRemotePlayerPed { get; set; }
         public static Action<int, Action, Action<string>> RequestPartnerShopPurchase { get; set; }
+        public static Action SavePartnerCoopLoadout { get; set; }
+        public static Func<int> GetCoopWalletCash { get; set; }
         public static RoleSessionController RoleSession { get; set; }
         public static event Action<bool, bool, bool, int> RoleChanged;
 

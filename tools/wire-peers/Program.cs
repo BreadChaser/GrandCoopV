@@ -542,12 +542,12 @@ namespace GrandCoopV.WireTest
 
     internal static class Program
     {
-        private static object[] BuildHostStateArgs(int money)
+        private static object[] BuildHostStateArgs(int money, int weaponHash = 0x1B06D571, float hx = -805f, float hy = 175f, float hz = 72.5f)
         {
             return new HostStateMessage(
-                0, money, 0x1B06D571, 120, false, 0f, 0f, 0f,
+                0, money, weaponHash, 120, false, 0f, 0f, 0f,
                 false, 50, false, string.Empty, string.Empty, true,
-                -805f, 175f, 72.5f, 5, 100, string.Empty).Encode();
+                hx, hy, hz, 5, 100, string.Empty).Encode();
         }
 
         public static int Main(string[] args)
@@ -580,7 +580,9 @@ namespace GrandCoopV.WireTest
                 int durationSec = args.Length > 3 ? int.Parse(args[3]) : 300;
                 int money = args.Length > 4 ? int.Parse(args[4]) : 600;
                 string pass = args.Length > 5 ? args[5] : string.Empty;
-                return RunStandbyHost(host, port, durationSec, money, pass);
+                bool atAmmu = pass == "ammu";
+                if (atAmmu) pass = string.Empty;
+                return RunStandbyHost(host, port, durationSec, money, pass, atAmmu);
             }
             if (mode == "choreo")
             {
@@ -760,9 +762,9 @@ namespace GrandCoopV.WireTest
             return 0;
         }
 
-        private static int RunStandbyHost(string hostAddr, int port, int durationSec, int money, string pass)
+        private static int RunStandbyHost(string hostAddr, int port, int durationSec, int money, string pass, bool atAmmu = false)
         {
-            Console.WriteLine($"=== STANDBY HOST (duration={durationSec}s, money=${money}) -> {hostAddr}:{port} ===");
+            Console.WriteLine($"=== STANDBY HOST (duration={durationSec}s, money=${money}, atAmmu={atAmmu}) -> {hostAddr}:{port} ===");
             using var host = new RageCoopWirePeer("WireHost", 300201, pass);
             if (!host.Connect(hostAddr, port)) return 2;
             host.SendCustomEvent(CoopEvents.Hello, new ClientHelloMessage(CoopVersion.ProtocolVersion, "STANDBY_HOST").Encode());
@@ -772,15 +774,23 @@ namespace GrandCoopV.WireTest
                 host.SendCustomEvent(CoopEvents.HostSwap, "CLAIM");
                 Thread.Sleep(500);
             }
-            Console.WriteLine($"[WireHost] Active as Host={host.IsHost} (id={host.HostPlayerId}), broadcasting money=${money}");
+            float hx = atAmmu ? 1693.5f : -805f;
+            float hy = atAmmu ? 3760.5f : 175f;
+            float hz = atAmmu ? 34.7f : 72.5f;
+            int wepHash = atAmmu ? unchecked((int)0x83BF0278u) : 0x1B06D571; // CarbineRifle when testing Ammu-Nation
+            Console.WriteLine($"[WireHost] Active as Host={host.IsHost} (id={host.HostPlayerId}), pos=({hx:F1},{hy:F1},{hz:F1}), money=${money}");
             DateTime t0 = DateTime.UtcNow;
             while ((DateTime.UtcNow - t0).TotalSeconds < durationSec)
             {
                 if (host.IsHost == true)
                 {
-                    host.SendCustomEvent(CoopEvents.HostState, BuildHostStateArgs(money));
+                    host.SendCustomEvent(CoopEvents.HostState, BuildHostStateArgs(money, wepHash, hx, hy, hz));
+                    if (atAmmu)
+                    {
+                        host.SendPedSync(new Vec3(hx, hy, hz), 0f, true, 0x0D7114C9, speed: 0, weaponHash: unchecked((uint)wepHash));
+                    }
                 }
-                Thread.Sleep(1000);
+                Thread.Sleep(500);
             }
             return 0;
         }

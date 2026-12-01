@@ -79,12 +79,20 @@ namespace GrandCoopV.Client
             new SafehouseZone(1693.0f, 3760.0f, 34.7f, 24f),     // Sandy Shores
             new SafehouseZone(-330.0f, 6084.0f, 31.5f, 24f),     // Paleto Bay
             new SafehouseZone(2567.0f, 294.0f, 108.7f, 24f),     // Tataviam Mountains
-            // Los Santos Customs & Beeker's Garage
-            new SafehouseZone(-356.0f, -134.0f, 39.0f, 30f),     // LSC Burton
-            new SafehouseZone(731.0f, -1088.0f, 22.2f, 30f),     // LSC La Mesa
-            new SafehouseZone(-1155.0f, -2007.0f, 13.2f, 30f),   // LSC LSIA
-            new SafehouseZone(1175.0f, 2640.0f, 37.8f, 30f),     // LSC Route 68
-            new SafehouseZone(110.0f, 6626.0f, 31.8f, 30f),      // Beeker's Garage Paleto Bay
+            // Los Santos Customs, Beeker's Garage & Benny's
+            new SafehouseZone(-356.0f, -134.0f, 39.0f, 32f),     // LSC Burton
+            new SafehouseZone(731.0f, -1088.0f, 22.2f, 32f),     // LSC La Mesa
+            new SafehouseZone(-1155.0f, -2007.0f, 13.2f, 32f),   // LSC LSIA
+            new SafehouseZone(1175.0f, 2640.0f, 37.8f, 32f),     // LSC Route 68
+            new SafehouseZone(110.0f, 6626.0f, 31.8f, 32f),      // Beeker's Garage Paleto Bay
+            new SafehouseZone(-211.0f, -1324.0f, 30.9f, 32f),    // Benny's Original Motor Works
+            // Bars, Nightlife & Vespucci Movie Masks
+            new SafehouseZone(-1338.1f, -1278.2f, 4.9f, 18f),    // Vespucci Movie Masks
+            new SafehouseZone(1983.5f, 3053.5f, 47.2f, 22f),     // Yellow Jack Inn
+            new SafehouseZone(-561.7f, 286.6f, 82.2f, 24f),      // Tequi-la-la
+            new SafehouseZone(-302.5f, 6260.4f, 31.5f, 22f),     // Hen House Paleto Bay
+            new SafehouseZone(-2195.8f, 4291.7f, 49.2f, 22f),    // Hookies
+            new SafehouseZone(-1393.0f, -606.7f, 30.3f, 26f),    // Bahama Mamas
             // Clothing Stores (Ponsonbys, Suburban, Binco / Discount)
             new SafehouseZone(-710.0f, -153.0f, 37.4f, 22f),     // Ponsonbys Rockford Hills
             new SafehouseZone(-163.0f, -303.0f, 39.7f, 22f),     // Ponsonbys Burton
@@ -131,6 +139,25 @@ namespace GrandCoopV.Client
             new SafehouseZone(1698.0f, 4924.0f, 42.1f, 20f),     // LTD Grapeseed
             new SafehouseZone(1729.0f, 6414.0f, 35.0f, 20f),     // 24/7 Mount Chiliad
         };
+
+        private static readonly HashSet<int> AutoOpenGarageDoorModels = BuildAutoOpenGarageDoorModels();
+
+        private static HashSet<int> BuildAutoOpenGarageDoorModels()
+        {
+            string[] names = new string[]
+            {
+                "v_ilev_carmod3door", "lr_prop_supermod_door_01",
+                "prop_gar_door_01", "prop_gar_door_02", "prop_gar_door_03", "prop_gar_door_04", "prop_gar_door_05",
+                "prop_ch2_09b_hs01_garagedoor", "prop_ch1_07_door_01l", "prop_ch1_07_door_01r",
+                "v_ilev_ta_door", "prop_com_gar_door_01", "prop_cs4_10_tr_gd_01"
+            };
+            var set = new HashSet<int>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                set.Add(unchecked((int)GrandCoopV.Core.WeaponAttachmentCatalog.ComputeJoaat(names[i])));
+            }
+            return set;
+        }
 
         private sealed class LocalUnlockedDoor
         {
@@ -501,6 +528,14 @@ namespace GrandCoopV.Client
                 {
                     Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
                     _doorsUnlockedCount++;
+                }
+                if (inShopOrSafehouse && AutoOpenGarageDoorModels.Contains(ld.ModelHash))
+                {
+                    float curAuto = Function.Call<float>(Hash.DOOR_SYSTEM_GET_AUTOMATIC_DISTANCE, ld.DoorHash);
+                    if (curAuto < 10.0f)
+                    {
+                        Function.Call(Hash.DOOR_SYSTEM_SET_AUTOMATIC_DISTANCE, ld.DoorHash, 12.0f, false, true);
+                    }
                 }
             }
 

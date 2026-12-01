@@ -141,6 +141,7 @@ namespace GrandCoopV.Client
             if (_roleKnown)
             {
                 _outfitSync.MaybeTickOutfitCheck(now);
+                _weaponCompSync.Tick(now, _isHost, _currentHostPlayerId, GetRemotePlayerPed);
             }
 
             // Every 5s on both Host & Buddy: stream live diagnostics to server console
