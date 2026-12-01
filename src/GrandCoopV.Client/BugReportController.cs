@@ -50,6 +50,7 @@ namespace GrandCoopV.Client
             if (_state != State.Idle) return;
             try
             {
+                RageCoopBridge.SuppressChatWhileTyping();
                 GTA.UI.Screen.ShowSubtitle("~b~Bug Report:~w~ Type what went wrong, press ~g~ENTER~w~ to send + screenshot (ESC to cancel).", 6000);
                 Function.Call(Hash.DISPLAY_ONSCREEN_KEYBOARD, 1, "FMMC_MPM_NA", "", "", "", "", "", 180);
                 _state = State.Typing;
@@ -64,6 +65,8 @@ namespace GrandCoopV.Client
         public void Tick(Action<string> onSubmit)
         {
             if (_state == State.Idle) return;
+
+            RageCoopBridge.SuppressChatWhileTyping();
 
             if (_state == State.Typing)
             {

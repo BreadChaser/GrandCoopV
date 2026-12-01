@@ -41,12 +41,13 @@ namespace GrandCoopV.Client
                 SyncedPed sp = snapshot[i];
                 if (sp == null || sp.IsLocal) continue;
                 Ped p = sp.MainPed;
-                if (p == null || !p.Exists() || p.IsDead) continue;
+                if (p == null || !p.Exists()) continue;
 
                 try
                 {
                     // Floating-weapon fix: remove the standalone weapon prop RageCoop leaves behind on every weapon switch.
                     if (RemotePedAnimStabilizer.DeleteOrphanedWeaponProp(sp, p)) _stabPedWeaponFixes++;
+                    if (p.IsDead) continue;
 
                     uint targetWep = (uint)_spCurWeaponHashProp.GetValue(sp, null);
                     uint curWep = (uint)(int)p.Weapons.Current.Hash;
@@ -102,6 +103,12 @@ namespace GrandCoopV.Client
                     }
                 }
                 catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedWeapons", coopEx); }
+            }
+
+            Ped localPed = Game.Player.Character;
+            if (localPed != null && localPed.Exists())
+            {
+                _stabPedWeaponFixes += RemotePedAnimStabilizer.SweepOrphanedWorldWeaponProps(localPed.Position, _missionProps.IsManagedHandle);
             }
         }
 
@@ -234,6 +241,10 @@ namespace GrandCoopV.Client
                 EnforceRemoteBikeSeatLock(sp, p, ownerId, dv, now);
                 RemotePedAnimStabilizer.ApplyInVehicleAndTransitions(sp, p, ownerId);
                 StabilizeRemotePedOnFootAnim(sp, p, ownerId);
+                if (ownerId != 0 && _remotePlayerWeapons.TryGetValue(ownerId, out RemoteWeaponLoadout rl) && rl != null)
+                {
+                    RemotePedAnimStabilizer.RenderRemoteFlashlightBeam(sp, p, rl.FlashlightOn);
+                }
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemotePlayerPed.OnFootAnim", coopEx); }
         }
@@ -365,7 +376,7 @@ namespace GrandCoopV.Client
         private void TickLocalAndRemoteFlashlight()
         {
             DateTime now = DateTime.UtcNow;
-            if ((now - _lastFlashlightCheck).TotalMilliseconds < 200.0) return;
+            if ((now - _lastFlashlightCheck).TotalMilliseconds < 60.0) return;
             _lastFlashlightCheck = now;
 
             Ped me = Game.Player.Character;
