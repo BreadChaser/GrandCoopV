@@ -138,21 +138,32 @@ namespace GrandCoopV.Client
             {
                 _outfitSync.SyncHostLiveCutsceneOutfits(false);
 
-                if (string.IsNullOrEmpty(_hostCutsceneSentName) &&
-                    (DateTime.UtcNow - _hostCutsceneStartTime).TotalSeconds <= 4.0)
+                if (string.IsNullOrEmpty(_hostCutsceneSentName) && (DateTime.UtcNow - _hostCutsceneStartTime).TotalSeconds <= 4.0)
                 {
-                    for (int i = 0; i < CutsceneNames.All.Length; i++)
+                    bool playing = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+                    if (playing || (DateTime.UtcNow - _hostCutsceneStartTime).TotalSeconds >= 1.2)
                     {
-                        string cname = CutsceneNames.All[i];
-                        if (Function.Call<bool>(Hash.HAS_THIS_CUTSCENE_LOADED, cname))
+                        for (int i = 0; i < CutsceneNames.All.Length; i++)
                         {
+                            string cname = CutsceneNames.All[i];
+                            if (!Function.Call<bool>(Hash.HAS_THIS_CUTSCENE_LOADED, cname)) continue;
+                            int sec = playing ? Function.Call<int>(Hash.GET_CUTSCENE_SECTION_PLAYING) : 0;
                             _hostCutsceneSentName = cname;
+                            _lastHostCutsceneSec = sec;
                             _outfitSync.SyncHostLiveCutsceneOutfits(true);
-                            API.SendCustomEvent(EVT_CUTSCENE_START, cname);
-                            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured cutscene: " + cname);
+                            string payload = CutsceneSectionPolicy.EncodeStartPayload(cname, sec, false);
+                            API.SendCustomEvent(EVT_CUTSCENE_START, payload);
+                            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured cutscene: " + payload);
                             break;
                         }
                     }
+                }
+                else if (!string.IsNullOrEmpty(_hostCutsceneSentName) && Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                {
+                    int curSec = Function.Call<int>(Hash.GET_CUTSCENE_SECTION_PLAYING);
+                    if (CutsceneSectionPolicy.ShouldJumpCutsceneSection(_lastHostCutsceneSec, curSec))
+                        API.SendCustomEvent(EVT_CUTSCENE_START, CutsceneSectionPolicy.EncodeStartPayload(_hostCutsceneSentName, curSec, true));
+                    if (curSec >= 0) _lastHostCutsceneSec = curSec;
                 }
             }
 
@@ -654,8 +665,8 @@ namespace GrandCoopV.Client
                                     float noColRad = Math.Max(GetVehicleNoColRadius(cv), GetVehicleNoColRadius(lv));
                                     if (cv.Position.DistanceTo(lv.Position) < noColRad + 6f)
                                     {
-                                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, cv.Handle, lv.Handle, false);
-                                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, cv.Handle, false);
+                                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, cv.Handle, lv.Handle, true);
+                                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, cv.Handle, true);
                                     }
                                 }
                             }
@@ -680,21 +691,30 @@ namespace GrandCoopV.Client
         private void OnCutsceneStartReceived(CustomEventReceivedArgs e)
         {
             if (!_running || !_mediaSyncEnabled || e.Args == null || e.Args.Length < 1) return;
-            string cname = e.Args[0] as string ?? "";
-            if (string.IsNullOrEmpty(cname)) return;
-
+            if (!CutsceneSectionPolicy.TryParsePayload(e.Args[0] as string ?? "", out string cname, out int startSec, out bool isJump)) return;
             API.QueueAction(() =>
             {
                 if (_isHost || !_running) return;
-                // Guard against duplicate triggers of the same cutscene
-                if (cname == _pendingCutscene) return;
-                if (_buddyPlayingCutscene && cname == _activeCutsceneName) return;
-                if (cname == _activeCutsceneName && (DateTime.UtcNow - _lastCutsceneStartAt).TotalSeconds < 10.0) return;
-
+                int mask = CutsceneSectionPolicy.ComputePlaybackListMaskFromSection(startSec);
+                if (isJump)
+                {
+                    if (!_buddyPlayingCutscene || cname != _activeCutsceneName || mask == 0 ||
+                        Function.Call<int>(Hash.GET_CUTSCENE_SECTION_PLAYING) >= startSec) return;
+                    _buddyPlayingCutscene = false;
+                    Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
+                    Function.Call(Hash.REMOVE_CUTSCENE);
+                    _pendingCutscene = cname;
+                    _pendingCutsceneRequestedAt = DateTime.UtcNow;
+                    Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
+                    return;
+                }
+                if (cname == _pendingCutscene || (_buddyPlayingCutscene && cname == _activeCutsceneName) ||
+                    (cname == _activeCutsceneName && (DateTime.UtcNow - _lastCutsceneStartAt).TotalSeconds < 10.0)) return;
                 _pendingCutscene = cname;
                 _pendingCutsceneRequestedAt = DateTime.UtcNow;
                 _outfitSync.PreloadCutsceneStandInModels();
-                Function.Call(Hash.REQUEST_CUTSCENE, cname, 8);
+                if (mask != 0) Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
+                else Function.Call(Hash.REQUEST_CUTSCENE, cname, 8);
             });
         }
 

@@ -436,6 +436,12 @@ namespace GrandCoopV.Client
                 bool isSyncedFromHost = IsRemoteSyncedPed(p.Handle) || p.RelationshipGroup.Hash == _syncPedGroupHash;
                 if (isSyncedFromHost)
                 {
+                    if (!buddyInCutscene && (!p.IsVisible || Function.Call<int>(Hash.GET_ENTITY_ALPHA, p.Handle) < 250))
+                    {
+                        Function.Call(Hash.RESET_ENTITY_ALPHA, p.Handle);
+                        Function.Call(Hash.SET_ENTITY_VISIBLE, p.Handle, true, false);
+                        p.IsVisible = true;
+                    }
                     if (!p.IsDead)
                     {
                         if (ProtectedStoryAllyModels.Contains(p.Model.Hash))

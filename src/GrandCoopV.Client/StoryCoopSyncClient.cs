@@ -111,6 +111,7 @@ namespace GrandCoopV.Client
         private readonly DialogueCaptureGate _dialogueGate = new DialogueCaptureGate();
         private bool _hostCutsceneActive = false;
         private string _hostCutsceneSentName = "";
+        private int _lastHostCutsceneSec = -1;
         private DateTime _hostCutsceneStartTime = DateTime.MinValue;
         private bool _hostWaitControlAfterCutscene = false;
         private DateTime _hostCutsceneEndedAt = DateTime.MinValue;
