@@ -162,5 +162,39 @@ namespace GrandCoopV.Tests
             Assert.True(gate.OnOngoing("A|B", DialogueCaptureGate.RepeatCooldownMs + 5000));
             Assert.True(gate.OnOngoing("C|D", DialogueCaptureGate.RepeatCooldownMs + 5100)); // different key goes out immediately
         }
+
+        [Fact]
+        public void CutsceneSectionPolicy_EncodesParsesAndMasksSkippedSections()
+        {
+            Assert.Equal("fam_4_int_alt1", CutsceneSectionPolicy.EncodeStartPayload("fam_4_int_alt1", 0, false));
+            Assert.Equal("fam_4_int_alt1|s=2", CutsceneSectionPolicy.EncodeStartPayload("fam_4_int_alt1", 2, false));
+            Assert.Equal("fam_4_int_alt1|j=4", CutsceneSectionPolicy.EncodeStartPayload("fam_4_int_alt1", 4, true));
+
+            Assert.True(CutsceneSectionPolicy.TryParsePayload("fam_4_int_alt1", out string n0, out int s0, out bool j0));
+            Assert.Equal("fam_4_int_alt1", n0);
+            Assert.Equal(0, s0);
+            Assert.False(j0);
+
+            Assert.True(CutsceneSectionPolicy.TryParsePayload("fam_4_int_alt1|s=2", out string n1, out int s1, out bool j1));
+            Assert.Equal("fam_4_int_alt1", n1);
+            Assert.Equal(2, s1);
+            Assert.False(j1);
+
+            Assert.True(CutsceneSectionPolicy.TryParsePayload("fam_4_int_alt1|j=4", out string n2, out int s2, out bool j2));
+            Assert.Equal("fam_4_int_alt1", n2);
+            Assert.Equal(4, s2);
+            Assert.True(j2);
+
+            Assert.Equal(0, CutsceneSectionPolicy.ComputePlaybackListMaskFromSection(0));
+            int maskFrom2 = CutsceneSectionPolicy.ComputePlaybackListMaskFromSection(2);
+            Assert.Equal(0, maskFrom2 & (1 << 0));
+            Assert.Equal(0, maskFrom2 & (1 << 1));
+            Assert.NotEqual(0, maskFrom2 & (1 << 2));
+            Assert.NotEqual(0, maskFrom2 & (1 << 3));
+
+            Assert.False(CutsceneSectionPolicy.ShouldJumpCutsceneSection(0, 1));
+            Assert.True(CutsceneSectionPolicy.ShouldJumpCutsceneSection(0, 2));
+            Assert.False(CutsceneSectionPolicy.ShouldJumpCutsceneSection(-1, 2));
+        }
     }
 }

@@ -78,4 +78,65 @@ namespace GrandCoopV.Core
             _idleSinceMs = -1;
         }
     }
+
+    // Pure section-mask & mid-scene jump policy for multi-branch GTA V concat/alt cutscenes.
+    // Prevents Partners from playing unused alternate protagonist sections when Host used a playback list.
+    public static class CutsceneSectionPolicy
+    {
+        public static string EncodeStartPayload(string cutsceneName, int section, bool isJump)
+        {
+            if (string.IsNullOrWhiteSpace(cutsceneName)) return string.Empty;
+            if (isJump && section > 0 && section <= 30)
+                return cutsceneName + "|j=" + section.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!isJump && section > 0 && section <= 30)
+                return cutsceneName + "|s=" + section.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return cutsceneName;
+        }
+
+        public static bool TryParsePayload(string raw, out string cutsceneName, out int startSection, out bool isJump)
+        {
+            cutsceneName = string.Empty;
+            startSection = 0;
+            isJump = false;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+
+            int bar = raw.IndexOf('|');
+            if (bar < 0)
+            {
+                cutsceneName = raw.Trim();
+                return cutsceneName.Length > 0;
+            }
+
+            cutsceneName = raw.Substring(0, bar).Trim();
+            if (cutsceneName.Length == 0) return false;
+
+            string tag = raw.Substring(bar + 1).Trim();
+            if (tag.StartsWith("j=", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(tag.Substring(2), out int jSec) && jSec > 0 && jSec <= 30)
+            {
+                startSection = jSec;
+                isJump = true;
+            }
+            else if (tag.StartsWith("s=", StringComparison.OrdinalIgnoreCase) &&
+                     int.TryParse(tag.Substring(2), out int sSec) && sSec > 0 && sSec <= 30)
+            {
+                startSection = sSec;
+            }
+            return true;
+        }
+
+        // Returns a GTA V REQUEST_CUTSCENE_WITH_PLAYBACK_LIST bitmask enabling sections [startSection..30],
+        // or 0 when startSection <= 0 (use standard REQUEST_CUTSCENE).
+        public static int ComputePlaybackListMaskFromSection(int startSection)
+        {
+            if (startSection <= 0 || startSection > 30) return 0;
+            uint lowerMask = (1u << startSection) - 1u;
+            return unchecked((int)(0x7FFFFFFFu & ~lowerMask));
+        }
+
+        public static bool ShouldJumpCutsceneSection(int prevHostSection, int curHostSection)
+        {
+            return prevHostSection >= 0 && curHostSection > prevHostSection + 1 && curHostSection <= 30;
+        }
+    }
 }
