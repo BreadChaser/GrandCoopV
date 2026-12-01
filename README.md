@@ -70,57 +70,34 @@ All screenshots were taken in-game.
   the opening heist plays cleanly together
 
 **Cutscenes, dialogue, and interiors**
-- **Native cutscenes**: detects active story cutscenes on the Host and triggers
-  the real in-engine cutscene for every Partner
-- **Story dialogue and subtitles**: reads active GTA V conversation lines and
-  plays the native voice lines and subtitles on Partners' clients
-- **Interiors and IPLs**: tracks 233 curated story IPLs and loads or unloads
-  them on Partners as the Host moves through mission interiors and heist spots
-- **Doors and gates**: syncs door lock states and open ratios around the Host so
-  Partners never get stuck behind closed mission doors
+- **Native cutscenes**: detects active story cutscenes (including multi-branch section playback masks) on the Host and triggers the real in-engine cutscene for every Partner, restoring synced ped visibility automatically afterward
+- **Story dialogue, phone calls, and subtitles**: reads active GTA V conversation lines and phone calls on the Host and plays the native voice lines, phone audio, and subtitles on Partners' clients
+- **Interiors and IPLs**: tracks 247 curated story IPLs, automatically uncaps and pins mission interiors (such as the Recycling Plant, Foundry, Slaughterhouse, and Morgue) around the Host so Partners never fall through disabled floors, and loads or unloads IPLs as the story progresses
+- **Mission props & explosions**: mirrors nearby Host mission props on Partners (relaying Partner hits back to the Host) and replays Host mission explosions and fires visually on Partners
+- **Doors and gates**: syncs door lock states and open ratios around the Host so Partners never get stuck behind closed mission doors
 
-**Your own GTA Online character (Co-op Partners)**
-- **Host stays Story Protagonist, Partners customize freely**: the Mission Host
-  must play as Michael, Franklin, or Trevor so GTA V's Story Mode mission
-  triggers and cutscenes work properly, while Co-op Partners can build their own
-  custom `mp_m_freemode_01` or `mp_f_freemode_01` character in the **`F6`
-  Character Studio**
-- **Full appearance options**: parent heritage blend, hair, highlights, eyes,
-  beards, eyebrows, makeup, lipstick, clothing layers, accessories, and props
-- **Quick presets**: 5 male and 5 female outfits (*Street Boss*, *High Roller
-  Suit*, *Tactical Heist*, *Biker Outlaw*, *Beach Casual*) plus a one-click
-  randomizer
-- **Saved per username**: profiles save to the server as JSON, load
-  automatically when you join as a Partner, and stay saved if you temporarily
-  claim Host via `F7`
-- **Story Protagonist mode**: Partners can switch back to Michael, Franklin, or
-  Trevor at any time if they prefer
+**Your own GTA Online character, weapons, and apartments (Co-op Partners)**
+- **Host stays Story Protagonist, Partners customize freely**: the Mission Host must play as Michael, Franklin, or Trevor so GTA V's Story Mode mission triggers and cutscenes work properly, while Co-op Partners can build their own custom `mp_m_freemode_01` or `mp_f_freemode_01` character in the **`F6` Character Studio**
+- **Separate Partner weapon inventory**: Partners keep their own isolated co-op weapon loadout (with full Ammu-Nation attachments, tints, and automatic persistence) separate from both the Host's guns and their own single-player save
+- **Personal Apartments, 2/6/10-Car Garages & Mechanic**: Partners can buy apartments, store custom modded vehicles per username on the server, and call their Mechanic from `F7`
+- **Full appearance options**: parent heritage blend, hair, highlights, eyes, beards, eyebrows, makeup, lipstick, clothing layers, accessories, and props
+- **Quick presets**: 5 male and 5 female outfits (*Street Boss*, *High Roller Suit*, *Tactical Heist*, *Biker Outlaw*, *Beach Casual*) plus a one-click randomizer
+- **Saved per username**: profiles and personal garages save to the server as JSON, load automatically when you join as a Partner, and stay saved if you temporarily claim Host via `F7`
+- **Story Protagonist mode**: Partners can switch back to Michael, Franklin, or Trevor at any time if they prefer
 
 **Menus, sync stability, and getting around**
-- **Mouse and keyboard UI**: both menus (`F7` Co-op Menu and `F6` Character
-  Studio) are built on LemonUI to match RAGECOOP-V's own interface
-- **Built-in sync stabilizer**: mitigates RAGECOOP-V parked-vehicle launch
-  spikes, high-beam headlight and brake-light strobing, remote weapon and
-  tactical flashlight flickering (plus synced flashlight toggles and attachments),
-  bicycle/bike seat drops, and premature high-FPS or Clean World vehicle despawning
-- **One-button ride along (`F8`)**: unlocks and hops into an open seat
-  in the Host's vehicle; if the vehicle is full, the Host spawns a stationary,
-  synced Wingman ride with clearance checks that seats you automatically
-- **Optional live client hot-reload (dev builds only)**: compiled only with
-  `-p:DefineConstants=GRANDCOOP_DEVTOOLS` and gated behind
-  `AutoHotReloadClient` in `StoryCoopConfig.json` (absent from release client
-  DLLs and off by default)
-- **Quick travel**: teleport to the Host (`F11`), summon all Partners
-  (Host-only), or warp straight to the Host's active objective from `F7`
+- **Mouse and keyboard UI**: both menus (`F7` Co-op Menu and `F6` Character Studio) are built on LemonUI to match RAGECOOP-V's own interface
+- **Built-in sync stabilizer**: smooth on-foot walk/run/sprint locomotion bypass, responsive remote player ragdoll sync, weapon-matched melee animation sync, dynamic remote flashlight beams (`DRAW_SPOT_LIGHT`), orphaned floating-weapon cleanup, full vehicle-to-vehicle collisions, parked-vehicle launch clamps, headlight/brake-light anti-strobe, bicycle/bike seat locks, and distance-aware Clean World (Host-authoritative inside 550m and during missions, living traffic when roaming far away)
+- **One-button ride along (`F8`)**: unlocks and hops into an open seat in the Host's vehicle; if the vehicle is full, the Host spawns a stationary, synced Wingman ride with clearance checks that seats you automatically
+- **Optional live client hot-reload (dev builds only)**: compiled only with `-p:DefineConstants=GRANDCOOP_DEVTOOLS` and gated behind `AutoHotReloadClient` in `StoryCoopConfig.json` (absent from release client DLLs and off by default)
+- **Quick travel**: teleport to your teammate or Host (`F11` or top-level `F7` item), summon all Partners (Host-only), or warp straight to the Host's active objective from `F7`
 
 ## Install
 
 > [!NOTE]
-> **Release status:** The `main` branch targets **v1.0.4** (in development).
-> The currently published GitHub release zip (`v1.0.3-beta`) predates
-> `PartnerSaveGuard`, the `Resources/Server/data/GrandCoopV/` layout, and the
-> dev-flag gating of debug snapshots and hot-reload. Build from source on `main`
-> or wait for the `v1.0.4` release tag for the v1.0.4 behaviour documented below.
+> **Latest release:** **`v1.0.5-beta`** (Protocol `55`). Grab the ready-to-extract zip from
+> [**Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest) or run the one-step
+> setup script in [`tools/`](tools/).
 
 > [!IMPORTANT]
 > **Server-side install only — clients do NOT install Grand Coop V.**
@@ -170,7 +147,7 @@ official GitHub releases directly — no third-party binaries bundled.
    [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
 2. Extract `Resources/` directly into your RAGECOOP-V server folder so you have:
    - `Resources/Server/GrandCoopV/GrandCoopV.dll` (plus `GrandCoopV.Core.dll` and `GrandCoopV.Protocol.dll`)
-   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_4.dll`
+   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_5.dll`
 3. Copy [`server-template/Settings.xml`](server-template/Settings.xml) into your
    server folder (or verify `<AnnounceSelf>false</AnnounceSelf>`,
    `<KickGodMode>false</KickGodMode>`, and `<KickSpamming>false</KickSpamming>`
@@ -202,7 +179,7 @@ connect, and the server sends Grand Coop V automatically.
 | `PreferLocalhostHost` | `true` | Prefer a client connecting from `127.0.0.1` when choosing the initial Host. |
 | `AutoAssignFirstHost` | `true` | Assign the first player who joins as Host, and promote the next player if the Host leaves. |
 | `AllowLiveHostSwap` | `true` | Allow players to claim or pass the Host role live from the `F7` menu. |
-| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_4.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
+| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_5.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
 | `ClientDllName` | `""` | Explicit client DLL filename for hot-reload. Leave empty to use the canonical versioned client DLL. |
 | `EnableDebugSnapshots` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): store bounded side-by-side sync diagnostics under `Resources/Server/data/GrandCoopV/debug-snapshots/` (max 40 files). |
 | `DebugTelemetry` | `false` | Print verbose `[TELEM:*]` sync logs to the server console for troubleshooting. |
@@ -274,24 +251,7 @@ Protagonist automatically and restores your saved Online character whenever you
 switch back to Partner.
 
 **Will this overwrite my Story Mode saves?**
-In v1.0.4 (`main`), Grand Coop V never writes Story Mode cash stats while you
-play as a Partner. Partners share a single server-tracked co-op wallet anchored
-to the Host's Story Mode balance, and Partner shop purchases wait for server
-approval before granting items. `PartnerSaveGuard` snapshots your starting
-protagonist model, cash, and every owned weapon (including DLC weapons, tints,
-and attachments) on join and applies a diff-only restore on disconnect or Host
-swap (restoring your pre-session `Game.Player.Money` value and original
-loadout without wiping pre-existing weapons). While connected as a Partner, a
-SHA-256-verified crash-recovery snapshot is kept at
-`%LOCALAPPDATA%\GrandCoopV\partner-baseline.dat` and refreshed with a 60-second
-playtime heartbeat. If GTA V crashes mid-session, rejoining on the same Story
-save within 4 hours restores your starting protagonist and weapons immediately;
-if you loaded a different save or played single-player later, the stale
-baseline is discarded automatically so newer Story progress is never rolled
-back. The file is deleted automatically on a clean restore and is always safe
-to delete manually while disconnected. Because GTA V's built-in autosave can
-still run during a crash, keeping a manual backup save slot is still
-recommended.
+Grand Coop V never writes Story Mode cash stats while you play as a Partner. Partners share a single server-tracked co-op wallet anchored to the Host's Story Mode balance, and Partner shop purchases wait for server approval before granting items. Partners also keep a separate co-op weapon loadout (stored in `%LOCALAPPDATA%\GrandCoopV\partner-coop-loadout.dat`) isolated from both the Host and their single-player save. `PartnerSaveGuard` snapshots your starting protagonist model, cash, and every owned weapon (including DLC weapons, tints, and attachments) on join and applies a diff-only restore on disconnect or Host swap. While connected as a Partner, a SHA-256-verified crash-recovery snapshot is kept at `%LOCALAPPDATA%\GrandCoopV\partner-baseline.dat` and refreshed with a 60-second playtime heartbeat. Because GTA V's built-in autosave can still run during a crash, keeping a manual backup save slot is still recommended.
 
 **Can we switch whose save file we're playing on without restarting the server?**
 Yes. Open `F7` and pick **Claim Host Role (Use My Save)** as a Partner, or
@@ -327,7 +287,7 @@ LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
 ./build.sh
 ```
 
-The packaged resource lands in `dist/GrandCoopV-v1_0_4.zip` (versioned from
+The packaged resource lands in `dist/GrandCoopV-v1_0_5.zip` (versioned from
 `Version.props`). On Windows, you can also open
 `src/GrandCoopV.Server/GrandCoopV.Server.csproj`,
 `src/GrandCoopV.Client/GrandCoopV.Client.csproj`, and
