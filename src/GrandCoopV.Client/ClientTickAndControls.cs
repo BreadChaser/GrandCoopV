@@ -36,7 +36,9 @@ namespace GrandCoopV.Client
             TickSyncStabilizer();
             _radioHud.TickVehicleRadioSync(_menuOpen);
             CheckLocalMeleeSwing();
-            TickRemoteMeleeAnim();
+            _meleeSync.TickRemote(GetRemotePlayerPed);
+            _missionProps.Tick(DateTime.UtcNow);
+            _explosions.Tick(DateTime.UtcNow);
 
             DateTime now = DateTime.UtcNow;
 

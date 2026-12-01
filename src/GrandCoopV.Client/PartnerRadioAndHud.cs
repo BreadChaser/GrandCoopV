@@ -394,8 +394,10 @@ namespace GrandCoopV.Client
                     Function.Call(Hash.THEFEED_REMOVE_ITEM, _lastRadioTickerHandle);
                     _lastRadioTickerHandle = 0;
                 }
-                FeedPost post = Notification.PostTicker("~y~Radio:~w~ " + GetFriendlyRadioName(stationName), false);
-                if (post != null) _lastRadioTickerHandle = post.Handle;
+                // Native feed calls only: SHVDN's Notification.PostTicker wrapper can throw NullReferenceException mid-play.
+                Function.Call(Hash.BEGIN_TEXT_COMMAND_THEFEED_POST, "STRING");
+                Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, "~y~Radio:~w~ " + GetFriendlyRadioName(stationName));
+                _lastRadioTickerHandle = Function.Call<int>(Hash.END_TEXT_COMMAND_THEFEED_POST_TICKER, false, false);
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("PartnerRadioHudController.ShowRadioTicker", coopEx); }
         }

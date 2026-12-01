@@ -94,6 +94,9 @@ namespace GrandCoopV.Server
             API.RegisterCustomEventHandler(CoopEvents.HostSwap, OnHostSwap);
             API.RegisterCustomEventHandler(CoopEvents.FlashlightSync, OnFlashlightSync);
             API.RegisterCustomEventHandler(CoopEvents.SnapshotChunk, OnSnapshotChunk);
+            API.RegisterCustomEventHandler(CoopEvents.MissionPropSync, OnMissionPropSync);
+            API.RegisterCustomEventHandler(CoopEvents.MissionPropHit, OnMissionPropHit);
+            API.RegisterCustomEventHandler(CoopEvents.ExplosionSync, OnExplosionSync);
 
             InitClientHotReloadWatcher();
 
@@ -253,6 +256,24 @@ namespace GrandCoopV.Server
         {
             int? id = GetAuthoritativeClientId(e?.Client);
             if (id.HasValue) _router.HandleMeleeSwing(id.Value, e.Args);
+        }
+
+        private void OnMissionPropSync(CustomEventReceivedArgs e)
+        {
+            int? id = GetAuthoritativeClientId(e?.Client);
+            if (id.HasValue) _router.HandleMissionPropSync(id.Value, e.Args);
+        }
+
+        private void OnMissionPropHit(CustomEventReceivedArgs e)
+        {
+            int? id = GetAuthoritativeClientId(e?.Client);
+            if (id.HasValue) _router.HandleMissionPropHit(id.Value, e.Args);
+        }
+
+        private void OnExplosionSync(CustomEventReceivedArgs e)
+        {
+            int? id = GetAuthoritativeClientId(e?.Client);
+            if (id.HasValue) _router.HandleExplosionSync(id.Value, e.Args);
         }
 
         private void OnVehDamage(CustomEventReceivedArgs e)

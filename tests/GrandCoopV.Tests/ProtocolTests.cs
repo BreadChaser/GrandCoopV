@@ -8,7 +8,6 @@ namespace GrandCoopV.Tests
         [Theory]
         [InlineData("SUMMON")]
         [InlineData("HEAL")]
-        [InlineData("CLEAR_WANTED")]
         [InlineData("SKIP_CUTSCENE")]
         [InlineData("CLEAN_WORLD")]
         [InlineData("MEDIA_SYNC")]
@@ -19,6 +18,13 @@ namespace GrandCoopV.Tests
         {
             Assert.Equal(CommandRoute.Reject, CommandPermissions.Authorize(cmd, senderIsHost: false, devToolsEnabled: false));
             Assert.Equal(CommandRoute.HostToPartners, CommandPermissions.Authorize(cmd, senderIsHost: true, devToolsEnabled: false));
+        }
+
+        [Fact]
+        public void ClearWanted_AllowedFromHostAndPartner_RelayedToOthers()
+        {
+            Assert.Equal(CommandRoute.PeerToOthers, CommandPermissions.Authorize("CLEAR_WANTED", senderIsHost: true, devToolsEnabled: false));
+            Assert.Equal(CommandRoute.PeerToOthers, CommandPermissions.Authorize("CLEAR_WANTED", senderIsHost: false, devToolsEnabled: false));
         }
 
         [Fact]
@@ -122,6 +128,12 @@ namespace GrandCoopV.Tests
             Assert.True(MeleeSwingMessage.TryDecode(melee.Encode(), out MeleeSwingMessage decMelee));
             Assert.Equal(5, decMelee.SenderId);
             Assert.True(decMelee.Heavy);
+            Assert.Equal(MeleeSwingMessage.DefaultDict, decMelee.Dict);
+
+            var gunBash = new MeleeSwingMessage(5, MeleeSwingMessage.EncodeAnim("melee@pistol@streamed_core", "short_0_punch"), false);
+            Assert.True(MeleeSwingMessage.TryDecode(gunBash.Encode(), out MeleeSwingMessage decBash));
+            Assert.Equal("melee@pistol@streamed_core", decBash.Dict);
+            Assert.Equal("short_0_punch", decBash.Clip);
 
             var csStop = CutsceneStopMessage.Decode(new object[] { 10f, 20f, 30f, true, 99, 2 });
             Assert.True(csStop.HasCoords);

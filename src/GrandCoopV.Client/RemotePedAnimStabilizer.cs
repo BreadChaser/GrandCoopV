@@ -48,6 +48,7 @@ namespace GrandCoopV.Client
         public static void ClearCaches()
         {
             LastVehHandleByOwner.Clear();
+            GaitByPedId.Clear();
         }
 
         // Enforces per-frame COOP_BUDDY group membership and friendly-fire flags so:
@@ -142,7 +143,10 @@ namespace GrandCoopV.Client
             bool activeMelee)
         {
             if (sp == null || p == null || !p.Exists() || p.IsDead || p.IsInVehicle())
+            {
+                ReleaseBypass(sp);
                 return;
+            }
             if (RageCoopBridge.SvPosProp == null || RageCoopBridge.SvVelProp == null)
                 return;
 
@@ -159,11 +163,14 @@ namespace GrandCoopV.Client
             bool inCover = explicitCoverActive || syncInCover;
             bool aiming = syncAiming || (explicitCoverActive && explicitCoverAiming);
 
+            // Skip RAGECOOP's WalkTo() (ClearAll + restart movement task every tick = sprint-start lunge replayed
+            // 20x/s) whenever the ped is in plain on-foot idle/walk/run/sprint and fully in sync.
+            bool bypass = UpdateWalkToBypass(sp, p, syncSpeed, aiming, syncReloading, syncInCover);
+
             Vector3 curPos = p.Position;
             Vector3 curVel = p.Velocity;
 
-            RemotePedLocomotionDecision decision = PedLocomotionPolicy.Evaluate(
-                new RemotePedLocomotionInput(
+            var locoInput = new RemotePedLocomotionInput(
                     syncSpeed: syncSpeed,
                     isAiming: aiming,
                     isReloading: syncReloading,
@@ -171,7 +178,10 @@ namespace GrandCoopV.Client
                     currentPos: new Vec3F(curPos.X, curPos.Y, curPos.Z),
                     syncPos: new Vec3F(syncPos.X, syncPos.Y, syncPos.Z),
                     currentVel: new Vec3F(curVel.X, curVel.Y, curVel.Z),
-                    syncVel: new Vec3F(syncVel.X, syncVel.Y, syncVel.Z)));
+                    syncVel: new Vec3F(syncVel.X, syncVel.Y, syncVel.Z));
+            RemotePedLocomotionDecision decision = bypass
+                ? PedLocomotionPolicy.EvaluateBypass(locoInput)
+                : PedLocomotionPolicy.Evaluate(locoInput);
 
             if (decision.SnapPositionToSync)
             {
@@ -180,6 +190,7 @@ namespace GrandCoopV.Client
                     p.Task.ClearAllImmediately();
                 }
                 p.PositionNoOffset = syncPos;
+                if (bypass) GaitByPedId.Remove(sp.ID);
             }
 
             if (inCover && !aiming)
@@ -197,8 +208,19 @@ namespace GrandCoopV.Client
                     decision.TargetVelocity.Z);
             }
 
+            if (bypass && !aiming && !p.IsGettingUp)
+            {
+                p.Heading = PedLocomotionPolicy.LerpHeading(p.Heading, syncHeading);
+            }
+
             if (activeMelee || aiming || syncReloading)
                 return;
+
+            if (bypass)
+            {
+                DriveBypassedGait(sp, p, syncSpeed, syncPos, syncVel, syncHeading);
+                return;
+            }
 
             if (decision.ShouldReinforceRunOrSprintTask)
             {
@@ -217,6 +239,140 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, p.Handle, decision.DesiredMoveBlendRatio);
             }
+        }
+
+        // ------------------------------------------------------------
+        // WalkTo() bypass: we pause RAGECOOP's Update() (LastUpdated = ticked + 2) and drive plain on-foot movement
+        // ourselves, WITHOUT ClearAll() every frame.
+        // ------------------------------------------------------------
+        private sealed class GaitState
+        {
+            public bool Moving;
+            public bool IdleCleared;
+            public bool HasTarget;
+            public byte Gait;
+            public Vector3 Target;
+            public DateTime IssuedAt = DateTime.MinValue;
+        }
+
+        private static readonly Dictionary<int, GaitState> GaitByPedId = new Dictionary<int, GaitState>();
+
+        private static bool UpdateWalkToBypass(SyncedPed sp, Ped p, byte syncSpeed, bool aiming, bool reloading, bool inCoverSync)
+        {
+            ulong ticked = RageCoopBridge.ReadTicked();
+            var input = new RemotePedBypassInput(
+                isReady: ReadBoolProp(RageCoopBridge.SvIsReadyProp, sp),
+                hasMainPed: true,
+                isDead: p.IsDead,
+                inVehicle: p.IsInVehicle(),
+                syncSpeed: syncSpeed,
+                isAiming: aiming,
+                isReloading: reloading,
+                isJumping: ReadBoolProp(RageCoopBridge.SpIsJumpingProp, sp),
+                isVaulting: ReadBoolProp(RageCoopBridge.SpIsVaultingProp, sp),
+                isRagdoll: ReadBoolProp(RageCoopBridge.SpIsRagdollProp, sp),
+                isOnLadder: ReadBoolProp(RageCoopBridge.SpIsOnLadderProp, sp),
+                isParachute: ReadBoolProp(RageCoopBridge.SpIsParaFreeFallProp, sp) || ReadBoolProp(RageCoopBridge.SpIsParaOpenProp, sp),
+                isOnFire: ReadBoolProp(RageCoopBridge.SpIsOnFireProp, sp) || p.IsOnFire,
+                isInCoverSync: inCoverSync,
+                fullSyncPending: sp.LastFullSynced >= sp.LastUpdated,
+                stateInSync: RageCoopBridge.IsPedFullStateInSync(sp));
+
+            bool bypass = ticked != 0UL && PedLocomotionPolicy.CanBypassWalkTo(input);
+            sp.LastUpdated = PedLocomotionPolicy.ComputeLastUpdated(bypass, ticked, sp.LastUpdated, sp.LastFullSynced);
+            if (!bypass) GaitByPedId.Remove(sp.ID);
+            return bypass;
+        }
+
+        // Hands the ped back to RAGECOOP (used when we stop running the ped ourselves).
+        public static void ReleaseBypass(SyncedPed sp)
+        {
+            if (sp == null) return;
+            GaitByPedId.Remove(sp.ID);
+            ulong ticked = RageCoopBridge.ReadTicked();
+            sp.LastUpdated = PedLocomotionPolicy.ComputeLastUpdated(false, ticked, sp.LastUpdated, sp.LastFullSynced);
+        }
+
+        private static void DriveBypassedGait(SyncedPed sp, Ped p, byte syncSpeed, Vector3 syncPos, Vector3 syncVel, float syncHeading)
+        {
+            GaitState st;
+            if (!GaitByPedId.TryGetValue(sp.ID, out st))
+            {
+                st = new GaitState();
+                GaitByPedId[sp.ID] = st;
+            }
+
+            bool stealth = ReadBoolProp(RageCoopBridge.SpIsStealthProp, sp);
+            if (Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, p.Handle) != stealth)
+            {
+                Function.Call(Hash.SET_PED_STEALTH_MOVEMENT, p.Handle, stealth, 0);
+            }
+
+            if (syncSpeed == 0)
+            {
+                // Moving -> idle: clear the movement task exactly once instead of every frame.
+                bool stillMoving = p.IsWalking || p.IsRunning || p.IsSprinting;
+                if (st.Moving || (!st.IdleCleared && stillMoving))
+                {
+                    Function.Call(Hash.TASK_STAND_STILL, p.Handle, 2000);
+                    st.IdleCleared = true;
+                }
+                st.Moving = false;
+                st.HasTarget = false;
+                st.Gait = 0;
+                return;
+            }
+
+            float blend = syncSpeed; // 1 = walk, 2 = run, 3 = sprint
+            bool inGait = syncSpeed == 1 ? p.IsWalking : (syncSpeed == 2 ? p.IsRunning : p.IsSprinting);
+            Vector3 target = syncPos + syncVel;
+            if (syncVel.X * syncVel.X + syncVel.Y * syncVel.Y < 0.09f)
+            {
+                float rad = syncHeading * (float)(Math.PI / 180.0);
+                target = syncPos + new Vector3(-(float)Math.Sin(rad) * 2f, (float)Math.Cos(rad) * 2f, 0f);
+            }
+
+            DateTime now = DateTime.UtcNow;
+            bool gaitChanged = st.Gait != syncSpeed;
+            bool reissue = PedLocomotionPolicy.ShouldReissueMoveTask(
+                inGait, gaitChanged, st.HasTarget,
+                new Vec3F(st.Target.X, st.Target.Y, st.Target.Z),
+                new Vec3F(target.X, target.Y, target.Z),
+                new Vec3F(p.Position.X, p.Position.Y, p.Position.Z));
+            if (reissue && (gaitChanged || !st.HasTarget || (now - st.IssuedAt).TotalMilliseconds >= 140.0))
+            {
+                Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD,
+                    p.Handle, target.X, target.Y, target.Z, blend, -1, syncHeading, 0.0f);
+                st.Target = target;
+                st.HasTarget = true;
+                st.Gait = syncSpeed;
+                st.IssuedAt = now;
+            }
+
+            st.Moving = true;
+            st.IdleCleared = false;
+            Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, p.Handle, blend);
+        }
+
+        // RAGECOOP's CheckCurrentWeapon() spawns a standalone world weapon prop on every weapon switch and never
+        // deletes it when the weapon ends up on the ped, leaving guns floating in mid-air. Delete the orphan.
+        public static bool DeleteOrphanedWeaponProp(SyncedPed sp, Ped p)
+        {
+            System.Reflection.FieldInfo field = RageCoopBridge.SpWeaponObjField;
+            if (field == null || sp == null || p == null) return false;
+
+            Entity tracked = field.GetValue(sp) as Entity;
+            if (tracked == null || !tracked.Exists() || tracked.Handle == p.Handle) return false;
+            if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, tracked.Handle, p.Handle)) return false;
+
+            Prop live = p.Weapons.CurrentWeaponObject;
+            if (live != null && live.Exists() && live.Handle == tracked.Handle) return false;
+
+            Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, tracked.Handle, true, true);
+            tracked.Delete();
+            // Point RAGECOOP at the live (attached, visible) weapon object, or the ped itself, so it will not respawn it in a loop.
+            field.SetValue(sp, (live != null && live.Exists() && live.IsVisible) ? (Entity)live : p);
+            return true;
         }
 
         private static byte ReadByteProp(System.Reflection.PropertyInfo prop, object obj)

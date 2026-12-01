@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using GTA;
 using GTA.UI;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
@@ -52,6 +53,14 @@ namespace GrandCoopV.Client
         public static PropertyInfo SpIsReloadingProp { get; private set; }
         public static PropertyInfo SpIsInCoverProp { get; private set; }
         public static PropertyInfo SpAimCoordsProp { get; private set; }
+        public static PropertyInfo SpIsJumpingProp { get; private set; }
+        public static PropertyInfo SpIsVaultingProp { get; private set; }
+        public static PropertyInfo SpIsStealthProp { get; private set; }
+        public static PropertyInfo SpIsOnFireProp { get; private set; }
+        public static PropertyInfo SpHealthProp { get; private set; }
+        public static PropertyInfo SpClothesProp { get; private set; }
+        public static FieldInfo SpLastClothesField { get; private set; }
+        public static PropertyInfo SvModelProp { get; private set; }
         public static PropertyInfo PlPedIdProp { get; private set; }
 
         private static PropertyInfo _settingsPedLimitProp;
@@ -115,6 +124,7 @@ namespace GrandCoopV.Client
                 SvVelProp = seType.GetProperty("Velocity", instFlags);
                 SvQuatProp = seType.GetProperty("Quaternion", instFlags);
                 SvIsReadyProp = seType.GetProperty("IsReady", instFlags);
+                SvModelProp = seType.GetProperty("Model", instFlags);
 
                 Type svType = typeof(SyncedVehicle);
                 SvRotVelProp = svType.GetProperty("RotationVelocity", instFlags);
@@ -142,6 +152,13 @@ namespace GrandCoopV.Client
                 SpIsReloadingProp = spType.GetProperty("IsReloading", instFlags);
                 SpIsInCoverProp = spType.GetProperty("IsInCover", instFlags);
                 SpAimCoordsProp = spType.GetProperty("AimCoords", instFlags);
+                SpIsJumpingProp = spType.GetProperty("IsJumping", instFlags);
+                SpIsVaultingProp = spType.GetProperty("IsVaulting", instFlags);
+                SpIsStealthProp = spType.GetProperty("IsInStealthMode", instFlags);
+                SpIsOnFireProp = spType.GetProperty("IsOnFire", instFlags);
+                SpHealthProp = spType.GetProperty("Health", instFlags);
+                SpClothesProp = spType.GetProperty("Clothes", instFlags);
+                SpLastClothesField = spType.GetField("_lastClothes", instFlags);
                 _syncedPedDisplayNameTagProp = spType.GetProperty("DisplayNameTag", instFlags);
                 _syncedPedShowNameTagField = spType.GetField("_showNametag", instFlags);
 
@@ -185,6 +202,56 @@ namespace GrandCoopV.Client
             }
 
             return missing;
+        }
+
+        public static ulong ReadTicked()
+        {
+            if (MainTickedField == null) return 0UL;
+            try
+            {
+                object val = MainTickedField.GetValue(null);
+                if (val is ulong) return (ulong)val;
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.ReadTicked", ex);
+            }
+            return 0UL;
+        }
+
+        // True when RAGECOOP's own Update() would find nothing to change for this ped:
+        // same model, held weapon, clothes and (player) health. Unknown members count as NOT in sync.
+        public static bool IsPedFullStateInSync(SyncedPed sp)
+        {
+            Ped p = sp?.MainPed;
+            if (p == null || !p.Exists()) return false;
+            if (SvModelProp == null || SpHealthProp == null || SpClothesProp == null ||
+                SpLastClothesField == null || SpCurWeaponHashProp == null)
+                return false;
+            try
+            {
+                Model model = (Model)SvModelProp.GetValue(sp, null);
+                if (model.Hash != p.Model.Hash) return false;
+                if (p.Health != Convert.ToInt32(SpHealthProp.GetValue(sp, null), CultureInfo.InvariantCulture)) return false;
+                if ((uint)(int)p.Weapons.Current.Hash != Convert.ToUInt32(SpCurWeaponHashProp.GetValue(sp, null), CultureInfo.InvariantCulture)) return false;
+                return ClothesEqual(SpClothesProp.GetValue(sp, null) as byte[], SpLastClothesField.GetValue(sp) as byte[]);
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.IsPedFullStateInSync", ex);
+                return false;
+            }
+        }
+
+        private static bool ClothesEqual(byte[] a, byte[] b)
+        {
+            if (a == null) return b == null;
+            if (b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i]) return false;
+            }
+            return true;
         }
 
         public static string BoostEntityLimits(int pedLimit, int vehLimit, bool forceSet)

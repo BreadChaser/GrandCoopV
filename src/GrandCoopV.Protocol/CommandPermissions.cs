@@ -27,7 +27,6 @@ namespace GrandCoopV.Protocol
                 // Host-authoritative session and world control commands
                 case "SUMMON":
                 case "HEAL":
-                case "CLEAR_WANTED":
                 case "SKIP_CUTSCENE":
                 case "CLEAN_WORLD":
                 case "MEDIA_SYNC":
@@ -46,6 +45,10 @@ namespace GrandCoopV.Protocol
                 // Partner-to-Server authoritative wallet spends
                 case "WALLET_SPEND":
                     return senderIsHost ? CommandRoute.Reject : CommandRoute.ServerHandled;
+
+                // Either player may clear the shared wanted level; relayed to the other peers without a sender stamp
+                case "CLEAR_WANTED":
+                    return CommandRoute.PeerToOthers;
 
                 // Peer-scoped state broadcasts (server stamps authoritative sender ID at arg 1)
                 case "COVER_SYNC":

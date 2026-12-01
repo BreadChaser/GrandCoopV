@@ -156,8 +156,10 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // 2. Mission Dialogue Audio + Subtitles capture
-            bool convOngoing = Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING);
+            // 2. Mission Dialogue Audio + Subtitles capture (scripted conversations AND cellphone calls)
+            bool isPhoneCall = Function.Call<bool>(Hash.IS_MOBILE_PHONE_CALL_ONGOING);
+            bool convOngoing = isPhoneCall || Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING);
+            long nowMs = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
             if (convOngoing)
             {
                 if (!_dialogueDiscoveryDone) DiscoverDialogueGlobals();
@@ -166,52 +168,52 @@ namespace GrandCoopV.Client
                     string textBlock = ReadGlobalString(_dialogueBase + 787, 24);
                     string rootLabel = ReadGlobalString(_dialogueBase + 330, 24);
 
-                    if (!string.IsNullOrEmpty(textBlock) && !string.IsNullOrEmpty(rootLabel))
+                    // Same textBlock|rootLabel is sent at most once per cooldown (repeating banter roots flicker between lines).
+                    if (!string.IsNullOrEmpty(textBlock) && !string.IsNullOrEmpty(rootLabel) &&
+                        _dialogueGate.OnOngoing(textBlock + "|" + rootLabel, nowMs))
                     {
-                        string key = textBlock + "|" + rootLabel;
-                        if (!_hostConvActive || key != _lastHostConvKey)
-                        {
-                            _hostConvActive = true;
-                            _lastHostConvKey = key;
-
-                            // Gather active speakers (slots 0..15)
-                            StringBuilder spkSb = new StringBuilder();
-                            for (int i = 0; i <= 15; i++)
-                            {
-                                int entry = _dialogueBase + 1 + i * 10;
-                                if (ReadGlobalInt(entry + 7) == 1)
-                                {
-                                    string voice = ReadGlobalString(entry + 1, 24);
-                                    if (!string.IsNullOrEmpty(voice))
-                                    {
-                                        if (spkSb.Length > 0) spkSb.Append('|');
-                                        spkSb.Append(i).Append(':').Append(voice);
-                                    }
-                                }
-                            }
-
-                            // Gather resolved line labels from Global_21293 (base - 421)
-                            StringBuilder lineSb = new StringBuilder();
-                            for (int j = 0; j < 40; j++)
-                            {
-                                string lbl = ReadGlobalString(_dialogueBase - 421 + 1 + j * 6, 24);
-                                if (string.IsNullOrEmpty(lbl) || lbl == "END") break;
-                                if (lineSb.Length > 0) lineSb.Append('|');
-                                lineSb.Append(lbl);
-                            }
-
-                            API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString());
-                            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured dialogue: " + textBlock + " / " + rootLabel + " (" + spkSb + ")");
-                        }
+                        SendHostDialogueStart(textBlock, rootLabel, isPhoneCall);
                     }
                 }
             }
-            else if (_hostConvActive)
+            else if (_dialogueGate.OnIdle(nowMs))
             {
-                _hostConvActive = false;
-                _lastHostConvKey = "";
                 API.SendCustomEvent(EVT_DIALOGUE_STOP);
             }
+        }
+
+        private void SendHostDialogueStart(string textBlock, string rootLabel, bool isPhoneCall)
+        {
+            // Gather active speakers (slots 0..15)
+            StringBuilder spkSb = new StringBuilder();
+            for (int i = 0; i <= 15; i++)
+            {
+                int entry = _dialogueBase + 1 + i * 10;
+                if (ReadGlobalInt(entry + 7) == 1)
+                {
+                    string voice = ReadGlobalString(entry + 1, 24);
+                    if (!string.IsNullOrEmpty(voice))
+                    {
+                        if (spkSb.Length > 0) spkSb.Append('|');
+                        spkSb.Append(i).Append(':').Append(voice);
+                    }
+                }
+            }
+
+            // Gather resolved line labels from Global_21293 (base - 421)
+            StringBuilder lineSb = new StringBuilder();
+            for (int j = 0; j < 40; j++)
+            {
+                string lbl = ReadGlobalString(_dialogueBase - 421 + 1 + j * 6, 24);
+                if (string.IsNullOrEmpty(lbl) || lbl == "END") break;
+                if (lineSb.Length > 0) lineSb.Append('|');
+                lineSb.Append(lbl);
+            }
+
+            // The optional 5th argument keeps non-phone dialogue byte-compatible with older clients.
+            if (isPhoneCall) API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString(), true);
+            else API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString());
+            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured " + (isPhoneCall ? "phone call: " : "dialogue: ") + textBlock + " / " + rootLabel + " (" + spkSb + ")");
         }
 
         // ============================================================
@@ -225,6 +227,8 @@ namespace GrandCoopV.Client
             string speakers = e.Args[2] as string ?? "";
             string lines = e.Args.Length >= 4 ? (e.Args[3] as string ?? "") : "";
             if (string.IsNullOrEmpty(block) || string.IsNullOrEmpty(root)) return;
+            bool hostSawPhone = SafeArgs.TryGetBool(e.Args, 4, out bool phoneFlag) && phoneFlag;
+            bool isPhone = DialogueSyncPolicy.IsPhoneCall(hostSawPhone, root);
 
             API.QueueAction(() =>
             {
@@ -234,6 +238,7 @@ namespace GrandCoopV.Client
                 _pendingDlgRoot = root;
                 _pendingDlgSpeakers = speakers;
                 _pendingDlgLines = lines;
+                _pendingDlgPhone = isPhone;
                 _pendingDlgSlot = 7;
                 _pendingDlgRequestedAt = DateTime.UtcNow;
 
@@ -346,7 +351,7 @@ namespace GrandCoopV.Client
                         int aud = GetSlIndex(slData, i * 3 + 2, 1);
                         string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, lbl) ? lbl : audioFile;
 
-                        Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, false, false, false, false, 0, false, false, false);
+                        AddConversationLine(spk, audioFile, sub, lst, aud, false, _pendingDlgPhone);
                         added++;
                     }
                 }
@@ -368,7 +373,7 @@ namespace GrandCoopV.Client
                         int aud = GetSlIndex(slData, i * 3 + 2, 1);
                         string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, lbl) ? lbl : audioFile;
 
-                        Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, false, false, false, false, 0, false, false, false);
+                        AddConversationLine(spk, audioFile, sub, lst, aud, false, _pendingDlgPhone);
                         added++;
                     }
                 }
@@ -387,7 +392,7 @@ namespace GrandCoopV.Client
                             int aud = GetSlIndex(slData, 2, 1);
                             string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, _pendingDlgRoot) ? _pendingDlgRoot : audioFile;
 
-                            Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, true, false, false, false, 0, false, false, false);
+                            AddConversationLine(spk, audioFile, sub, lst, aud, true, _pendingDlgPhone);
                             added++;
                         }
                     }
@@ -395,11 +400,19 @@ namespace GrandCoopV.Client
 
                 if (added > 0)
                 {
-                    Function.Call(Hash.START_SCRIPT_CONVERSATION, true, true, false, false);
+                    // Phone calls need the phone pipeline: START_SCRIPT_CONVERSATION would play 3D speech from ped 0 at (0,0,0).
+                    if (_pendingDlgPhone) Function.Call(Hash.START_SCRIPT_PHONE_CONVERSATION, true, true);
+                    else Function.Call(Hash.START_SCRIPT_CONVERSATION, true, true, false, false);
                 }
-                SendTelemetry("DLG_REPLAY block=" + _pendingDlgBlock + " root=" + _pendingDlgRoot + " slot=" + _pendingDlgSlot + " added=" + added + " slLen=" + slData.Length);
+                SendTelemetry("DLG_REPLAY block=" + _pendingDlgBlock + " root=" + _pendingDlgRoot + " slot=" + _pendingDlgSlot + " added=" + added + " slLen=" + slData.Length + (_pendingDlgPhone ? " phone=1" : ""));
             }
             catch (Exception ex) { SendTelemetry("DLG_ERR: " + ex.Message); }
+        }
+
+        // headset + pad-call flags route the line through the phone/headset path instead of world-space speech.
+        private static void AddConversationLine(int spk, string audioFile, string sub, int lst, int aud, bool single, bool phone)
+        {
+            Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, single, phone, phone, false, 0, false, false, false);
         }
 
         private static int GetSlIndex(string sl, int pos, int fallback)

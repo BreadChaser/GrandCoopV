@@ -1,0 +1,81 @@
+using System;
+using System.Collections.Generic;
+
+namespace GrandCoopV.Core
+{
+    // Pure Host-side dialogue capture gate and Partner-side phone detection.
+    public static class DialogueSyncPolicy
+    {
+        // True for a cellphone call: the Host's native flag, or a conversation root that follows Rockstar's phone naming.
+        public static bool IsPhoneCall(bool hostSawPhoneCall, string rootLabel)
+        {
+            if (hostSawPhoneCall) return true;
+            if (string.IsNullOrEmpty(rootLabel)) return false;
+            string r = rootLabel.ToUpperInvariant();
+            return r.EndsWith("PH", StringComparison.Ordinal) ||
+                   r.EndsWith("_PHONE", StringComparison.Ordinal) ||
+                   r.EndsWith("_CALL", StringComparison.Ordinal);
+        }
+    }
+
+    // Stops repeating banter roots (e.g. HUNT1_BANTER) from restarting every second and stops brief gaps between
+    // lines from sending a STOP: the same textBlock|rootLabel key is sent at most once per cooldown window.
+    public sealed class DialogueCaptureGate
+    {
+        public const int RepeatCooldownMs = 8000;
+        public const int StopDebounceMs = 1500;
+        private const int MaxKeys = 32;
+
+        private readonly Dictionary<string, long> _lastStartMs = new Dictionary<string, long>();
+        private bool _active;
+        private bool _suppressed;
+        private string _key = string.Empty;
+        private long _idleSinceMs = -1;
+
+        public bool IsActive => _active;
+
+        // Host sees a conversation. Returns true when a START must be sent to Partners.
+        public bool OnOngoing(string key, long nowMs)
+        {
+            _idleSinceMs = -1;
+            if (_active && key == _key) return false;
+
+            _active = true;
+            _key = key;
+            if (_lastStartMs.TryGetValue(key, out long last) && nowMs - last < RepeatCooldownMs)
+            {
+                _suppressed = true;
+                return false;
+            }
+
+            _suppressed = false;
+            if (_lastStartMs.Count >= MaxKeys) _lastStartMs.Clear();
+            _lastStartMs[key] = nowMs;
+            return true;
+        }
+
+        // Host sees no conversation. Returns true once the silence has lasted long enough to send a STOP.
+        public bool OnIdle(long nowMs)
+        {
+            if (!_active) return false;
+            if (_idleSinceMs < 0)
+            {
+                _idleSinceMs = nowMs;
+                return false;
+            }
+            if (nowMs - _idleSinceMs < StopDebounceMs) return false;
+
+            bool sendStop = !_suppressed;
+            Reset();
+            return sendStop;
+        }
+
+        public void Reset()
+        {
+            _active = false;
+            _suppressed = false;
+            _key = string.Empty;
+            _idleSinceMs = -1;
+        }
+    }
+}

@@ -134,7 +134,10 @@ namespace GrandCoopV.Protocol
 
     public readonly struct MeleeSwingMessage
     {
+        public const string DefaultDict = "melee@unarmed@streamed_core";
+
         public int SenderId { get; }
+        // Either a bare clip name (unarmed dictionary) or "dict|clip" for weapon swings.
         public string Anim { get; }
         public bool Heavy { get; }
 
@@ -143,6 +146,27 @@ namespace GrandCoopV.Protocol
             SenderId = senderId;
             Anim = string.IsNullOrEmpty(anim) ? "short_0_punch" : anim;
             Heavy = heavy;
+        }
+
+        public string Dict { get { SplitAnim(Anim, out string d, out _); return d; } }
+        public string Clip { get { SplitAnim(Anim, out _, out string c); return c; } }
+
+        public static string EncodeAnim(string dict, string clip)
+        {
+            return string.IsNullOrEmpty(dict) || dict == DefaultDict ? clip : dict + "|" + clip;
+        }
+
+        public static void SplitAnim(string encoded, out string dict, out string clip)
+        {
+            int bar = encoded == null ? -1 : encoded.IndexOf('|');
+            if (bar <= 0 || bar >= encoded.Length - 1)
+            {
+                dict = DefaultDict;
+                clip = string.IsNullOrEmpty(encoded) ? "short_0_punch" : (bar < 0 ? encoded : encoded.Replace("|", string.Empty));
+                return;
+            }
+            dict = encoded.Substring(0, bar);
+            clip = encoded.Substring(bar + 1);
         }
 
         public static bool TryDecode(object[] args, out MeleeSwingMessage message)
@@ -405,13 +429,16 @@ namespace GrandCoopV.Protocol
         public string RootName { get; }
         public string LineName { get; }
         public string SubtitleText { get; }
+        // Optional 5th argument: the Host saw a cellphone call (IS_MOBILE_PHONE_CALL_ONGOING), not world-space speech.
+        public bool IsPhoneCall { get; }
 
-        public DialogueStartMessage(string blockName, string rootName, string lineName, string subtitleText)
+        public DialogueStartMessage(string blockName, string rootName, string lineName, string subtitleText, bool isPhoneCall = false)
         {
             BlockName = blockName ?? string.Empty;
             RootName = rootName ?? string.Empty;
             LineName = lineName ?? string.Empty;
             SubtitleText = subtitleText ?? string.Empty;
+            IsPhoneCall = isPhoneCall;
         }
 
         public static bool TryDecode(object[] args, out DialogueStartMessage message)
@@ -421,11 +448,15 @@ namespace GrandCoopV.Protocol
             if (!SafeArgs.TryGetString(args, 1, out string root, 128)) return false;
             if (!SafeArgs.TryGetString(args, 2, out string line, 128)) return false;
             SafeArgs.TryGetString(args, 3, out string sub, 512);
-            message = new DialogueStartMessage(block, root, line, sub);
+            bool phone = SafeArgs.TryGetBool(args, 4, out bool p) && p;
+            message = new DialogueStartMessage(block, root, line, sub, phone);
             return true;
         }
 
-        public object[] Encode() => new object[] { BlockName, RootName, LineName, SubtitleText };
+        // Four-argument form is kept for non-phone dialogue so older clients keep decoding it.
+        public object[] Encode() => IsPhoneCall
+            ? new object[] { BlockName, RootName, LineName, SubtitleText, true }
+            : new object[] { BlockName, RootName, LineName, SubtitleText };
     }
 
     public readonly struct CutsceneStartMessage
