@@ -568,6 +568,7 @@ namespace GrandCoopV.Client
             _partnerSession.ExitPartnerSession(skipRestore: false);
 
             // Restore normal GTA V spawn budgets, police dispatch & death/arrest handling (Buddy -> Host swap or initial Host)
+            RageCoopBridge.SetDisableTraffic(false);
             Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
             Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
             Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);

@@ -66,6 +66,7 @@ namespace GrandCoopV.Client
         private static PropertyInfo _settingsPedLimitProp;
         private static PropertyInfo _settingsVehLimitProp;
         private static PropertyInfo _settingsShowNameTagProp;
+        private static PropertyInfo _settingsDisableTrafficProp;
         private static PropertyInfo _apiConfigShowNameTagProp;
         private static PropertyInfo _playerDisplayNameTagProp;
         private static PropertyInfo _syncedPedDisplayNameTagProp;
@@ -105,6 +106,7 @@ namespace GrandCoopV.Client
                         _settingsPedLimitProp = st.GetProperty("WorldPedSoftLimit", instFlags);
                         _settingsVehLimitProp = st.GetProperty("WorldVehicleSoftLimit", instFlags);
                         _settingsShowNameTagProp = st.GetProperty("ShowPlayerNameTag", instFlags);
+                        _settingsDisableTrafficProp = st.GetProperty("DisableTraffic", instFlags);
                     }
                 }
 
@@ -277,6 +279,22 @@ namespace GrandCoopV.Client
             {
                 CoopLog.WarnThrottled("RageCoopBridge.BoostLimits", ex);
                 return "ERR:" + ex.Message;
+            }
+        }
+
+        public static void SetDisableTraffic(bool disable)
+        {
+            try
+            {
+                object settings = MainSettingsField?.GetValue(null);
+                if (settings != null && _settingsDisableTrafficProp != null && _settingsDisableTrafficProp.CanWrite)
+                {
+                    _settingsDisableTrafficProp.SetValue(settings, disable, null);
+                }
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("RageCoopBridge.SetDisableTraffic", ex);
             }
         }
 
