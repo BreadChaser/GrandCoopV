@@ -109,17 +109,18 @@ namespace GrandCoopV.Core
     public static class PedLocomotionPolicy
     {
         // How many RAGECOOP ticks its Update() stays paused while we drive plain on-foot movement ourselves.
-        public const ulong BypassPauseTicks = 2;
+        public const ulong BypassPauseTicks = 6;
 
-        // True only for plain on-foot idle/walk/run/sprint with model, weapon, clothes and health already in sync.
-        // Any special state, pending full sync or mismatch hands the ped back to RAGECOOP untouched.
+        // True for plain on-foot idle/walk/run/sprint when model, weapon and clothes are already in sync.
+        // Heartbeat full-sync packets that changed nothing stay in bypass; any real mismatch or special state
+        // hands the ped back to RAGECOOP untouched.
         public static bool CanBypassWalkTo(RemotePedBypassInput i)
         {
             if (!i.IsReady || !i.HasMainPed || i.IsDead || i.InVehicle) return false;
             if (i.SyncSpeed > 3) return false;
             if (i.IsAiming || i.IsReloading || i.IsJumping || i.IsVaulting) return false;
             if (i.IsRagdoll || i.IsOnLadder || i.IsParachute || i.IsOnFire || i.IsInCoverSync) return false;
-            return !i.FullSyncPending && i.StateInSync;
+            return i.StateInSync;
         }
 
         // Next value for SyncedEntity.LastUpdated. While bypassing, keep RAGECOOP's Update() paused.

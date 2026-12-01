@@ -325,21 +325,41 @@ namespace GrandCoopV.Client
 
             float blend = syncSpeed; // 1 = walk, 2 = run, 3 = sprint
             bool inGait = syncSpeed == 1 ? p.IsWalking : (syncSpeed == 2 ? p.IsRunning : p.IsSprinting);
-            Vector3 target = syncPos + syncVel;
-            if (syncVel.X * syncVel.X + syncVel.Y * syncVel.Y < 0.09f)
+            float dirX, dirY;
+            float horizVel = (float)Math.Sqrt((double)syncVel.X * syncVel.X + (double)syncVel.Y * syncVel.Y);
+            if (horizVel >= 0.35f)
+            {
+                dirX = syncVel.X / horizVel;
+                dirY = syncVel.Y / horizVel;
+            }
+            else
             {
                 float rad = syncHeading * (float)(Math.PI / 180.0);
-                target = syncPos + new Vector3(-(float)Math.Sin(rad) * 2f, (float)Math.Cos(rad) * 2f, 0f);
+                dirX = -(float)Math.Sin(rad);
+                dirY = (float)Math.Cos(rad);
             }
+            // Project 25m ahead so continuous straight running/sprinting never restarts TASK_GO_STRAIGHT_TO_COORD
+            Vector3 target = new Vector3(syncPos.X + dirX * 25f, syncPos.Y + dirY * 25f, syncPos.Z);
 
             DateTime now = DateTime.UtcNow;
             bool gaitChanged = st.Gait != syncSpeed;
-            bool reissue = PedLocomotionPolicy.ShouldReissueMoveTask(
-                inGait, gaitChanged, st.HasTarget,
-                new Vec3F(st.Target.X, st.Target.Y, st.Target.Z),
-                new Vec3F(target.X, target.Y, target.Z),
-                new Vec3F(p.Position.X, p.Position.Y, p.Position.Z));
-            if (reissue && (gaitChanged || !st.HasTarget || (now - st.IssuedAt).TotalMilliseconds >= 140.0))
+            bool turned = false;
+            if (st.HasTarget)
+            {
+                Vector3 oldDir = st.Target - p.Position;
+                float oldLen = (float)Math.Sqrt((double)oldDir.X * oldDir.X + (double)oldDir.Y * oldDir.Y);
+                if (oldLen < 4.0f)
+                {
+                    turned = true;
+                }
+                else
+                {
+                    float dot = (oldDir.X / oldLen) * dirX + (oldDir.Y / oldLen) * dirY;
+                    if (dot < 0.88f) turned = true; // turned > ~28 degrees
+                }
+            }
+            bool reissue = !st.HasTarget || gaitChanged || !inGait || turned;
+            if (reissue && (gaitChanged || !st.HasTarget || (now - st.IssuedAt).TotalMilliseconds >= 450.0))
             {
                 Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD,
                     p.Handle, target.X, target.Y, target.Z, blend, -1, syncHeading, 0.0f);

@@ -40,24 +40,16 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void KeyFallback_NeverFiresWithAFirearmInHand()
+        public void KeyFallback_NeverFiresPhantomSwingsFromSharedControls()
         {
+            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, true, true, 0));
+            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.LargeWeapon, false, true, 0));
             Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.PistolBash, true, true, 0));
             Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.RifleBash, false, true, 1));
             Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.None, true, true, 1));
+            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.Unarmed));
+            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.LargeWeapon));
             Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.RifleBash));
-        }
-
-        [Fact]
-        public void KeyFallback_UnarmedAndMeleeWeaponsStillWork()
-        {
-            Assert.Equal("kick_close_a", MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, true, false, 0).Value.Clip);
-            Assert.Equal("short_0_punch", MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, false, true, 0).Value.Clip);
-            Assert.True(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, false, true, 1).Value.Heavy);
-            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, false, false, 0));
-            MeleeKeyPick? bat = MeleeSwingPolicy.PickKeyFallback(MeleeStyle.LargeWeapon, false, true, 0);
-            Assert.NotNull(bat);
-            Assert.DoesNotContain("punch", bat.Value.Clip);
         }
 
         [Fact]

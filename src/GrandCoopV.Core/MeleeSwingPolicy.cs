@@ -82,11 +82,12 @@ namespace GrandCoopV.Core
                    dict == PistolDict || dict == RifleDict;
         }
 
-        // Key presses stand in for a swing only when unarmed or holding a melee weapon. With a firearm in hand
-        // R (reload) / Q (cover) must never flail the gun arm with an unarmed haymaker.
+        // Never synthesize melee swings from raw key presses: GTA V shares MeleeAttackHeavy / Alternate / 1 / 2
+        // with Sprint, Jump, Cover, and Reload, causing phantom kicks/punches whenever a buddy sprints or jumps nearby.
+        // Only real playing melee animations (IS_ENTITY_PLAYING_ANIM) or explicit IS_PED_IN_MELEE_COMBAT may trigger swings.
         public static bool AllowsKeyFallback(MeleeStyle style)
         {
-            return style == MeleeStyle.Unarmed || style == MeleeStyle.SmallWeapon || style == MeleeStyle.LargeWeapon;
+            return false;
         }
 
         // `toggle` cycles unarmed punches; returns null when no fallback applies.
