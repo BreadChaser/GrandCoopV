@@ -45,6 +45,7 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Core/DuplicateVehiclePolicy.cs` | Pure duplicate-vehicle and post-cutscene clone purge decisions |
 | `src/GrandCoopV.Core/VehiclePhysicsPolicy.cs` | Pure remote-vehicle vertical launch / velocity-divergence clamping and remote `VehDamage` ownership guard |
 | `src/GrandCoopV.Core/PedLocomotionPolicy.cs` | Pure remote-ped move-blend ratio, linear lag damping, and cover-position anchor policy |
+| `src/GrandCoopV.Core/DoorSyncPolicy.cs` | Pure building/garage door ratio release policy and close-range remote melee hit validation |
 | `src/GrandCoopV.Server/StoryCoopSync.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `ServerSessionRouter` plus config & optional dev hot-reload/snapshots |
 | `src/GrandCoopV.Server/CharacterProfileServer.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `CharacterProfileRouter` |
 | `src/GrandCoopV.Client/Platform/RageCoopBridge.cs` | Sole holder of `BindingFlags.NonPublic` RAGECOOP interop with 15-member startup self-check |

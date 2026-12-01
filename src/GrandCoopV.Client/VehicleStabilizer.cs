@@ -166,6 +166,7 @@ namespace GrandCoopV.Client
             _lastLocalCoverSig = "";
             _remoteBikeSeats.Clear();
             _lastLocalBikeSig = "";
+            RemotePedAnimStabilizer.ClearCaches();
         }
 
         private ulong GetRageCoopTicked()

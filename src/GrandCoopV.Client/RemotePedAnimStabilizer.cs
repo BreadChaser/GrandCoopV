@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -7,11 +8,100 @@ using RageCoop.Client;
 
 namespace GrandCoopV.Client
 {
-    // Per-frame remote ped locomotion and cover-position stabilizer.
-    // Runs immediately after RAGECOOP's EntityPool.DoSync() to fix Run/Sprint move blend ratios,
-    // counteract quadratic 5*dist^2 velocity ice-skating, and stop TASK_STAY_IN_COVER runaway drift.
+    // Per-frame remote ped locomotion, in-vehicle animation, door-close, and PvP/group stabilizer.
+    // Runs immediately after RAGECOOP's EntityPool.DoSync().
     internal static class RemotePedAnimStabilizer
     {
+        private static readonly Dictionary<int, int> LastVehHandleByOwner = new Dictionary<int, int>();
+
+        public static void ClearCaches()
+        {
+            LastVehHandleByOwner.Clear();
+        }
+
+        // Enforces per-frame COOP_BUDDY group membership and friendly-fire flags so:
+        // 1) Prologue/story allies never have a 200-500ms window to target a newly spawned SYNCPED partner, and
+        // 2) Remote player bullets relayed by RAGECOOP World.ShootBullet(..., owner: p) can actually damage local player.
+        public static void EnsureRemotePlayerGroupAndPvp(Ped p, RelationshipGroup buddyGroup)
+        {
+            if (p == null || !p.Exists()) return;
+            int buddyHash = buddyGroup.Hash;
+            if (p.RelationshipGroup.Hash != buddyHash)
+            {
+                p.RelationshipGroup = buddyGroup;
+                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, p.Handle, buddyHash);
+                Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, p.Handle, buddyHash);
+            }
+            Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, true, false);
+            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, p.Handle, true);
+            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED_BY_PLAYER, p.Handle, Game.Player.Handle, true);
+        }
+
+        public static void ApplyInVehicleAndTransitions(SyncedPed sp, Ped p, int ownerId)
+        {
+            if (sp == null || p == null || !p.Exists() || p.IsDead) return;
+
+            byte syncSpeed = ReadByteProp(RageCoopBridge.SpSpeedProp, sp);
+            bool syncAiming = ReadBoolProp(RageCoopBridge.SpIsAimingProp, sp);
+            Ped me = Game.Player.Character;
+            Vehicle myCurVeh = (me != null && me.Exists() && me.IsInVehicle()) ? me.CurrentVehicle : null;
+            int myCurVehHandle = (myCurVeh != null && myCurVeh.Exists()) ? myCurVeh.Handle : 0;
+
+            if (p.IsInVehicle())
+            {
+                Vehicle curVeh = p.CurrentVehicle;
+                if (ownerId != 0 && curVeh != null && curVeh.Exists())
+                {
+                    LastVehHandleByOwner[ownerId] = curVeh.Handle;
+                }
+
+                // Prevent seated remote peds from flying through windscreens or getting knocked sideways off seats/bikes
+                Function.Call(Hash.SET_PED_CONFIG_FLAG, p.Handle, 32, false); // CPED_CONFIG_FLAG_WillFlyThruWindscreen
+                Function.Call(Hash.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE, p.Handle, 1);
+
+                // Stop zero-AimCoords drive-by spine twist (aiming toward world origin (0,0,0))
+                if (syncAiming && RageCoopBridge.SpAimCoordsProp != null)
+                {
+                    Vector3 aim = ReadVector3Prop(RageCoopBridge.SpAimCoordsProp, sp);
+                    if (aim.LengthSquared() < 1.0f && Function.Call<bool>(Hash.IS_PED_DOING_DRIVEBY, p.Handle))
+                    {
+                        p.Task.ClearSecondary();
+                        Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
+                    }
+                }
+                return;
+            }
+
+            // Prevent RAGECOOP's EnterVehicleFlags.JackAnyone (Speed == 5) from ripping the local player out of their own seat
+            if (syncSpeed == 5 && myCurVehHandle != 0 && me != null && me.Exists())
+            {
+                Vehicle entering = p.VehicleTryingToEnter;
+                int tryingSeat = Function.Call<int>(Hash.GET_SEAT_PED_IS_TRYING_TO_ENTER, p.Handle);
+                if (entering != null && entering.Exists() && entering.Handle == myCurVehHandle && tryingSeat == (int)me.SeatIndex)
+                {
+                    p.Task.ClearAll();
+                }
+            }
+
+            // Smoothly close car doors left flung open when RAGECOOP's Speed 6 -> 0 WarpOut snapped the ped outside
+            if (ownerId != 0 && syncSpeed < 4 && LastVehHandleByOwner.TryGetValue(ownerId, out int lastVehHandle))
+            {
+                LastVehHandleByOwner.Remove(ownerId);
+                if (lastVehHandle != 0 && lastVehHandle != myCurVehHandle && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, lastVehHandle))
+                {
+                    for (int d = 0; d < 4; d++)
+                    {
+                        float angle = Function.Call<float>(Hash.GET_VEHICLE_DOOR_ANGLE_RATIO, lastVehHandle, d);
+                        bool damaged = Function.Call<bool>(Hash.IS_VEHICLE_DOOR_DAMAGED, lastVehHandle, d);
+                        if (angle > 0.15f && !damaged)
+                        {
+                            Function.Call(Hash.SET_VEHICLE_DOOR_SHUT, lastVehHandle, d, false);
+                        }
+                    }
+                }
+            }
+        }
+
         public static void ApplyOnFoot(
             SyncedPed sp,
             Ped p,
@@ -54,7 +144,6 @@ namespace GrandCoopV.Client
 
             if (decision.SnapPositionToSync)
             {
-                // Clear RAGECOOP's runaway TASK_STAY_IN_COVER before anchoring back to the real cover spot
                 if (inCover && !aiming)
                 {
                     p.Task.ClearAllImmediately();
@@ -118,6 +207,13 @@ namespace GrandCoopV.Client
             if (prop == null) return fallback;
             try { return Convert.ToSingle(prop.GetValue(obj, null)); }
             catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ReadFloatProp", ex); return fallback; }
+        }
+
+        private static Vector3 ReadVector3Prop(System.Reflection.PropertyInfo prop, object obj)
+        {
+            if (prop == null) return Vector3.Zero;
+            try { return (Vector3)prop.GetValue(obj, null); }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ReadVector3Prop", ex); return Vector3.Zero; }
         }
     }
 }

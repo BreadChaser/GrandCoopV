@@ -276,9 +276,13 @@ namespace GrandCoopV.Client
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.RunPeriodicSync", coopEx); }
 
-            // CRITICAL: 0 = Companion (NOT 2 = Like!), so teammates in PLAYER's group (Prologue Trevor/Brad, etc.)
-            // treat Co-op Partners as full squadmates and NEVER shoot them!
-            SetMutualRel(0, myGroup, buddyGroupHash);
+            // Directional PLAYER <-> COOP_BUDDY relationship:
+            // 1) PLAYER -> COOP_BUDDY = 0 (Companion) so mission squadmates (Prologue Michael/Brad, Lamar) NEVER shoot Partners!
+            // 2) COOP_BUDDY -> PLAYER = 3 (Neutral) + SET_CAN_ATTACK_FRIENDLY on both peds so PvP bullets/punches between friends register!
+            Function.Call(Hash.CLEAR_RELATIONSHIP_BETWEEN_GROUPS, 5, myGroup, buddyGroupHash);
+            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, myGroup, buddyGroupHash);
+            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 3, buddyGroupHash, myGroup);
+            Function.Call(Hash.NETWORK_SET_FRIENDLY_FIRE_OPTION, true);
 
             if (_isHost)
             {
@@ -322,19 +326,34 @@ namespace GrandCoopV.Client
 
                 if (isKnownAlly)
                 {
-                    SetMutualRel(0, pGroup, buddyGroupHash);
+                    Function.Call(Hash.CLEAR_RELATIONSHIP_BETWEEN_GROUPS, 5, pGroup, buddyGroupHash);
+                    Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, pGroup, buddyGroupHash);
                     Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
-                    if (p.IsInCombat)
+                    Function.Call(Hash.SET_PED_CONFIG_FLAG, p.Handle, 128, false); // Disable agitation from nearby Buddy gunfire
+                    bool targetingBuddy = false;
+                    if (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle))
                     {
-                        Ped target = p.CombatTarget;
-                        if (target != null && target.Exists() && remotePlayerHandles.Contains(target.Handle))
+                        targetingBuddy = true;
+                    }
+                    else
+                    {
+                        foreach (int rh in remotePlayerHandles)
                         {
-                            p.Task.ClearAll();
-                            Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
-                            SendDiag("ALLY_FF_STOP", string.Format(CultureInfo.InvariantCulture,
-                                "m=0x{0:X} grp=0x{1:X} relMe={2} relGrp={3} squad={4}",
-                                p.Model.Hash, pGroup, relToMe, relGroup, inMySquad ? 1 : 0), 1.5);
+                            if (Function.Call<bool>(Hash.IS_PED_IN_COMBAT, p.Handle, rh))
+                            {
+                                targetingBuddy = true;
+                                break;
+                            }
                         }
+                    }
+                    if (targetingBuddy)
+                    {
+                        p.Task.ClearAll();
+                        Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
+                        Function.Call(Hash.REGISTER_HATED_TARGETS_AROUND_PED, p.Handle, 60f);
+                        SendDiag("ALLY_FF_STOP", string.Format(CultureInfo.InvariantCulture,
+                            "m=0x{0:X} grp=0x{1:X} relMe={2} relGrp={3} squad={4}",
+                            p.Model.Hash, pGroup, relToMe, relGroup, inMySquad ? 1 : 0), 1.5);
                     }
                 }
                 else if (activeHostileGroups.Contains(pGroup))
@@ -411,6 +430,10 @@ namespace GrandCoopV.Client
                 {
                     if (!p.IsDead)
                     {
+                        if (ProtectedStoryAllyModels.Contains(p.Model.Hash))
+                        {
+                            Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
+                        }
                         Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, p.Handle, true);
                         Function.Call(Hash.SET_PED_CAN_BE_TARGETTED_BY_PLAYER, p.Handle, Game.Player.Handle, true);
                     }
@@ -877,10 +900,27 @@ namespace GrandCoopV.Client
                 Ped remotePed = GetRemotePlayerPed(senderId);
                 if (remotePed == null || !remotePed.Exists() || remotePed.IsInVehicle()) return;
 
-                // On Host: apply realistic melee impact to nearby non-ally NPC right in front of Buddy's punch/kick!
-                if (_isHost)
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists() && remotePed != me)
                 {
-                    Ped me = Game.Player.Character;
+                    bool protectedNow = _protectedForHostCutscene || _buddyPlayingCutscene || _smoothRegroupProtectApplied ||
+                                        Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+                    Vector3 toMe = me.Position - remotePed.Position;
+                    float dist = toMe.Length();
+                    float dot = dist > 0.001f ? Vector3.Dot(remotePed.ForwardVector, toMe / dist) : 1.0f;
+                    if (DoorSyncPolicy.ShouldApplyRemoteMeleeHitToLocalPlayer(!me.IsDead, me.IsInVehicle(), protectedNow, dist, dot))
+                    {
+                        me.ApplyDamage(heavy ? 18 : 10);
+                        if (heavy && anim.Contains("kick"))
+                        {
+                            Function.Call(Hash.SET_PED_TO_RAGDOLL, me.Handle, 600, 600, 0, false, false, false);
+                        }
+                    }
+                }
+
+                // On Host: apply realistic melee impact to nearby non-ally NPC right in front of Buddy's punch/kick!
+                if (_isHost && me != null && me.Exists())
+                {
                     Vector3 hitCenter = remotePed.Position + remotePed.ForwardVector * 1.2f;
                     Ped[] nearby = World.GetNearbyPeds(hitCenter, 1.55f);
                     for (int i = 0; i < nearby.Length; i++)
