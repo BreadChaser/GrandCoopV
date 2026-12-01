@@ -9,6 +9,24 @@ using Lidgren.Network;
 
 namespace GrandCoopV.WireTest
 {
+    public readonly struct Vec3
+    {
+        public readonly float X, Y, Z;
+        public Vec3(float x, float y, float z) { X = x; Y = y; Z = z; }
+        public override string ToString() => $"({X:F1},{Y:F1},{Z:F1})";
+    }
+
+    public readonly struct Quat
+    {
+        public readonly float X, Y, Z, W;
+        public Quat(float x, float y, float z, float w) { X = x; Y = y; Z = z; W = w; }
+        public static Quat FromYawDeg(float deg)
+        {
+            double rad = deg * Math.PI / 180.0 * 0.5;
+            return new Quat(0f, 0f, (float)Math.Sin(rad), (float)Math.Cos(rad));
+        }
+    }
+
     public sealed class RageCoopWirePeer : IDisposable
     {
         public string Username { get; }
@@ -18,6 +36,15 @@ namespace GrandCoopV.WireTest
         public bool Ready { get; private set; }
         public bool? IsHost { get; private set; }
         public int HostPlayerId { get; private set; }
+        public Vec3 LastOtherPlayerPos { get; private set; }
+        public float LastOtherPlayerHeading { get; private set; }
+        public bool HasOtherPlayerPos { get; private set; }
+        public bool HasOtherPlayerHeading { get; private set; }
+        public int ReceivedPedSyncs { get; private set; }
+        public int ReceivedVehSyncs { get; private set; }
+        public int LastOtherVehicleId { get; private set; }
+        public Vec3 LastOtherVehiclePos { get; private set; }
+        public Action<byte, byte[]> OnRawDataPacket { get; set; }
 
         private readonly object _evtLock = new object();
         private readonly List<(int Hash, object[] Args)> _receivedCustomEvents = new List<(int, object[])>();
@@ -113,6 +140,114 @@ namespace GrandCoopV.WireTest
                 for (int i = 0; i < args.Length; i++) WriteCustomArg(msg, args[i]);
             }
             _peer.SendMessage(msg, _conn, NetDeliveryMethod.ReliableOrdered, 6);
+        }
+
+        public void SendRawDataPacket(byte packetType, byte[] payload, NetDeliveryMethod method, int channel)
+        {
+            if (_conn == null || _peer == null || !Connected) return;
+            var msg = _peer.CreateMessage();
+            msg.Write(packetType);
+            if (payload != null && payload.Length > 0) msg.Write(payload);
+            _peer.SendMessage(msg, _conn, method, channel);
+        }
+
+        public void SendPedSync(
+            Vec3 pos,
+            float heading,
+            bool full,
+            int modelHash,
+            uint weaponHash,
+            Dictionary<uint, bool> wepComps = null,
+            byte speed = 0,
+            int vehId = 0,
+            sbyte seat = -1,
+            Vec3 velocity = default,
+            ushort extraFlags = 0)
+        {
+            if (_conn == null || _peer == null || !Connected) return;
+            var m = _peer.CreateMessage();
+            m.Write((byte)23); // PedSync
+            m.Write(PedId);
+            m.Write(PedId); // OwnerID = self (IsPlayer)
+            ushort flags = (ushort)(extraFlags | (full ? 0x8000 : 0)); // IsFullSync = 0x8000
+            m.Write(flags);
+            m.Write(200); // Health
+            m.Write(speed);
+            if (speed >= 4)
+            {
+                m.Write(vehId);
+                m.Write((byte)(seat + 3));
+            }
+            m.Write(pos.X); m.Write(pos.Y); m.Write(pos.Z);
+            m.Write(0f); m.Write(0f); m.Write(heading);
+            m.Write(velocity.X); m.Write(velocity.Y); m.Write(velocity.Z);
+            m.Write(heading);
+            if (full)
+            {
+                m.Write(modelHash);
+                m.Write(weaponHash);
+                m.Write(new byte[36]);
+                if (wepComps != null && wepComps.Count > 0)
+                {
+                    m.Write(true);
+                    m.Write((ushort)wepComps.Count);
+                    foreach (var kv in wepComps)
+                    {
+                        m.Write(kv.Key);
+                        m.Write(kv.Value);
+                    }
+                }
+                else
+                {
+                    m.Write(false);
+                }
+                m.Write((byte)0); // WeaponTint
+                m.Write((byte)3); // BlipColor (blue)
+                m.Write((ushort)1); // BlipSprite
+                m.Write(1.0f); // BlipScale
+            }
+            _peer.SendMessage(m, _conn, NetDeliveryMethod.UnreliableSequenced, 15);
+        }
+
+        public void SendVehicleSync(
+            int vehId,
+            Vec3 pos,
+            Vec3 vel,
+            Quat quat,
+            ushort flags,
+            bool full,
+            int modelHash,
+            byte lockStatus = 1,
+            byte primaryColor = 27)
+        {
+            if (_conn == null || _peer == null || !Connected) return;
+            if (full) flags |= 0x2000; // IsFullSync
+            var m = _peer.CreateMessage();
+            m.Write((byte)24); // VehicleSync
+            m.Write(vehId);
+            m.Write(PedId); // OwnerID
+            m.Write(flags);
+            m.Write(pos.X); m.Write(pos.Y); m.Write(pos.Z);
+            m.Write(quat.X); m.Write(quat.Y); m.Write(quat.Z); m.Write(quat.W);
+            m.Write(vel.X); m.Write(vel.Y); m.Write(vel.Z);
+            m.Write(0f); m.Write(0f); m.Write(0f);
+            m.Write(vel.X != 0 || vel.Y != 0 ? 0.5f : 0f);
+            m.Write((flags & 4) != 0 ? 1.0f : 0f);
+            m.Write(0f);
+            if (full)
+            {
+                m.Write(modelHash);
+                m.Write(1000f);
+                m.Write(primaryColor);
+                m.Write((byte)0);
+                m.Write((short)0);
+                m.Write(false);
+                m.Write(lockStatus);
+                m.Write((byte)255);
+                m.Write("COOPTEST");
+                m.Write((byte)0);
+            }
+            _peer.SendMessage(m, _conn, NetDeliveryMethod.UnreliableSequenced, 14);
         }
 
         public void Dispose()
@@ -214,6 +349,12 @@ namespace GrandCoopV.WireTest
                     }
                     else if (pt == 16 || pt == 17) // CustomEvent / CustomEventQueued
                     {
+                        if (OnRawDataPacket != null && m.LengthBytes > 1)
+                        {
+                            byte[] rawCopy = new byte[m.LengthBytes - 1];
+                            Buffer.BlockCopy(m.Data, 1, rawCopy, 0, rawCopy.Length);
+                            OnRawDataPacket(pt, rawCopy);
+                        }
                         int hash = m.ReadInt32();
                         int count = m.ReadInt32();
                         var args = new object[count];
@@ -227,6 +368,94 @@ namespace GrandCoopV.WireTest
                                 IsHost = rm.IsHost;
                                 HostPlayerId = rm.HostPlayerId;
                             }
+                            else if (hash == CoopEvents.HostState && HostStateMessage.TryDecode(args, out HostStateMessage hs) &&
+                                     hs.HasHostPos && (Math.Abs(hs.HostX) + Math.Abs(hs.HostY) > 1f))
+                            {
+                                LastOtherPlayerPos = new Vec3(hs.HostX, hs.HostY, hs.HostZ);
+                                HasOtherPlayerPos = true;
+                            }
+                        }
+                    }
+                    else if (pt == 23) // PedSync
+                    {
+                        ReceivedPedSyncs++;
+                        if (OnRawDataPacket != null && m.LengthBytes > 1)
+                        {
+                            byte[] rawCopy = new byte[m.LengthBytes - 1];
+                            Buffer.BlockCopy(m.Data, 1, rawCopy, 0, rawCopy.Length);
+                            OnRawDataPacket(pt, rawCopy);
+                        }
+                        int id = m.ReadInt32();
+                        int ownerId = m.ReadInt32();
+                        ushort flags = m.ReadUInt16();
+                        _ = m.ReadInt32(); // Health
+                        byte speed = m.ReadByte();
+                        Vec3 pos;
+                        bool hasHeading = false;
+                        float heading = 0f;
+                        if ((flags & 0x10) != 0) // IsRagdoll
+                        {
+                            pos = new Vec3(m.ReadFloat(), m.ReadFloat(), m.ReadFloat());
+                        }
+                        else
+                        {
+                            if (speed >= 4)
+                            {
+                                _ = m.ReadInt32(); // vehId
+                                _ = m.ReadByte();  // seat
+                            }
+                            pos = new Vec3(m.ReadFloat(), m.ReadFloat(), m.ReadFloat());
+                            if (m.PositionInBytes + 28 <= m.LengthBytes)
+                            {
+                                _ = m.ReadFloat(); _ = m.ReadFloat(); _ = m.ReadFloat(); // rot
+                                _ = m.ReadFloat(); _ = m.ReadFloat(); _ = m.ReadFloat(); // vel
+                                heading = m.ReadFloat();
+                                hasHeading = true;
+                            }
+                        }
+                        if (id == ownerId && id != PedId && (Math.Abs(pos.X) + Math.Abs(pos.Y) > 1f))
+                        {
+                            LastOtherPlayerPos = pos;
+                            HasOtherPlayerPos = true;
+                            if (hasHeading)
+                            {
+                                LastOtherPlayerHeading = heading;
+                                HasOtherPlayerHeading = true;
+                            }
+                        }
+                    }
+                    else if (pt == 24) // VehicleSync
+                    {
+                        ReceivedVehSyncs++;
+                        if (OnRawDataPacket != null && m.LengthBytes > 1)
+                        {
+                            byte[] rawCopy = new byte[m.LengthBytes - 1];
+                            Buffer.BlockCopy(m.Data, 1, rawCopy, 0, rawCopy.Length);
+                            OnRawDataPacket(pt, rawCopy);
+                        }
+                        if (m.LengthBytes >= 23)
+                        {
+                            int vehId = m.ReadInt32();
+                            int ownerId = m.ReadInt32();
+                            _ = m.ReadUInt16(); // flags
+                            Vec3 vpos = new Vec3(m.ReadFloat(), m.ReadFloat(), m.ReadFloat());
+                            if (ownerId != PedId && vehId != 0 && (Math.Abs(vpos.X) + Math.Abs(vpos.Y) > 1f))
+                            {
+                                LastOtherVehicleId = vehId;
+                                LastOtherVehiclePos = vpos;
+                            }
+                        }
+                    }
+                    else if (pt == 3) // PlayerInfoUpdate
+                    {
+                        int id = m.ReadInt32();
+                        _ = m.ReadString();
+                        _ = m.ReadFloat();
+                        Vec3 pos = new Vec3(m.ReadFloat(), m.ReadFloat(), m.ReadFloat());
+                        if (id != PedId && (Math.Abs(pos.X) + Math.Abs(pos.Y) > 1f))
+                        {
+                            LastOtherPlayerPos = pos;
+                            HasOtherPlayerPos = true;
                         }
                     }
                     break;
@@ -306,6 +535,10 @@ namespace GrandCoopV.WireTest
                 Console.WriteLine("Usage:");
                 Console.WriteLine("  GrandCoopV.WireTest suite <host> <port> [password]");
                 Console.WriteLine("  GrandCoopV.WireTest standby-host <host> <port> <durationSec> <money> [password]");
+                Console.WriteLine("  GrandCoopV.WireTest choreo <host> <port> [partner|host] [durationSec] [zOffset] [password]");
+                Console.WriteLine("  GrandCoopV.WireTest physics-fight <host> <port> [zOffset] [password]");
+                Console.WriteLine("  GrandCoopV.WireTest record <host> <port> <tape.jsonl> [durationSec] [password]");
+                Console.WriteLine("  GrandCoopV.WireTest replay <host> <port> <tape.jsonl> [password]");
                 return 1;
             }
 
@@ -324,6 +557,35 @@ namespace GrandCoopV.WireTest
                 int money = args.Length > 4 ? int.Parse(args[4]) : 600;
                 string pass = args.Length > 5 ? args[5] : string.Empty;
                 return RunStandbyHost(host, port, durationSec, money, pass);
+            }
+            if (mode == "choreo")
+            {
+                string role = args.Length > 3 ? args[3] : "partner";
+                int durationSec = args.Length > 4 ? int.Parse(args[4]) : 76;
+                float zOffset = args.Length > 5 ? float.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture) : 0f;
+                string pass = args.Length > 6 ? args[6] : string.Empty;
+                return ChoreoAndReplay.RunChoreo(host, port, role, durationSec, zOffset, pass);
+            }
+            if (mode == "physics-fight")
+            {
+                float zOffset = args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : -0.9f;
+                string pass = args.Length > 4 ? args[4] : string.Empty;
+                return ChoreoAndReplay.RunPhysicsFight(host, port, zOffset, pass);
+            }
+            if (mode == "record")
+            {
+                if (args.Length < 4) { Console.WriteLine("Missing tape path."); return 1; }
+                string tapePath = args[3];
+                int durationSec = args.Length > 4 ? int.Parse(args[4]) : 120;
+                string pass = args.Length > 5 ? args[5] : string.Empty;
+                return ChoreoAndReplay.RunRecord(host, port, tapePath, durationSec, pass);
+            }
+            if (mode == "replay")
+            {
+                if (args.Length < 4) { Console.WriteLine("Missing tape path."); return 1; }
+                string tapePath = args[3];
+                string pass = args.Length > 4 ? args[4] : string.Empty;
+                return ChoreoAndReplay.RunReplay(host, port, tapePath, pass);
             }
 
             Console.WriteLine($"Unknown mode '{mode}'");

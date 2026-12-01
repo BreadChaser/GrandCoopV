@@ -456,6 +456,7 @@ namespace GrandCoopV.Client
             {
                 if (!_isRunning()) return;
                 Vehicle v = null;
+                bool isLocalSynced = false;
                 try
                 {
                     if (RageCoopBridge.VehsByIdField != null)
@@ -465,13 +466,20 @@ namespace GrandCoopV.Client
                         {
                             RageCoop.Client.SyncedVehicle sv = dict[syncId];
                             if (sv != null && sv.MainVehicle != null && sv.MainVehicle.Exists())
+                            {
+                                isLocalSynced = sv.IsLocal;
                                 v = sv.MainVehicle;
+                            }
                         }
                     }
                 }
                 catch (Exception coopEx) { CoopLog.WarnThrottled("WorldStateSyncController.OnVehDamageReceived", coopEx); }
 
                 if (v == null || !v.Exists()) return;
+                Ped me = Game.Player.Character;
+                bool localIsDriver = (me != null && me.Exists() && v.Driver == me);
+                if (!GrandCoopV.Core.VehiclePhysicsPolicy.ShouldAcceptRemoteVehicleDamage(isLocalSynced, localIsDriver))
+                    return;
 
                 // If sender repaired the vehicle completely, repair it here too!
                 if (bodyHp >= 995f && engHp >= 995f && doorMask == 0 && winMask == 0 && tyreMask == 0 && v.BodyHealth < 980f)

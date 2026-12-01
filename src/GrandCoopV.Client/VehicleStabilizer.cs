@@ -247,6 +247,10 @@ namespace GrandCoopV.Client
             try { snapshot = new List<SyncedVehicle>(dv.Values); }
             catch (Exception ex) { CoopLog.WarnThrottled("VehicleStabilizer.SnapshotVehs", ex); return; }
 
+            List<Vehicle> remoteVehs = new List<Vehicle>();
+            Vehicle myLastVeh = (meValid && me.LastVehicle != null && me.LastVehicle.Exists()) ? me.LastVehicle : null;
+            int myLastVehHandle = myLastVeh != null ? myLastVeh.Handle : 0;
+
             for (int i = 0; i < snapshot.Count; i++)
             {
                 SyncedVehicle sv = snapshot[i];
@@ -266,8 +270,13 @@ namespace GrandCoopV.Client
                     _hostOriginatedVehHandles.Add(v.Handle);
                 }
 
+                remoteVehs.Add(v);
                 StabilizeSingleRemoteVehicle(sv, v, meValid, myPos, myCurVehHandle, remotePlayerHandles, ticked, now);
             }
+
+            RemoteVehicleCollisionShield.Apply(
+                remoteVehs, _isHost, myCurVeh, myCurVehHandle, myLastVeh, myLastVehHandle,
+                IsRemoteSyncedVehicle, GetVehicleNoColRadius);
 
             if (_vehLightTracks.Count > 120)
             {
@@ -462,31 +471,46 @@ namespace GrandCoopV.Client
                 Quaternion syncQuat = (Quaternion)_svQuatProp.GetValue(sv, null);
                 bool isAir = _svIsAircraftField != null && (bool)_svIsAircraftField.GetValue(sv);
 
+                Vector3 curPos = v.Position;
                 Vector3 curVel = v.Velocity;
-                float curSpeed = curVel.Length();
-                float targetSpeed = syncVel.Length();
-                float dist = syncPos.DistanceTo(v.Position);
+                float dist = syncPos.DistanceTo(curPos);
 
-                if (targetSpeed < 0.25f && curSpeed > 5.0f && !localPlayerInside)
+                GrandCoopV.Core.RemoteVehiclePhysicsDecision decision = GrandCoopV.Core.VehiclePhysicsPolicy.Evaluate(
+                    new GrandCoopV.Core.RemoteVehiclePhysicsInput(
+                        isAircraft: isAir,
+                        localPlayerInside: localPlayerInside,
+                        positionDistance: dist,
+                        currentMinusSyncZ: curPos.Z - syncPos.Z,
+                        currentVelocity: new GrandCoopV.Core.Vec3F(curVel.X, curVel.Y, curVel.Z),
+                        syncVelocity: new GrandCoopV.Core.Vec3F(syncVel.X, syncVel.Y, syncVel.Z)));
+
+                if (decision.SanitizeSyncVelocity)
                 {
-                    _stabVehVelocityClamps++;
-                    v.Velocity = Vector3.Zero;
-                    if (dist > 3.0f && dist < 45.0f)
-                    {
-                        v.PositionNoOffset = syncPos;
-                        v.Quaternion = syncQuat;
-                    }
+                    _svVelProp.SetValue(sv, new Vector3(
+                        decision.SanitizedSyncVelocity.X,
+                        decision.SanitizedSyncVelocity.Y,
+                        decision.SanitizedSyncVelocity.Z), null);
                 }
-                else if (curSpeed > targetSpeed + 24.0f && curSpeed > 28.0f)
+
+                if (decision.ClampVelocity)
                 {
                     _stabVehVelocityClamps++;
-                    v.Velocity = ClampVehicleVelocity(syncVel, isAir ? 140f : 75f);
+                    v.Velocity = new Vector3(
+                        decision.ClampedVelocity.X,
+                        decision.ClampedVelocity.Y,
+                        decision.ClampedVelocity.Z);
+                }
+
+                if (decision.SnapPositionToSync)
+                {
+                    v.PositionNoOffset = syncPos;
+                    v.Quaternion = syncQuat;
                 }
 
                 Vector3 curAng = v.LocalRotationVelocity;
-                if (curAng.Length() > 7.5f)
+                if (curAng.Length() > 6.0f)
                 {
-                    v.LocalRotationVelocity = ClampRotVelocity(curAng, 3.5f);
+                    v.LocalRotationVelocity = ClampRotVelocity(curAng, 3.0f);
                 }
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ApplyRemoteVehicleAntiFlyingGuard", coopEx); }
@@ -543,16 +567,6 @@ namespace GrandCoopV.Client
                 if (brakeFlag) Function.Call(Hash.SET_VEHICLE_BRAKE_LIGHTS, v.Handle, true);
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ApplyRemoteVehicleLightDebounce", coopEx); }
-        }
-
-        private static Vector3 ClampVehicleVelocity(Vector3 vel, float maxSpeed)
-        {
-            float len = vel.Length();
-            if (len > maxSpeed && len > 0.001f)
-            {
-                return (vel / len) * maxSpeed;
-            }
-            return vel;
         }
 
         private static Vector3 ClampRotVelocity(Vector3 rv, float maxRadPerSec)
