@@ -676,6 +676,191 @@ namespace GrandCoopV.WireTest
             return 0;
         }
 
+        public static int RunCoopBugsStress(string hostAddr, int port, float zOffset, string pass)
+        {
+            const int durationSec = 36;
+            const uint WeaponPistol = 0x1B06D571;
+            const ushort FlagAiming = 0x0001;
+
+            Console.WriteLine($"=== GRAND COOP V COOP-BUGS HARNESS (duration={durationSec}s, zOffset={zOffset:F2}) -> {hostAddr}:{port} ===");
+            using var peer = new RageCoopWirePeer("BugPeer", 777006, pass);
+            if (!peer.Connect(hostAddr, port)) return 2;
+
+            peer.SendCustomEvent(CoopEvents.Hello, new ClientHelloMessage(CoopVersion.ProtocolVersion, "BUG_PEER").Encode());
+            Thread.Sleep(700);
+            if (peer.IsHost == true)
+            {
+                peer.SendCustomEvent(CoopEvents.HostSwap, "PASS");
+                Thread.Sleep(400);
+            }
+
+            var waitSw = Stopwatch.StartNew();
+            while (!peer.HasOtherPlayerPos && waitSw.Elapsed.TotalSeconds < 25.0) Thread.Sleep(100);
+            if (!peer.HasOtherPlayerPos)
+            {
+                Console.WriteLine("[BugPeer] ERROR: Never received real player position.");
+                return 3;
+            }
+            var hdgSw = Stopwatch.StartNew();
+            while (!peer.HasOtherPlayerHeading && hdgSw.Elapsed.TotalSeconds < 1.5) Thread.Sleep(50);
+
+            Vec3 rawAnchor = peer.LastOtherPlayerPos;
+            Vec3 anchor = new Vec3(rawAnchor.X, rawAnchor.Y, rawAnchor.Z + zOffset);
+            float anchorHdg = peer.HasOtherPlayerHeading ? peer.LastOtherPlayerHeading : 0f;
+            double rad = anchorHdg * Math.PI / 180.0;
+            Vec3 fwd = new Vec3((float)-Math.Sin(rad), (float)Math.Cos(rad), 0f);
+            Vec3 right = new Vec3((float)Math.Cos(rad), (float)Math.Sin(rad), 0f);
+            float facePlayerHdg = NormalizeHeading(anchorHdg + 180f);
+            float rightHdg = NormalizeHeading(anchorHdg - 90f);
+            float leftHdg = NormalizeHeading(anchorHdg + 90f);
+
+            Console.WriteLine($"ANCHOR_LOCKED pos={anchor} raw={rawAnchor} heading={anchorHdg:F1} initHostHp={peer.LastHostHpPct}");
+            peer.SendCustomEvent(CoopEvents.CharSave, StreetBossProfile, peer.PedId);
+
+            int vehId = 777921;
+            int stage = 0;
+            bool loggedBeforePvp = false;
+            int bulletsSent = 0;
+            bool loggedAfterBullets = false;
+            bool sentPunch1 = false;
+            bool sentPunch2 = false;
+            bool loggedAfterMelee = false;
+            int tick = 0;
+            var sw = Stopwatch.StartNew();
+
+            while (sw.Elapsed.TotalSeconds < durationSec && peer.Connected)
+            {
+                double t = sw.Elapsed.TotalSeconds;
+                bool isFull = (tick % 10) == 0;
+
+                if (t < 8.0)
+                {
+                    if (stage != 1) { stage = 1; Console.WriteLine($"STAGE_START=1 t={t:F1}s CAR_ENTER_AND_STEER"); }
+                    Vec3 carPos = Offset(anchor, fwd, 7.2f, right, 0f, 0f);
+                    Quat q = Quat.FromYawDeg(rightHdg);
+                    float steer = t < 2.5 ? 0f : (float)Math.Sin((t - 2.5) * 2.2) * 30f;
+                    peer.SendVehicleSync(vehId, carPos, default, q, 1 | 2, isFull, ModelBuffalo2, lockStatus: 1, primaryColor: 27, steeringDeg: steer);
+
+                    if (t < 2.5)
+                    {
+                        Vec3 doorPos = Offset(carPos, fwd, -1.8f, right, 0f, 0f);
+                        peer.SendPedSync(doorPos, anchorHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 5, vehId: vehId, seat: -1);
+                    }
+                    else
+                    {
+                        peer.SendPedSync(carPos, rightHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 4, vehId: vehId, seat: -1);
+                    }
+                }
+                else if (t < 18.0)
+                {
+                    if (stage != 2) { stage = 2; Console.WriteLine($"STAGE_START=2 t={t:F1}s CAR_DRIVEBY_AIM_ZERO_AND_CLEAR"); }
+                    double st = t - 8.0;
+                    Vec3 carPos = Offset(anchor, fwd, 7.2f, right, 0f, 0f);
+                    Quat q = Quat.FromYawDeg(rightHdg);
+                    peer.SendVehicleSync(vehId, carPos, default, q, 1 | 2, isFull, ModelBuffalo2, lockStatus: 1, primaryColor: 27, steeringDeg: 18f);
+
+                    if (st < 3.0)
+                    {
+                        Vec3 aimAtHost = new Vec3(rawAnchor.X, rawAnchor.Y, rawAnchor.Z + 0.35f);
+                        peer.SendPedSync(carPos, rightHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 4, vehId: vehId, seat: -1, extraFlags: FlagAiming, aimCoords: aimAtHost);
+                    }
+                    else if (st < 5.5)
+                    {
+                        peer.SendPedSync(carPos, rightHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 4, vehId: vehId, seat: -1);
+                    }
+                    else if (st < 8.0)
+                    {
+                        // Adversarial zero AimCoords while IsAiming=true (tests spine-twist guard!)
+                        peer.SendPedSync(carPos, rightHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 4, vehId: vehId, seat: -1, extraFlags: FlagAiming, aimCoords: default);
+                    }
+                    else
+                    {
+                        peer.SendPedSync(carPos, rightHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 4, vehId: vehId, seat: -1);
+                    }
+                }
+                else if (t < 24.0)
+                {
+                    if (stage != 3) { stage = 3; Console.WriteLine($"STAGE_START=3 t={t:F1}s CAR_EXIT_AND_DOOR_STATE"); }
+                    double st = t - 18.0;
+                    Vec3 carPos = Offset(anchor, fwd, 7.2f, right, 0f, 0f);
+                    Quat q = Quat.FromYawDeg(rightHdg);
+                    peer.SendVehicleSync(vehId, carPos, default, q, 1 | 2, isFull, ModelBuffalo2, lockStatus: 1, primaryColor: 27);
+
+                    if (st < 2.2)
+                    {
+                        peer.SendPedSync(carPos, rightHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 6, vehId: vehId, seat: -1);
+                    }
+                    else
+                    {
+                        Vec3 standPos = Offset(carPos, fwd, -2.0f, right, 0f, 0f);
+                        peer.SendPedSync(standPos, facePlayerHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 0);
+                    }
+                }
+                else
+                {
+                    if (stage != 4) { stage = 4; Console.WriteLine($"STAGE_START=4 t={t:F1}s BUDDY_SHOOT_AND_PUNCH_HOST"); }
+                    double st = t - 24.0;
+                    if (!loggedBeforePvp)
+                    {
+                        loggedBeforePvp = true;
+                        Console.WriteLine($"HOST_HP_BEFORE_PVP={peer.LastHostHpPct}");
+                    }
+
+                    if (st < 6.0)
+                    {
+                        // Stand on open side 2.8m from Trevor aiming & shooting Pistol straight into Trevor's torso
+                        Vec3 shooterPos = Offset(rawAnchor, fwd, 0.2f, right, 2.6f, 0f);
+                        Vec3 chestTarget = new Vec3(rawAnchor.X, rawAnchor.Y, rawAnchor.Z + 0.25f);
+                        peer.SendPedSync(shooterPos, leftHdg, isFull, ModelFreemodeMale, WeaponPistol, null, speed: 0, extraFlags: FlagAiming, aimCoords: chestTarget);
+
+                        if ((bulletsSent == 0 && st >= 1.5) || (bulletsSent == 1 && st >= 3.0) || (bulletsSent == 2 && st >= 4.5))
+                        {
+                            bulletsSent++;
+                            Vec3 muzzle = new Vec3(shooterPos.X, shooterPos.Y, shooterPos.Z + 0.55f);
+                            peer.SendBulletShot(WeaponPistol, muzzle, chestTarget);
+                            Console.WriteLine($"[Stage 4] Fired BulletShot #{bulletsSent} from {muzzle} -> {chestTarget} (hostHp={peer.LastHostHpPct})");
+                        }
+                    }
+                    else
+                    {
+                        if (!loggedAfterBullets)
+                        {
+                            loggedAfterBullets = true;
+                            Console.WriteLine($"HOST_HP_AFTER_BULLETS={peer.LastHostHpPct}");
+                        }
+                        // Step right next to Trevor (1.0m on his right on the porch, facing him) and throw punches!
+                        Vec3 meleePos = Offset(rawAnchor, fwd, 0.0f, right, 1.0f, 0f);
+                        peer.SendPedSync(meleePos, leftHdg, isFull, ModelFreemodeMale, WeaponUnarmed, null, speed: 0);
+
+                        if (!sentPunch1 && st >= 7.2)
+                        {
+                            sentPunch1 = true;
+                            peer.SendCustomEvent(CoopEvents.MeleeSwing, new MeleeSwingMessage(peer.PedId, "short_0_punch", false).Encode());
+                            Console.WriteLine($"[Stage 4] Sent close-range MeleeSwing light (hostHp={peer.LastHostHpPct})");
+                        }
+                        else if (!sentPunch2 && st >= 8.8)
+                        {
+                            sentPunch2 = true;
+                            peer.SendCustomEvent(CoopEvents.MeleeSwing, new MeleeSwingMessage(peer.PedId, "heavy_punch_a", true).Encode());
+                            Console.WriteLine($"[Stage 4] Sent close-range MeleeSwing heavy (hostHp={peer.LastHostHpPct})");
+                        }
+                        else if (!loggedAfterMelee && st >= 11.2)
+                        {
+                            loggedAfterMelee = true;
+                            Console.WriteLine($"HOST_HP_AFTER_MELEE={peer.LastHostHpPct}");
+                        }
+                    }
+                }
+
+                peer.DrainCustomEvents();
+                tick++;
+                Thread.Sleep(50);
+            }
+
+            Console.WriteLine($"=== COOP-BUGS COMPLETE: ticks={tick}, finalHostHp={peer.LastHostHpPct} ===");
+            return 0;
+        }
+
         public static int RunRecord(string hostAddr, int port, string tapePath, int durationSec, string pass)
         {
             if (durationSec < 5) durationSec = 120;

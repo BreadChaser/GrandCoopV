@@ -298,7 +298,9 @@ namespace GrandCoopV.Client
             int buddyGroupHash = _buddyGroup.Hash;
             int myGroup = me.RelationshipGroup.Hash;
             int mySquadGroup = Function.Call<int>(Hash.GET_PLAYER_GROUP, Game.Player.Handle);
-            SetMutualRel(0, myGroup, buddyGroupHash);
+            Function.Call(Hash.CLEAR_RELATIONSHIP_BETWEEN_GROUPS, 5, myGroup, buddyGroupHash);
+            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, myGroup, buddyGroupHash);
+            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 3, buddyGroupHash, myGroup);
 
             HashSet<int> remotePlayerHandles = new HashSet<int>();
             Dictionary<int, RageCoop.Client.Player> players = API.Players;
@@ -311,12 +313,7 @@ namespace GrandCoopV.Client
                     if (rp != null && rp.Exists())
                     {
                         remotePlayerHandles.Add(rp.Handle);
-                        if (rp.RelationshipGroup.Hash != buddyGroupHash)
-                        {
-                            rp.RelationshipGroup = _buddyGroup;
-                            Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, rp.Handle, buddyGroupHash);
-                            Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, rp.Handle, buddyGroupHash);
-                        }
+                        RemotePedAnimStabilizer.EnsureRemotePlayerGroupAndPvp(rp, _buddyGroup);
                     }
                 }
             }
@@ -335,12 +332,27 @@ namespace GrandCoopV.Client
                 bool isAlly = (pGrp == myGroup) || inSquad || ProtectedStoryAllyModels.Contains(p.Model.Hash) || (relMe >= 0 && relMe <= 2);
                 if (!isAlly) continue;
 
-                SetMutualRel(0, pGrp, buddyGroupHash);
+                Function.Call(Hash.CLEAR_RELATIONSHIP_BETWEEN_GROUPS, 5, pGrp, buddyGroupHash);
+                Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, pGrp, buddyGroupHash);
                 Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
-                if (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle))
+                Function.Call(Hash.SET_PED_CONFIG_FLAG, p.Handle, 128, false);
+                bool targetingBuddy = (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle));
+                if (!targetingBuddy)
+                {
+                    foreach (int rh in remotePlayerHandles)
+                    {
+                        if (Function.Call<bool>(Hash.IS_PED_IN_COMBAT, p.Handle, rh))
+                        {
+                            targetingBuddy = true;
+                            break;
+                        }
+                    }
+                }
+                if (targetingBuddy)
                 {
                     p.Task.ClearAll();
                     Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
+                    Function.Call(Hash.REGISTER_HATED_TARGETS_AROUND_PED, p.Handle, 60f);
                     SendDiag("ALLY_FF_STOP", string.Format(CultureInfo.InvariantCulture,
                         "fast m=0x{0:X} grp=0x{1:X} relMe={2} squad={3}",
                         p.Model.Hash, pGrp, relMe, inSquad ? 1 : 0), 1.5);

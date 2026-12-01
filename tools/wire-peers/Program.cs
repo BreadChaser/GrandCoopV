@@ -44,6 +44,7 @@ namespace GrandCoopV.WireTest
         public int ReceivedVehSyncs { get; private set; }
         public int LastOtherVehicleId { get; private set; }
         public Vec3 LastOtherVehiclePos { get; private set; }
+        public int LastHostHpPct { get; private set; } = -1;
         public Action<byte, byte[]> OnRawDataPacket { get; set; }
 
         private readonly object _evtLock = new object();
@@ -223,7 +224,8 @@ namespace GrandCoopV.WireTest
             bool full,
             int modelHash,
             byte lockStatus = 1,
-            byte primaryColor = 27)
+            byte primaryColor = 27,
+            float steeringDeg = 0f)
         {
             if (_conn == null || _peer == null || !Connected) return;
             if (full) flags |= 0x2000; // IsFullSync
@@ -238,7 +240,7 @@ namespace GrandCoopV.WireTest
             m.Write(0f); m.Write(0f); m.Write(0f);
             m.Write(vel.X != 0 || vel.Y != 0 ? 0.5f : 0f);
             m.Write((flags & 4) != 0 ? 1.0f : 0f);
-            m.Write(0f);
+            m.Write(steeringDeg);
             if (full)
             {
                 m.Write(modelHash);
@@ -253,6 +255,18 @@ namespace GrandCoopV.WireTest
                 m.Write((byte)0);
             }
             _peer.SendMessage(m, _conn, NetDeliveryMethod.UnreliableSequenced, 14);
+        }
+
+        public void SendBulletShot(uint weaponHash, Vec3 start, Vec3 end)
+        {
+            if (_conn == null || _peer == null || !Connected) return;
+            var m = _peer.CreateMessage();
+            m.Write((byte)31); // PacketType.BulletShot
+            m.Write(PedId);    // OwnerID
+            m.Write(weaponHash);
+            m.Write(start.X); m.Write(start.Y); m.Write(start.Z);
+            m.Write(end.X); m.Write(end.Y); m.Write(end.Z);
+            _peer.SendMessage(m, _conn, NetDeliveryMethod.ReliableOrdered, 12);
         }
 
         public void Dispose()
@@ -373,11 +387,14 @@ namespace GrandCoopV.WireTest
                                 IsHost = rm.IsHost;
                                 HostPlayerId = rm.HostPlayerId;
                             }
-                            else if (hash == CoopEvents.HostState && HostStateMessage.TryDecode(args, out HostStateMessage hs) &&
-                                     hs.HasHostPos && (Math.Abs(hs.HostX) + Math.Abs(hs.HostY) > 1f))
+                            else if (hash == CoopEvents.HostState && HostStateMessage.TryDecode(args, out HostStateMessage hs))
                             {
-                                LastOtherPlayerPos = new Vec3(hs.HostX, hs.HostY, hs.HostZ);
-                                HasOtherPlayerPos = true;
+                                LastHostHpPct = hs.HpPct;
+                                if (hs.HasHostPos && (Math.Abs(hs.HostX) + Math.Abs(hs.HostY) > 1f))
+                                {
+                                    LastOtherPlayerPos = new Vec3(hs.HostX, hs.HostY, hs.HostZ);
+                                    HasOtherPlayerPos = true;
+                                }
                             }
                         }
                     }
@@ -543,6 +560,7 @@ namespace GrandCoopV.WireTest
                 Console.WriteLine("  GrandCoopV.WireTest choreo <host> <port> [partner|host] [durationSec] [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest physics-fight <host> <port> [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest anim-stress <host> <port> [zOffset] [password]");
+                Console.WriteLine("  GrandCoopV.WireTest coop-bugs <host> <port> [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest record <host> <port> <tape.jsonl> [durationSec] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest replay <host> <port> <tape.jsonl> [password]");
                 return 1;
@@ -583,6 +601,12 @@ namespace GrandCoopV.WireTest
                 float zOffset = args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : -0.9f;
                 string pass = args.Length > 4 ? args[4] : string.Empty;
                 return ChoreoAndReplay.RunAnimStress(host, port, zOffset, pass);
+            }
+            if (mode == "coop-bugs")
+            {
+                float zOffset = args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : -0.9f;
+                string pass = args.Length > 4 ? args[4] : string.Empty;
+                return ChoreoAndReplay.RunCoopBugsStress(host, port, zOffset, pass);
             }
             if (mode == "record")
             {

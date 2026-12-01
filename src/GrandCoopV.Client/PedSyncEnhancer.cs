@@ -68,13 +68,13 @@ namespace GrandCoopV.Client
                     // Fix Bug #2: After GIVE_WEAPON_OBJECT_TO_PED(_weaponObj, MainPed), the standalone
                     // _weaponObj handle is consumed/invisible, so _weaponObj.IsVisible == false triggers
                     // MainPed.Weapons.RemoveAll() + recreate on EVERY full sync — making guns & gun flashlights flicker!
-                    if (curWep == targetWep)
+                    if (curWep == targetWep || p.IsInVehicle())
                     {
                         Entity trackedObj = _spWeaponObjField.GetValue(sp) as Entity;
                         bool trackedOk = (trackedObj != null && trackedObj.Exists() && trackedObj.IsVisible);
                         if (!trackedOk)
                         {
-                            if (targetWep == 0xA2719263u) // WeaponHash.Unarmed
+                            if (targetWep == 0xA2719263u || p.IsInVehicle()) // Unarmed or seated in vehicle
                             {
                                 _spWeaponObjField.SetValue(sp, p);
                                 _stabPedWeaponFixes++;
@@ -226,7 +226,9 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE, p.Handle, 1);
                 Function.Call(Hash.SET_PED_CAN_EVASIVE_DIVE, p.Handle, false);
 
+                RemotePedAnimStabilizer.EnsureRemotePlayerGroupAndPvp(p, _buddyGroup);
                 EnforceRemoteBikeSeatLock(sp, p, ownerId, dv, now);
+                RemotePedAnimStabilizer.ApplyInVehicleAndTransitions(sp, p, ownerId);
                 StabilizeRemotePedOnFootAnim(sp, p, ownerId);
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemotePlayerPed.OnFootAnim", coopEx); }

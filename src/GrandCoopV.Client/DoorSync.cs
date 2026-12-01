@@ -145,16 +145,33 @@ namespace GrandCoopV.Client
         private readonly HashSet<int> _hostLockedDoorHashes = new HashSet<int>();
         private readonly List<Vector3> _hostLockedDoorPositions = new List<Vector3>();
         private readonly HashSet<int> _ratioForcedDoors = new HashSet<int>();
+        private readonly Dictionary<int, Vector3> _noColDoorProps = new Dictionary<int, Vector3>();
         private DateTime _lastBuddyLocalDoorScan = DateTime.MinValue;
         private int _doorsUnlockedCount = 0;
         private int _lastHostDoorCount = 0;
 
         public void ClearSyncedDoors()
         {
+            foreach (int hash in _ratioForcedDoors)
+            {
+                if (hash != 0 && Function.Call<bool>(Hash.IS_DOOR_REGISTERED_WITH_SYSTEM, hash))
+                {
+                    Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, hash, 0.0f, false, false);
+                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, hash, 0, false, false);
+                }
+            }
+            foreach (KeyValuePair<int, Vector3> kv in _noColDoorProps)
+            {
+                if (kv.Key != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, kv.Key))
+                {
+                    Function.Call(Hash.SET_ENTITY_COLLISION, kv.Key, true, true);
+                }
+            }
             _syncedDoors.Clear();
             _hostLockedDoorHashes.Clear();
             _hostLockedDoorPositions.Clear();
             _ratioForcedDoors.Clear();
+            _noColDoorProps.Clear();
             _localUnlockedDoors.Clear();
         }
 
@@ -320,6 +337,58 @@ namespace GrandCoopV.Client
                 EnforceLocalUnlockedDoor(_localUnlockedDoors[i], myPos);
             }
 
+            // 2b. Restore collision on any temporarily pass-through shop door once Partner walks away (never leave doors non-solid!)
+            if (_noColDoorProps.Count > 0)
+            {
+                List<int> restoreProps = null;
+                foreach (KeyValuePair<int, Vector3> kv in _noColDoorProps)
+                {
+                    bool exists = kv.Key != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, kv.Key);
+                    if (!exists || myPos.DistanceToSquared(kv.Value) >= 3.0f * 3.0f)
+                    {
+                        if (exists) Function.Call(Hash.SET_ENTITY_COLLISION, kv.Key, true, true);
+                        if (restoreProps == null) restoreProps = new List<int>();
+                        restoreProps.Add(kv.Key);
+                    }
+                }
+                if (restoreProps != null)
+                {
+                    for (int i = 0; i < restoreProps.Count; i++) _noColDoorProps.Remove(restoreProps[i]);
+                }
+            }
+
+            // 2c. Release any ratio-forced door that is no longer in Host's active door snapshot so it cannot stay stuck open
+            if (_ratioForcedDoors.Count > 0)
+            {
+                List<int> orphanHashes = null;
+                foreach (int forcedHash in _ratioForcedDoors)
+                {
+                    bool stillSynced = false;
+                    for (int i = 0; i < _syncedDoors.Count; i++)
+                    {
+                        if (_syncedDoors[i].BuddyDoorHash == forcedHash || _syncedDoors[i].HostDoorHash == forcedHash)
+                        {
+                            stillSynced = true;
+                            break;
+                        }
+                    }
+                    if (!stillSynced)
+                    {
+                        if (forcedHash != 0 && Function.Call<bool>(Hash.IS_DOOR_REGISTERED_WITH_SYSTEM, forcedHash))
+                        {
+                            Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, forcedHash, 0.0f, false, false);
+                            Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, forcedHash, 0, false, false);
+                        }
+                        if (orphanHashes == null) orphanHashes = new List<int>();
+                        orphanHashes.Add(forcedHash);
+                    }
+                }
+                if (orphanHashes != null)
+                {
+                    for (int i = 0; i < orphanHashes.Count; i++) _ratioForcedDoors.Remove(orphanHashes[i]);
+                }
+            }
+
             // 3. Every 350ms: local proximity scan for doors locked ONLY on Buddy
             //    (e.g., Ammu-Nations/shops locked by shop_controller for Freemode peds, safehouses, or legacy non-DOOR_SYSTEM doors)
             DateTime now = DateTime.UtcNow;
@@ -378,22 +447,19 @@ namespace GrandCoopV.Client
                     }
                 }
 
-                // Mirror automatic / scripted / garage door open ratio (garages, gates, mission shutters/vaults)
-                bool isAutoOrForced = (d.AutoDist > 0.1f || d.HostState == 5);
+                // Mirror open ratio ONLY for automatic / garage / scripted-forced doors (never latch normal hinged doors open!)
                 float curRatio = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, d.BuddyDoorHash);
-                if ((isAutoOrForced && Math.Abs(d.OpenRatio) > 0.12f) ||
-                    (Math.Abs(d.OpenRatio) > 0.25f && Math.Abs(curRatio) < 0.15f))
+                GrandCoopV.Core.DoorRatioAction ratioAct = GrandCoopV.Core.DoorSyncPolicy.EvaluateHostDoorRatio(
+                    d.AutoDist, d.HostState, d.OpenRatio, curRatio, _ratioForcedDoors.Contains(d.BuddyDoorHash));
+                if (ratioAct == GrandCoopV.Core.DoorRatioAction.MirrorOpenRatio)
                 {
-                    if (Math.Abs(curRatio - d.OpenRatio) > 0.12f)
-                    {
-                        Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, d.OpenRatio, false, true);
-                        _ratioForcedDoors.Add(d.BuddyDoorHash);
-                    }
+                    Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, d.OpenRatio, false, true);
+                    _ratioForcedDoors.Add(d.BuddyDoorHash);
                 }
-                else if (_ratioForcedDoors.Contains(d.BuddyDoorHash) && Math.Abs(d.OpenRatio) <= 0.12f)
+                else if (ratioAct == GrandCoopV.Core.DoorRatioAction.ReleaseToNaturalPhysics)
                 {
-                    Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, 0.0f, false, true);
-                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, true);
+                    Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, d.BuddyDoorHash, 0.0f, false, false);
+                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, d.BuddyDoorHash, 0, false, false);
                     _ratioForcedDoors.Remove(d.BuddyDoorHash);
                 }
             }
@@ -436,16 +502,6 @@ namespace GrandCoopV.Client
                     Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
                     _doorsUnlockedCount++;
                 }
-                // When Partner walks right up to a shop door (< 2.6m), swing it cleanly open so shop_controller can never jam it!
-                if (inShopOrSafehouse && dSq <= 2.6f * 2.6f)
-                {
-                    Function.Call(Hash.DOOR_SYSTEM_SET_DOOR_STATE, ld.DoorHash, 0, false, true);
-                    float curR = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, ld.DoorHash);
-                    if (Math.Abs(curR) < 0.55f)
-                    {
-                        Function.Call(Hash.DOOR_SYSTEM_SET_OPEN_RATIO, ld.DoorHash, 0.85f, false, true);
-                    }
-                }
             }
 
             bool bLocked = false;
@@ -467,12 +523,14 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.FREEZE_ENTITY_POSITION, ld.PropHandle, false);
                 if (inShopOrSafehouse)
                 {
-                    // Guaranteed pass-through if shop_controller still tries to jam an Ammu-Nation/shop door shut!
-                    if (dSq <= 2.4f * 2.4f)
+                    // Temporary pass-through ONLY if shop_controller still locks a door right in front of Partner;
+                    // _noColDoorProps guarantees collision restores cleanly once Partner moves >= 3.0m away.
+                    if (bLocked && dSq <= 2.2f * 2.2f)
                     {
                         Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, false, false);
+                        _noColDoorProps[ld.PropHandle] = ld.Pos;
                     }
-                    else if (dSq >= 3.2f * 3.2f)
+                    else if (dSq >= 3.0f * 3.0f && _noColDoorProps.Remove(ld.PropHandle))
                     {
                         Function.Call(Hash.SET_ENTITY_COLLISION, ld.PropHandle, true, true);
                     }

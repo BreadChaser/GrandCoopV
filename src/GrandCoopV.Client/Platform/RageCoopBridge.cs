@@ -51,6 +51,7 @@ namespace GrandCoopV.Client
         public static PropertyInfo SpIsAimingProp { get; private set; }
         public static PropertyInfo SpIsReloadingProp { get; private set; }
         public static PropertyInfo SpIsInCoverProp { get; private set; }
+        public static PropertyInfo SpAimCoordsProp { get; private set; }
         public static PropertyInfo PlPedIdProp { get; private set; }
 
         private static PropertyInfo _settingsPedLimitProp;
@@ -140,6 +141,7 @@ namespace GrandCoopV.Client
                 SpIsAimingProp = spType.GetProperty("IsAiming", instFlags);
                 SpIsReloadingProp = spType.GetProperty("IsReloading", instFlags);
                 SpIsInCoverProp = spType.GetProperty("IsInCover", instFlags);
+                SpAimCoordsProp = spType.GetProperty("AimCoords", instFlags);
                 _syncedPedDisplayNameTagProp = spType.GetProperty("DisplayNameTag", instFlags);
                 _syncedPedShowNameTagField = spType.GetField("_showNametag", instFlags);
 
