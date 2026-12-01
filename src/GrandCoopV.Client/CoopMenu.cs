@@ -101,6 +101,17 @@ namespace GrandCoopV.Client
             _charStudioItem.Activated += (s, e) => RunMenuAction(OpenOnlineCharacterStudio);
             _mainMenu.Add(_charStudioItem);
 
+            NativeItem itemGarage = new NativeItem(
+                "Personal Garage & Apartment",
+                "Call Mechanic to deliver saved modded cars, save current vehicle, or buy/enter GTA Online apartments."
+            );
+            itemGarage.Activated += (s, e) => RunMenuAction(() =>
+            {
+                if (_menuPool != null) _menuPool.HideAll();
+                CoopSessionBus.OpenPersonalGarage?.Invoke();
+            });
+            _mainMenu.Add(itemGarage);
+
             _hostSwapItem = new NativeItem(
                 "Claim Host Role (Use My Save)",
                 "Switch Mission Host live so everyone plays on your story save without reconnecting."

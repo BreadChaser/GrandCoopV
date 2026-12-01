@@ -81,19 +81,28 @@ namespace GrandCoopV.Client
         private readonly Dictionary<int, NativeSliderItem> _uiPropDraw = new Dictionary<int, NativeSliderItem>();
         private readonly Dictionary<int, NativeSliderItem> _uiPropTex = new Dictionary<int, NativeSliderItem>();
         private readonly Random _rng = new Random();
+        private PersonalGarageController _personalGarage;
 
         public override void OnStart()
         {
             _running = true;
+            _personalGarage = new PersonalGarageController(
+                () => _running,
+                () => _isHostRole,
+                () => _roleKnown,
+                RequestShopPurchase,
+                OpenStudio);
             CoopSessionBus.StopStudio = OnStop;
             CoopSessionBus.OpenStudio = OpenStudio;
             CoopSessionBus.CloseStudio = CloseStudioSilently;
+            CoopSessionBus.OpenPersonalGarage = () => _personalGarage?.OpenMainMenu();
             CoopSessionBus.HasFreemodeProfile = HasFreemodeProfile;
             UpdateSharedFreemodeFlags();
 
             CoopSessionBus.RoleChanged += OnRoleSessionChanged;
             API.RegisterCustomEventHandler(EVT_CHAR_LOAD, OnCharLoadReceived);
             API.RegisterCustomEventHandler(EVT_CHAR_SYNC, OnCharSyncReceived);
+            API.RegisterCustomEventHandler(CoopEvents.GarageLoad, _personalGarage.OnGarageLoadReceived);
 
             API.QueueAction(() =>
             {
@@ -115,6 +124,7 @@ namespace GrandCoopV.Client
             CoopSessionBus.RoleChanged -= OnRoleSessionChanged;
             if (_studioPool != null) _studioPool.HideAll();
             if (_shopPool != null) _shopPool.HideAll();
+            _personalGarage?.ResetAndCleanup();
             _streamingModelHash = 0;
 
             try
@@ -174,6 +184,7 @@ namespace GrandCoopV.Client
         {
             if (_studioPool != null) _studioPool.HideAll();
             if (_shopPool != null) _shopPool.HideAll();
+            _personalGarage?.HideAllMenus();
         }
 
         // ============================================================
@@ -456,10 +467,13 @@ namespace GrandCoopV.Client
 
             // Native E-to-Interact Co-op Shops for Partners (Ammu-Nation, LSC, 24/7, Clothing/Barber/Tattoo)
             // Keeps Partner's GTA Online character 100% intact — NEVER morphs into Michael!
-            if (!_isHostRole && _roleKnown)
+            if (!_isHostRole && _roleKnown && (_personalGarage == null || !_personalGarage.AreAnyMenusVisible))
             {
                 TickCoopShops();
             }
+
+            bool otherOpen = (_studioPool != null && _studioPool.AreAnyVisible) || (_shopPool != null && _shopPool.AreAnyVisible);
+            _personalGarage?.Tick(now, otherOpen);
 
             // Process LemonUI F6 Studio & Co-op Shop menus
             if (_studioPool != null)

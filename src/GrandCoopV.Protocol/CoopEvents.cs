@@ -24,5 +24,8 @@ namespace GrandCoopV.Protocol
         public const int FlashlightSync = 0x53430014;
         public const int ClientHotReload = 0x53430016;
         public const int SnapshotChunk = 0x53430017;
+        public const int GarageSave = 0x53430018;
+        public const int GarageReq = 0x53430019;
+        public const int GarageLoad = 0x5343001A;
     }
 }

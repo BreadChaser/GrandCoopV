@@ -9,13 +9,16 @@ namespace GrandCoopV.Client
         public static Action OpenStudio { get; set; }
         public static Action CloseStudio { get; set; }
         public static Action StopStudio { get; set; }
+        public static Action OpenPersonalGarage { get; set; }
         public static bool IsLocalFreemodeActive { get; set; }
+        public static bool IsInsidePersonalProperty { get; set; }
         public static Func<int, bool> HasFreemodeProfile { get; set; }
         public static bool AllowDebugSnapshots { get; set; }
         public static Func<int, Ped> ResolveRemotePlayerPed { get; set; }
         public static Action<int, Action, Action<string>> RequestPartnerShopPurchase { get; set; }
         public static Action SavePartnerCoopLoadout { get; set; }
         public static Func<int> GetCoopWalletCash { get; set; }
+        public static Action<int> RegisterPersonalVehicleHandle { get; set; }
         public static RoleSessionController RoleSession { get; set; }
         public static event Action<bool, bool, bool, int> RoleChanged;
 
@@ -29,7 +32,9 @@ namespace GrandCoopV.Client
             OpenStudio = null;
             CloseStudio = null;
             StopStudio = null;
+            OpenPersonalGarage = null;
             IsLocalFreemodeActive = false;
+            IsInsidePersonalProperty = false;
             HasFreemodeProfile = null;
         }
     }
