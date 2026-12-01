@@ -167,19 +167,11 @@ namespace GrandCoopV.Client
             _remoteBikeSeats.Clear();
             _lastLocalBikeSig = "";
             RemotePedAnimStabilizer.ClearCaches();
+            _meleeSync.Clear();
+            _missionProps?.Clear();
         }
 
-        private ulong GetRageCoopTicked()
-        {
-            if (_mainTickedField == null) return 0UL;
-            try
-            {
-                object val = _mainTickedField.GetValue(null);
-                if (val is ulong) return (ulong)val;
-            }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetRageCoopTicked", coopEx); }
-            return 0UL;
-        }
+        private ulong GetRageCoopTicked() => RageCoopBridge.ReadTicked();
 
         private void ForceSendVehicleFullSyncNow(SyncedVehicle sv)
         {

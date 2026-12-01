@@ -35,6 +35,9 @@ namespace GrandCoopV.Core
         private readonly IServerSessionTransport _transport;
         private readonly ServerSessionSettings _settings;
 
+        private readonly PerSenderRateGate _propHitGate = new PerSenderRateGate();
+        private readonly Func<long> _clockMs;
+
         private object[] _lastHostState;
         private object[] _lastWorldState;
         private object[] _lastHostOutfit;
@@ -42,11 +45,13 @@ namespace GrandCoopV.Core
         public ServerSessionRouter(
             IServerSessionTransport transport,
             ServerSessionSettings settings,
-            SessionMembership membership = null)
+            SessionMembership membership = null,
+            Func<long> clockMs = null)
         {
             _transport = transport ?? throw new ArgumentNullException(nameof(transport));
             _settings = settings ?? new ServerSessionSettings();
             _membership = membership ?? new SessionMembership();
+            _clockMs = clockMs ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() * 1000L / System.Diagnostics.Stopwatch.Frequency);
         }
 
         public SessionMembership Membership => _membership;
@@ -289,6 +294,25 @@ namespace GrandCoopV.Core
             SafeArgs.TryGetInt(args, 2, out int heavy, 0, 1);
             var stamped = new MeleeSwingMessage(senderId, anim, heavy != 0);
             BroadcastToOthers(senderId, CoopEvents.MeleeSwing, stamped.Encode());
+        }
+
+        // Host -> Partners: re-encoded (sanitised, bounded) mission prop snapshot.
+        public void HandleMissionPropSync(int senderId, object[] args)
+        {
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId)) return;
+            if (!MissionPropSnapshotCodec.TryDecode(args, out List<MissionPropEntry> entries)) return;
+            List<int> partners = GetPartnerIds();
+            if (partners.Count > 0) _transport.SendToClients(partners, CoopEvents.MissionPropSync, MissionPropSnapshotCodec.Encode(entries));
+        }
+
+        // Partner -> Host only: membership-checked and rate-limited, stamped with the authoritative sender.
+        public void HandleMissionPropHit(int senderId, object[] args)
+        {
+            if (!IsPeerAccepted(senderId) || IsHost(senderId)) return;
+            if (!MissionPropHitMessage.TryDecodeFromClient(args, senderId, out MissionPropHitMessage msg)) return;
+            if (!_propHitGate.TryAcquire(senderId, _clockMs(), MissionPropSyncCore.HitIntervalMs / 2)) return;
+            long? hostId = CurrentHostId;
+            if (hostId.HasValue) _transport.SendToClient(unchecked((int)hostId.Value), CoopEvents.MissionPropHit, msg.Encode());
         }
 
         public void HandleVehDamage(int senderId, string senderName, object[] args)

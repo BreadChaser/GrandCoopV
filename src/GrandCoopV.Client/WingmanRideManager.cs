@@ -343,6 +343,15 @@ namespace GrandCoopV.Client
             FlushWaitingWingmanSyncs(now);
         }
 
+        private bool IsSpawnedWingmanVehicle(int handle)
+        {
+            foreach (Vehicle v in _activeWingmanVehsByPlayer.Values)
+            {
+                if (v != null && v.Handle == handle) return true;
+            }
+            return false;
+        }
+
         private void CleanupPreviousWingmanVehicle(int requesterId)
         {
             Vehicle prevVeh;

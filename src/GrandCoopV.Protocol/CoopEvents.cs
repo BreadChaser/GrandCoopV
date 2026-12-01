@@ -27,5 +27,7 @@ namespace GrandCoopV.Protocol
         public const int GarageSave = 0x53430018;
         public const int GarageReq = 0x53430019;
         public const int GarageLoad = 0x5343001A;
+        public const int MissionPropSync = 0x5343001B;
+        public const int MissionPropHit = 0x5343001C;
     }
 }

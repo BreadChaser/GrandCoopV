@@ -27,8 +27,9 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | Path | Owns |
 |---|---|
 | `Version.props` & `build/GenerateCoopVersion.targets` | Single source of truth for version, DLL suffix, and protocol version |
-| `src/GrandCoopV.Protocol/CoopEvents.cs` | Custom event IDs (`0x53430001..0x53430017`) |
-| `src/GrandCoopV.Protocol/Messages.cs` | Typed message records with `TryDecode`/`Encode` and authoritative sender stamping (`HostStateMessage`, `RoleAssignMessage`, `ClientHelloMessage`, `OutfitSyncMessage`, `VehDamageMessage`, `FlashlightSyncMessage`, `WorldStateMessage`, `DialogueStartMessage`, `CutsceneStartMessage`, `CutsceneStopMessage`, `MeleeSwingMessage`, `BuddyWantedMessage`, `CharSyncMessage`) |
+| `src/GrandCoopV.Protocol/CoopEvents.cs` | Custom event IDs (`0x53430001..0x5343001C`, incl. `MissionPropSync` / `MissionPropHit`) |
+| `src/GrandCoopV.Protocol/Messages.cs` | Typed message records with `TryDecode`/`Encode` and authoritative sender stamping (`HostStateMessage`, `RoleAssignMessage`, `ClientHelloMessage`, `OutfitSyncMessage`, `VehDamageMessage`, `FlashlightSyncMessage`, `WorldStateMessage`, `DialogueStartMessage`, `CutsceneStartMessage`, `CutsceneStopMessage`, `MeleeSwingMessage` (`dict|clip` anim, bare clip = unarmed dict), `BuddyWantedMessage`, `CharSyncMessage`) |
+| `src/GrandCoopV.Protocol/MissionPropMessages.cs` | Bounded Mission Prop Sync wire codec (`MissionPropSnapshotCodec`, max 32 props) and `MissionPropHitMessage` |
 | `src/GrandCoopV.Protocol/SafeArgs.cs` | Bounds-checked, non-throwing network payload readers |
 | `src/GrandCoopV.Protocol/CommandPermissions.cs` | Server-side command authorization matrix and sender-ID stamping rules |
 | `src/GrandCoopV.Core/ServerSessionRouter.cs` | Pure, testable server session router (HELLO gating, host election, wallet ledger, sender stamping, protocol check, command routing) |
@@ -44,7 +45,11 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Core/HashHelper.cs` | Unified SHA-256 hex helper |
 | `src/GrandCoopV.Core/DuplicateVehiclePolicy.cs` | Pure duplicate-vehicle and post-cutscene clone purge decisions |
 | `src/GrandCoopV.Core/VehiclePhysicsPolicy.cs` | Pure remote-vehicle vertical launch / velocity-divergence clamping and remote `VehDamage` ownership guard |
-| `src/GrandCoopV.Core/PedLocomotionPolicy.cs` | Pure remote-ped move-blend ratio, linear lag damping, and cover-position anchor policy |
+| `src/GrandCoopV.Core/PedLocomotionPolicy.cs` | Pure remote-ped move-blend ratio, linear lag damping, cover-position anchor policy, and the RAGECOOP `WalkTo()` bypass decision (`CanBypassWalkTo`, `ComputeLastUpdated`, heading lerp, move-task reissue rule) |
+| `src/GrandCoopV.Core/MissionPropSyncCore.cs` | Pure Mission Prop Sync policy: nearest-32 selection, change/heartbeat/clear send rule, Host hit-replay bullet plan |
+| `src/GrandCoopV.Core/MeleeSwingPolicy.cs` | Pure melee animation catalog (unarmed / small / large weapon / pistol / rifle bash dicts) and firearm-safe key fallback |
+| `src/GrandCoopV.Core/DialogueSyncPolicy.cs` | Pure phone-call detection and Host dialogue capture gate (8s per-key dedupe, STOP debounce) |
+| `src/GrandCoopV.Core/PerSenderRateGate.cs` | Bounded per-sender minimum-interval gate for client-originated server events |
 | `src/GrandCoopV.Core/DoorSyncPolicy.cs` | Pure building/garage door ratio release policy and close-range remote melee hit validation |
 | `src/GrandCoopV.Core/WeaponAttachmentCatalog.cs` | Pure GTA V Legacy weapon attachment catalog, slot classification, best-bundle selection, world prop interaction classification, and SHA-256 Partner co-op weapon loadout persistence |
 | `src/GrandCoopV.Core/PersonalGarageCore.cs` | Pure distance-aware `CleanWorldPolicy`, `ApartmentCatalog` (6 properties + 2/6/10-car bays), `PlayerGarageState` serializer, and `PersonalGarageRouter` |
@@ -58,7 +63,7 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Client/RoleSessionController.cs` | Standalone owner of client role state (Host/Partner), Host ID tracking, and HELLO handshake retry cadence |
 | `src/GrandCoopV.Client/PartnerSaveBackend.cs` | GTA V backend for `PartnerSaveGuard` delegating model swaps & snapshots to `PlayerModelService` |
 | `src/GrandCoopV.Client/HotReload.cs` | Dev-only (`#if GRANDCOOP_DEVTOOLS`) transactional reload; excluded from release DLLs |
-| `src/GrandCoopV.Client/` (split modules, all `<=1100` lines, `GrandCoopV.Client`) | `StoryCoopSyncClient`, `ClientTickAndControls`, `CutsceneAndDialogueSync`, `PartnerRespawnAndRegroup`, `HostStateAndBlipSync`, `MissionVehicleGuard`, `RemoteVehicleCollisionShield`, `RemotePedAnimStabilizer`, `RemoteWeaponAttachmentSync`, `CoopMenu`, `CharacterStudio`, `CharacterStudioMenus`, `CharacterPresets`, `CoopShops`, `CoopWorldInteractions`, `PersonalGarageController`, `PersonalVehicleFactory`, `VehicleStabilizer`, `PedSyncEnhancer`, `WingmanRideManager`, `PartnerRadioAndHud`, `OutfitSync`, `DoorSync`, `WorldStateSync` |
+| `src/GrandCoopV.Client/` (split modules, all `<=1100` lines, `GrandCoopV.Client`) | `StoryCoopSyncClient`, `ClientTickAndControls`, `CutsceneAndDialogueSync`, `PartnerRespawnAndRegroup`, `HostStateAndBlipSync`, `MissionVehicleGuard`, `RemoteVehicleCollisionShield`, `RemotePedAnimStabilizer`, `RemoteWeaponAttachmentSync`, `CoopMenu`, `CharacterStudio`, `CharacterStudioMenus`, `CharacterPresets`, `CoopShops`, `CoopWorldInteractions`, `PersonalGarageController`, `PersonalVehicleFactory`, `VehicleStabilizer`, `PedSyncEnhancer`, `WingmanRideManager`, `PartnerRadioAndHud`, `OutfitSync`, `DoorSync`, `WorldStateSync`, `MeleeSwingSync`, `MissionPropSync` |
 | `tools/wire-peers/` | Real-protocol RAGECOOP-V test harness (`suite`, `standby-host`, `choreo`, `physics-fight`, `record`, `replay`) |
 | `tests/GrandCoopV.Tests/` | Unit tests, per-role client→server command contract tests, `CharacterProfileRouter` tests, and 4-client server integration harness |
 

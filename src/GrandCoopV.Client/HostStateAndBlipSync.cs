@@ -796,13 +796,15 @@ namespace GrandCoopV.Client
                 _lastVehHandle = 0;
             }
 
-            if ((DateTime.UtcNow - _lastMissionVehWarn).TotalSeconds >= 8)
+            if (Game.IsMissionActive && (DateTime.UtcNow - _lastMissionVehWarn).TotalSeconds >= 8)
             {
                 Vehicle[] nearbyVehs = World.GetNearbyVehicles(me, 80f);
                 for (int i = 0; i < nearbyVehs.Length; i++)
                 {
                     Vehicle v = nearbyVehs[i];
                     if (v == null || !v.Exists()) continue;
+                    // Only genuine local mission vehicles count: never remote-synced cars, spawned Wingman cars or personal cars.
+                    if (IsRemoteSyncedVehicle(v.Handle) || _buddyProtectedVehHandles.Contains(v.Handle) || IsSpawnedWingmanVehicle(v.Handle)) continue;
                     if (!Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle)) continue;
 
                     Ped driver = v.Driver;
@@ -832,53 +834,9 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead || me.IsInVehicle()) return;
 
-            DateTime now = DateTime.UtcNow;
-            if ((now - _lastMeleeSend).TotalMilliseconds < 320) return;
-
-            const string dict = "melee@unarmed@streamed_core";
-            string detectedAnim = null;
-            bool heavy = false;
-
-            // 1. Check exact GTA V melee punch/kick animation currently playing on local player!
-            for (int i = 0; i < WatchedMeleeAnims.Length; i++)
+            if (_meleeSync.TryDetectLocal(me, DateTime.UtcNow, out string anim, out bool heavy))
             {
-                if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, me.Handle, dict, WatchedMeleeAnims[i], 3))
-                {
-                    detectedAnim = WatchedMeleeAnims[i];
-                    heavy = detectedAnim.Contains("kick") || detectedAnim.Contains("heavy");
-                    break;
-                }
-            }
-
-            // 2. Fallback: melee attack key press detection (R / Q / Left-Click unarmed)
-            if (detectedAnim == null)
-            {
-                bool unarmed = (me.Weapons.Current.Hash == WeaponHash.Unarmed ||
-                                me.Weapons.Current.Group == WeaponGroup.Melee);
-                bool isKickKey = Game.IsControlJustPressed(GTA.Control.MeleeAttackAlternate) ||
-                                 Game.IsControlJustPressed(GTA.Control.MeleeAttackHeavy);
-                bool isPunchKey = Game.IsControlJustPressed(GTA.Control.MeleeAttack1) ||
-                                  Game.IsControlJustPressed(GTA.Control.MeleeAttack2) ||
-                                  Game.IsControlJustPressed(GTA.Control.MeleeAttackLight) ||
-                                  (unarmed && Game.IsControlJustPressed(GTA.Control.Attack));
-
-                if (isKickKey)
-                {
-                    detectedAnim = "kick_close_a";
-                    heavy = true;
-                }
-                else if (isPunchKey)
-                {
-                    _meleeAnimToggle = (_meleeAnimToggle + 1) % 3;
-                    detectedAnim = _meleeAnimToggle == 0 ? "short_0_punch" : (_meleeAnimToggle == 1 ? "heavy_punch_a" : "walking_punch");
-                    heavy = (_meleeAnimToggle == 1);
-                }
-            }
-
-            if (detectedAnim != null)
-            {
-                _lastMeleeSend = now;
-                API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, detectedAnim, heavy ? 1 : 0);
+                API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, anim, heavy ? 1 : 0);
             }
         }
 
@@ -886,18 +844,13 @@ namespace GrandCoopV.Client
         {
             if (!_running || !MeleeSwingMessage.TryDecode(e?.Args, out MeleeSwingMessage msg)) return;
             int senderId = msg.SenderId;
-            string anim = msg.Anim;
             bool heavy = msg.Heavy;
+            bool kick = msg.Clip.Contains("kick");
 
             API.QueueAction(() =>
             {
                 if (!_running) return;
-                _activeRemoteMelees[senderId] = new RemoteMeleeState
-                {
-                    Anim = anim,
-                    Start = DateTime.UtcNow,
-                    DurationMs = anim.Contains("kick") ? 720 : 600
-                };
+                _meleeSync.BeginRemote(senderId, msg);
 
                 Ped remotePed = GetRemotePlayerPed(senderId);
                 if (remotePed == null || !remotePed.Exists() || remotePed.IsInVehicle()) return;
@@ -913,7 +866,7 @@ namespace GrandCoopV.Client
                     if (DoorSyncPolicy.ShouldApplyRemoteMeleeHitToLocalPlayer(!me.IsDead, me.IsInVehicle(), protectedNow, dist, dot))
                     {
                         me.ApplyDamage(heavy ? 18 : 10);
-                        if (heavy && anim.Contains("kick"))
+                        if (heavy && kick)
                         {
                             Function.Call(Hash.SET_PED_TO_RAGDOLL, me.Handle, 600, 600, 0, false, false, false);
                         }
@@ -944,48 +897,6 @@ namespace GrandCoopV.Client
                     }
                 }
             });
-        }
-
-        private void TickRemoteMeleeAnim()
-        {
-            if (_activeRemoteMelees.Count == 0) return;
-
-            const string dict = "melee@unarmed@streamed_core";
-            Function.Call(Hash.REQUEST_ANIM_DICT, dict);
-            if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, dict)) return;
-
-            DateTime now = DateTime.UtcNow;
-            List<int> expired = null;
-
-            foreach (KeyValuePair<int, RemoteMeleeState> kv in _activeRemoteMelees)
-            {
-                RemoteMeleeState st = kv.Value;
-                double elapsedMs = (now - st.Start).TotalMilliseconds;
-                if (elapsedMs >= st.DurationMs)
-                {
-                    if (expired == null) expired = new List<int>();
-                    expired.Add(kv.Key);
-                    continue;
-                }
-
-                Ped remotePed = GetRemotePlayerPed(kv.Key);
-                if (remotePed == null || !remotePed.Exists() || remotePed.IsInVehicle()) continue;
-
-                // Keep playing at exact current phase even when RAGECOOP WalkTo() calls ClearAll() every frame!
-                if (!Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, remotePed.Handle, dict, st.Anim, 3))
-                {
-                    float phase = (float)(elapsedMs / st.DurationMs);
-                    if (phase < 0f) phase = 0f;
-                    if (phase > 0.92f) phase = 0.92f;
-                    int flag = (st.Anim.Contains("kick") || remotePed.Velocity.Length() < 1.8f) ? 0 : 48;
-                    Function.Call(Hash.TASK_PLAY_ANIM, remotePed.Handle, dict, st.Anim, 100.0f, -8.0f, st.DurationMs, flag, phase, false, false, false);
-                }
-            }
-
-            if (expired != null)
-            {
-                for (int i = 0; i < expired.Count; i++) _activeRemoteMelees.Remove(expired[i]);
-            }
         }
     }
 }

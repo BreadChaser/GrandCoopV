@@ -45,6 +45,9 @@ namespace GrandCoopV.Client
 
                 try
                 {
+                    // Floating-weapon fix: remove the standalone weapon prop RageCoop leaves behind on every weapon switch.
+                    if (RemotePedAnimStabilizer.DeleteOrphanedWeaponProp(sp, p)) _stabPedWeaponFixes++;
+
                     uint targetWep = (uint)_spCurWeaponHashProp.GetValue(sp, null);
                     uint curWep = (uint)(int)p.Weapons.Current.Hash;
 
@@ -318,7 +321,10 @@ namespace GrandCoopV.Client
             }
 
             if (p.IsDead || p.IsInVehicle() || syncRagdoll || isParaOrLadder)
+            {
+                RemotePedAnimStabilizer.ReleaseBypass(sp);
                 return;
+            }
 
             bool explicitCover = false;
             bool explicitCoverAim = false;
@@ -331,7 +337,7 @@ namespace GrandCoopV.Client
                 explicitCoverAim = cov.AimingFromCover;
                 explicitCoverHdg = cov.Heading;
             }
-            bool activeMelee = ownerId != 0 && _activeRemoteMelees.ContainsKey(ownerId);
+            bool activeMelee = ownerId != 0 && _meleeSync.IsActive(ownerId);
             RemotePedAnimStabilizer.ApplyOnFoot(sp, p, explicitCover, explicitCoverAim, explicitCoverHdg, activeMelee);
         }
 

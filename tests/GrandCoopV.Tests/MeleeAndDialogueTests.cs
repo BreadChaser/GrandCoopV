@@ -1,0 +1,166 @@
+using GrandCoopV.Core;
+using GrandCoopV.Protocol;
+using Xunit;
+
+namespace GrandCoopV.Tests
+{
+    public sealed class MeleeAndDialogueTests
+    {
+        // ---------------- melee ----------------
+        [Fact]
+        public void MeleeSwing_BareClipDefaultsToUnarmedDict_AndDictClipSplits()
+        {
+            var bare = new MeleeSwingMessage(1, "short_0_punch", false);
+            Assert.Equal(MeleeSwingMessage.DefaultDict, bare.Dict);
+            Assert.Equal("short_0_punch", bare.Clip);
+
+            string enc = MeleeSwingMessage.EncodeAnim(MeleeSwingPolicy.RifleDict, "short_0_punch");
+            Assert.Equal("melee@rifle@streamed_core|short_0_punch", enc);
+            var msg = new MeleeSwingMessage(2, enc, true);
+            Assert.True(MeleeSwingMessage.TryDecode(msg.Encode(), out MeleeSwingMessage dec));
+            Assert.Equal(MeleeSwingPolicy.RifleDict, dec.Dict);
+            Assert.Equal("short_0_punch", dec.Clip);
+
+            // unarmed dict is encoded as the bare clip (backward compatible with older clients)
+            Assert.Equal("heavy_punch_a", MeleeSwingMessage.EncodeAnim(MeleeSwingMessage.DefaultDict, "heavy_punch_a"));
+        }
+
+        [Fact]
+        public void MeleeSwing_MalformedSeparatorsFallBackSafely()
+        {
+            MeleeSwingMessage.SplitAnim("|clip", out string d1, out string c1);
+            Assert.Equal(MeleeSwingMessage.DefaultDict, d1);
+            Assert.Equal("clip", c1);
+            MeleeSwingMessage.SplitAnim("dict|", out string d2, out string c2);
+            Assert.Equal(MeleeSwingMessage.DefaultDict, d2);
+            Assert.Equal("dict", c2);
+            MeleeSwingMessage.SplitAnim(null, out string d3, out string c3);
+            Assert.Equal(MeleeSwingMessage.DefaultDict, d3);
+            Assert.Equal("short_0_punch", c3);
+        }
+
+        [Fact]
+        public void KeyFallback_NeverFiresWithAFirearmInHand()
+        {
+            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.PistolBash, true, true, 0));
+            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.RifleBash, false, true, 1));
+            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.None, true, true, 1));
+            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.RifleBash));
+        }
+
+        [Fact]
+        public void KeyFallback_UnarmedAndMeleeWeaponsStillWork()
+        {
+            Assert.Equal("kick_close_a", MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, true, false, 0).Value.Clip);
+            Assert.Equal("short_0_punch", MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, false, true, 0).Value.Clip);
+            Assert.True(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, false, true, 1).Value.Heavy);
+            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, false, false, 0));
+            MeleeKeyPick? bat = MeleeSwingPolicy.PickKeyFallback(MeleeStyle.LargeWeapon, false, true, 0);
+            Assert.NotNull(bat);
+            Assert.DoesNotContain("punch", bat.Value.Clip);
+        }
+
+        [Fact]
+        public void MeleeCatalog_MapsStylesToTheRealDicts_AndOnlyKnownDictsAreAccepted()
+        {
+            Assert.Equal(MeleeSwingPolicy.UnarmedDict, MeleeSwingPolicy.DictFor(MeleeStyle.Unarmed));
+            Assert.Equal(MeleeSwingPolicy.SmallWeaponDict, MeleeSwingPolicy.DictFor(MeleeStyle.SmallWeapon));
+            Assert.Equal(MeleeSwingPolicy.LargeWeaponDict, MeleeSwingPolicy.DictFor(MeleeStyle.LargeWeapon));
+            Assert.Equal(MeleeSwingPolicy.PistolDict, MeleeSwingPolicy.DictFor(MeleeStyle.PistolBash));
+            Assert.Equal(MeleeSwingPolicy.RifleDict, MeleeSwingPolicy.DictFor(MeleeStyle.RifleBash));
+            Assert.All(new[] { MeleeStyle.Unarmed, MeleeStyle.SmallWeapon, MeleeStyle.LargeWeapon, MeleeStyle.PistolBash, MeleeStyle.RifleBash },
+                s => Assert.NotEmpty(MeleeSwingPolicy.ClipsFor(s)));
+            Assert.True(MeleeSwingPolicy.IsKnownDict("melee@rifle@streamed_core"));
+            Assert.False(MeleeSwingPolicy.IsKnownDict("some@evil@dict"));
+        }
+
+        [Fact]
+        public void RemoteSwing_PlaysOnceWithSoftFlags()
+        {
+            Assert.Equal(0, MeleeSwingPolicy.PlayFlag("kick_close_a", true));
+            Assert.Equal(48, MeleeSwingPolicy.PlayFlag("short_0_punch", true));
+            Assert.Equal(0, MeleeSwingPolicy.PlayFlag("short_0_punch", false));
+            Assert.Equal(720, MeleeSwingPolicy.DurationMs(MeleeSwingPolicy.UnarmedDict, "kick_close_a"));
+            Assert.Equal(600, MeleeSwingPolicy.DurationMs(MeleeSwingPolicy.UnarmedDict, "short_0_punch"));
+        }
+
+        // ---------------- phone calls / dialogue ----------------
+        [Fact]
+        public void DialogueStart_PhoneFlagIsOptionalAndBackwardCompatible()
+        {
+            var normal = new DialogueStartMessage("BLK", "ROOT", "1:voice", "L1|L2");
+            Assert.Equal(4, normal.Encode().Length);
+            Assert.True(DialogueStartMessage.TryDecode(normal.Encode(), out DialogueStartMessage n));
+            Assert.False(n.IsPhoneCall);
+
+            var phone = new DialogueStartMessage("BLK", "CHI2_ONEILPH", "1:voice", "L1", true);
+            object[] enc = phone.Encode();
+            Assert.Equal(5, enc.Length);
+            Assert.True(DialogueStartMessage.TryDecode(enc, out DialogueStartMessage p));
+            Assert.True(p.IsPhoneCall);
+            Assert.Equal("CHI2_ONEILPH", p.RootName);
+
+            // old Host sending exactly 4 args still decodes
+            Assert.True(DialogueStartMessage.TryDecode(new object[] { "B", "R", "S", "L" }, out DialogueStartMessage old));
+            Assert.False(old.IsPhoneCall);
+        }
+
+        [Theory]
+        [InlineData(true, "ANYTHING", true)]
+        [InlineData(false, "CHI2_ONEILPH", true)]
+        [InlineData(false, "FAM1_PHONE", true)]
+        [InlineData(false, "SOL1_CALL", true)]
+        [InlineData(false, "chi2_oneilph", true)]
+        [InlineData(false, "HUNT1_BANTER", false)]
+        [InlineData(false, "", false)]
+        [InlineData(false, null, false)]
+        public void PhoneDetection_UsesHostFlagOrRootNaming(bool hostFlag, string root, bool expected)
+        {
+            Assert.Equal(expected, DialogueSyncPolicy.IsPhoneCall(hostFlag, root));
+        }
+
+        [Fact]
+        public void CaptureGate_RepeatingBanterIsSentOncePerCooldown_AndShortGapsDoNotStop()
+        {
+            var gate = new DialogueCaptureGate();
+            const string key = "HUNT1AU|HUNT1_BANTER";
+
+            Assert.True(gate.OnOngoing(key, 0));
+            Assert.False(gate.OnOngoing(key, 500));
+
+            // a brief gap between lines must not send STOP
+            Assert.False(gate.OnIdle(1000));
+            Assert.False(gate.OnIdle(1400));
+            Assert.False(gate.OnOngoing(key, 1500)); // still same conversation, no restart
+
+            // banter restarts 5 more times inside the 8s window: none goes out again
+            long t = 2000;
+            int sends = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                gate.OnIdle(t);
+                gate.OnIdle(t + DialogueCaptureGate.StopDebounceMs);
+                if (gate.OnOngoing(key, t + 1600)) sends++;
+                t += 1000;
+            }
+            Assert.Equal(0, sends);
+        }
+
+        [Fact]
+        public void CaptureGate_AllowsTheSameKeyAgainAfterCooldown_AndSendsStopAfterRealSilence()
+        {
+            var gate = new DialogueCaptureGate();
+            Assert.True(gate.OnOngoing("A|B", 0));
+            Assert.False(gate.OnIdle(100));
+            Assert.True(gate.OnIdle(100 + DialogueCaptureGate.StopDebounceMs)); // real end -> STOP once
+            Assert.False(gate.OnIdle(99999));
+
+            Assert.False(gate.OnOngoing("A|B", DialogueCaptureGate.RepeatCooldownMs - 1)); // still cooling down
+            Assert.False(gate.OnIdle(DialogueCaptureGate.RepeatCooldownMs));
+            Assert.False(gate.OnIdle(DialogueCaptureGate.RepeatCooldownMs + DialogueCaptureGate.StopDebounceMs)); // suppressed start never sent a STOP
+
+            Assert.True(gate.OnOngoing("A|B", DialogueCaptureGate.RepeatCooldownMs + 5000));
+            Assert.True(gate.OnOngoing("C|D", DialogueCaptureGate.RepeatCooldownMs + 5100)); // different key goes out immediately
+        }
+    }
+}

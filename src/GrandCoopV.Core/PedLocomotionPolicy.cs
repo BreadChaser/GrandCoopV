@@ -57,11 +57,128 @@ namespace GrandCoopV.Core
         }
     }
 
+    // Snapshot of everything that decides whether RAGECOOP's per-tick WalkTo() (ClearAll + restart
+    // of the movement task, which replays the sprint-start lunge 20x/s) can safely be skipped.
+    public readonly struct RemotePedBypassInput
+    {
+        public readonly bool IsReady;
+        public readonly bool HasMainPed;
+        public readonly bool IsDead;
+        public readonly bool InVehicle;
+        public readonly byte SyncSpeed;
+        public readonly bool IsAiming;
+        public readonly bool IsReloading;
+        public readonly bool IsJumping;
+        public readonly bool IsVaulting;
+        public readonly bool IsRagdoll;
+        public readonly bool IsOnLadder;
+        public readonly bool IsParachute;
+        public readonly bool IsOnFire;
+        public readonly bool IsInCoverSync;
+        public readonly bool FullSyncPending;
+        public readonly bool StateInSync;
+
+        public RemotePedBypassInput(
+            bool isReady, bool hasMainPed, bool isDead, bool inVehicle, byte syncSpeed,
+            bool isAiming, bool isReloading, bool isJumping, bool isVaulting, bool isRagdoll,
+            bool isOnLadder, bool isParachute, bool isOnFire, bool isInCoverSync,
+            bool fullSyncPending, bool stateInSync)
+        {
+            IsReady = isReady;
+            HasMainPed = hasMainPed;
+            IsDead = isDead;
+            InVehicle = inVehicle;
+            SyncSpeed = syncSpeed;
+            IsAiming = isAiming;
+            IsReloading = isReloading;
+            IsJumping = isJumping;
+            IsVaulting = isVaulting;
+            IsRagdoll = isRagdoll;
+            IsOnLadder = isOnLadder;
+            IsParachute = isParachute;
+            IsOnFire = isOnFire;
+            IsInCoverSync = isInCoverSync;
+            FullSyncPending = fullSyncPending;
+            StateInSync = stateInSync;
+        }
+    }
+
     // Pure remote-ped locomotion & cover stabilization policy.
     // Counteracts RAGECOOP's quadratic 5*dist^2 velocity shove, hardcoded 1.0f walk blend ratio
     // during run/sprint, and TASK_STAY_IN_COVER position runaway.
     public static class PedLocomotionPolicy
     {
+        // How many RAGECOOP ticks its Update() stays paused while we drive plain on-foot movement ourselves.
+        public const ulong BypassPauseTicks = 2;
+
+        // True only for plain on-foot idle/walk/run/sprint with model, weapon, clothes and health already in sync.
+        // Any special state, pending full sync or mismatch hands the ped back to RAGECOOP untouched.
+        public static bool CanBypassWalkTo(RemotePedBypassInput i)
+        {
+            if (!i.IsReady || !i.HasMainPed || i.IsDead || i.InVehicle) return false;
+            if (i.SyncSpeed > 3) return false;
+            if (i.IsAiming || i.IsReloading || i.IsJumping || i.IsVaulting) return false;
+            if (i.IsRagdoll || i.IsOnLadder || i.IsParachute || i.IsOnFire || i.IsInCoverSync) return false;
+            return !i.FullSyncPending && i.StateInSync;
+        }
+
+        // Next value for SyncedEntity.LastUpdated. While bypassing, keep RAGECOOP's Update() paused.
+        // When handing back after an earlier pause, drop LastUpdated to the last full sync so the next
+        // RAGECOOP Update both runs and processes the pending full-sync (weapon / clothes / health) block.
+        public static ulong ComputeLastUpdated(bool bypass, ulong ticked, ulong lastUpdated, ulong lastFullSynced)
+        {
+            if (bypass) return ticked + BypassPauseTicks;
+            if (lastUpdated > ticked) return Math.Min(lastUpdated, lastFullSynced);
+            return lastUpdated;
+        }
+
+        // RAGECOOP-compatible wrap-around heading lerp (t = 0.5 by default).
+        public static float LerpHeading(float current, float target, float t = 0.5f)
+        {
+            float diff = target - current;
+            while (diff > 180f) diff -= 360f;
+            while (diff < -180f) diff += 360f;
+            float result = current + diff * t;
+            while (result >= 360f) result -= 360f;
+            while (result < 0f) result += 360f;
+            return result;
+        }
+
+        // Re-issue the go-to task only when the ped is not already in the gait, the target moved on
+        // meaningfully, or the ped has almost reached the previous target.
+        public static bool ShouldReissueMoveTask(
+            bool alreadyInGait, bool gaitChanged, bool hasLastTarget, Vec3F lastTarget, Vec3F newTarget, Vec3F currentPos)
+        {
+            if (!hasLastTarget || gaitChanged || !alreadyInGait) return true;
+            if (Horiz(newTarget, lastTarget) > 2.5f) return true;
+            return Horiz(currentPos, lastTarget) < 1.0f;
+        }
+
+        // Bypass-mode motion: Evaluate() plus a gentle clamped catch-up (never RAGECOOP's 5*dist^2 shove)
+        // and a hard snap when the ped is far from the synced position.
+        public static RemotePedLocomotionDecision EvaluateBypass(RemotePedLocomotionInput input)
+        {
+            RemotePedLocomotionDecision d = Evaluate(input);
+            float dx = input.SyncPos.X - input.CurrentPos.X;
+            float dy = input.SyncPos.Y - input.CurrentPos.Y;
+            float horiz = (float)Math.Sqrt((double)dx * dx + (double)dy * dy);
+
+            if (horiz >= 8.0f && horiz < 80.0f)
+                return new RemotePedLocomotionDecision(d.DesiredMoveBlendRatio, true, input.SyncVel, true, false);
+            if (d.OverrideVelocity || input.SyncSpeed == 0 || horiz < 0.9f) return d;
+
+            float allowed = GetAllowedMaxHorizontalSpeed(input.SyncSpeed, HorizLength(input.SyncVel), false);
+            Vec3F catchup = BuildLinearVelocity(input.SyncVel, dx, dy, input.SyncVel.Z, 2.2f, allowed);
+            return new RemotePedLocomotionDecision(d.DesiredMoveBlendRatio, true, catchup, false, false);
+        }
+
+        private static float Horiz(Vec3F a, Vec3F b)
+        {
+            double dx = a.X - b.X;
+            double dy = a.Y - b.Y;
+            return (float)Math.Sqrt(dx * dx + dy * dy);
+        }
+
         public static RemotePedLocomotionDecision Evaluate(RemotePedLocomotionInput input)
         {
             float dx = input.SyncPos.X - input.CurrentPos.X;

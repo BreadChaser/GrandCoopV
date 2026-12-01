@@ -69,6 +69,7 @@ namespace GrandCoopV.Client
         private readonly RemoteWeaponAttachmentSync _weaponCompSync = new RemoteWeaponAttachmentSync();
         private DoorSyncController _doorSync;
         private WorldStateSyncController _worldState;
+        private MissionPropSyncController _missionProps;
         private OutfitSyncController _outfitSync;
         private PartnerRadioHudController _radioHud;
         private HotReloadController _hotReload;
@@ -98,33 +99,15 @@ namespace GrandCoopV.Client
         private DateTime _lastBuddyWantedSent = DateTime.MinValue;
         private DateTime _lastTelemSend = DateTime.MinValue;
         private DateTime _lastFullSyncBoost = DateTime.MinValue;
-        private DateTime _lastMeleeSend = DateTime.MinValue;
-        private int _meleeAnimToggle = 0;
         private int _lastVehHandle = 0;
-
-        // Active remote player melee animation playback (per-player dictionary for unlimited players!)
-        private sealed class RemoteMeleeState
-        {
-            public string Anim;
-            public DateTime Start;
-            public int DurationMs;
-        }
-        private readonly Dictionary<int, RemoteMeleeState> _activeRemoteMelees = new Dictionary<int, RemoteMeleeState>();
-
-        private static readonly string[] WatchedMeleeAnims = new string[]
-        {
-            "kick_close_a", "kick_close_b", "kick_far_a", "vehicle_kick",
-            "heavy_punch_a", "heavy_punch_b", "heavy_punch_c",
-            "short_0_punch", "long_0_punch", "walking_punch", "running_punch"
-        };
+        private readonly MeleeSwingSync _meleeSync = new MeleeSwingSync();
         private int _delPedsCount = 0;
         private int _delVehsCount = 0;
 
         // Host dialogue & cutscene capture state
         private int _dialogueBase = -1;
         private bool _dialogueDiscoveryDone = false;
-        private bool _hostConvActive = false;
-        private string _lastHostConvKey = "";
+        private readonly DialogueCaptureGate _dialogueGate = new DialogueCaptureGate();
         private bool _hostCutsceneActive = false;
         private string _hostCutsceneSentName = "";
         private DateTime _hostCutsceneStartTime = DateTime.MinValue;
@@ -170,6 +153,7 @@ namespace GrandCoopV.Client
         private string _pendingDlgRoot = "";
         private string _pendingDlgSpeakers = "";
         private string _pendingDlgLines = "";
+        private bool _pendingDlgPhone = false;
         private int _pendingDlgSlot = 7;
         private DateTime _pendingDlgRequestedAt = DateTime.MinValue;
 
@@ -205,6 +189,7 @@ namespace GrandCoopV.Client
             _running = true;
             _doorSync = new DoorSyncController(() => _running, () => _isHost, () => _lastSeenHostPos);
             _worldState = new WorldStateSyncController(() => _running, () => _isHost, SendTelemetry);
+            _missionProps = new MissionPropSyncController(() => _running, () => _isHost, GetRemotePlayerPed, SendTelemetry);
             _outfitSync = new OutfitSyncController(
                 () => _running,
                 () => _isHost,
@@ -244,6 +229,8 @@ namespace GrandCoopV.Client
             API.RegisterCustomEventHandler(EVT_VEH_DAMAGE, _worldState.OnVehDamageReceived);
             API.RegisterCustomEventHandler(EVT_OUTFIT_SYNC, _outfitSync.OnOutfitSyncReceived);
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSyncReceived);
+            API.RegisterCustomEventHandler(CoopEvents.MissionPropSync, _missionProps.OnSyncReceived);
+            API.RegisterCustomEventHandler(CoopEvents.MissionPropHit, _missionProps.OnHitReceived);
 #if GRANDCOOP_DEVTOOLS
             API.RegisterCustomEventHandler(EVT_CLIENT_HOTRELOAD, _hotReload.OnClientHotReloadChunk);
 #endif
@@ -619,8 +606,7 @@ namespace GrandCoopV.Client
             // Reset Host broadcast caches so new Host immediately pushes world state & outfit
             _worldState.ResetHostWorldStateScanCache();
             _outfitSync.ResetBroadcastCache();
-            _hostConvActive = false;
-            _lastHostConvKey = "";
+            _dialogueGate.Reset();
             _hostCutsceneActive = false;
             _hostCutsceneSentName = "";
             _lastHostTrackModelHash = 0;
@@ -645,8 +631,7 @@ namespace GrandCoopV.Client
 
             // Clean up any Host-side state (Host -> Buddy swap or initial Buddy)
             RestoreHiddenCutsceneEntities();
-            _hostConvActive = false;
-            _lastHostConvKey = "";
+            _dialogueGate.Reset();
             _hostCutsceneActive = false;
             _hostCutsceneSentName = "";
             _pendingWingmanQueue.Clear();

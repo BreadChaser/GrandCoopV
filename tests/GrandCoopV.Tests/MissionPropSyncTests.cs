@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using GrandCoopV.Core;
+using GrandCoopV.Protocol;
+using Xunit;
+
+namespace GrandCoopV.Tests
+{
+    public sealed class MissionPropSyncTests
+    {
+        private static MissionPropEntry Prop(int id, float x = 10f, float y = 20f, float z = 30f, int hp = 1000, int flags = 3)
+            => new MissionPropEntry(id, 0x1234ABCD, x, y, z, 1.5f, -2.5f, 90f, hp, flags);
+
+        [Fact]
+        public void Codec_RoundTripsEntries_AndEmptyClears()
+        {
+            var entries = new List<MissionPropEntry> { Prop(11), Prop(-12, hp: 50, flags: 1) };
+            Assert.True(MissionPropSnapshotCodec.TryDecode(MissionPropSnapshotCodec.Encode(entries), out List<MissionPropEntry> dec));
+            Assert.Equal(2, dec.Count);
+            Assert.Equal(11, dec[0].Id);
+            Assert.Equal(0x1234ABCD, dec[0].ModelHash);
+            Assert.Equal(10f, dec[0].X, 2);
+            Assert.Equal(-2.5f, dec[0].Ry, 1);
+            Assert.True(dec[0].IsVisible && dec[0].IsStationary);
+            Assert.Equal(-12, dec[1].Id);
+            Assert.Equal(50, dec[1].Health);
+            Assert.False(dec[1].IsVisible);
+
+            Assert.True(MissionPropSnapshotCodec.TryDecode(MissionPropSnapshotCodec.Encode(new List<MissionPropEntry>()), out List<MissionPropEntry> empty));
+            Assert.Empty(empty);
+        }
+
+        [Fact]
+        public void Codec_CapsAt32_AndSkipsMalformedRows()
+        {
+            var many = Enumerable.Range(1, 80).Select(i => Prop(i)).ToList();
+            Assert.True(MissionPropSnapshotCodec.TryDecode(MissionPropSnapshotCodec.Encode(many), out List<MissionPropEntry> dec));
+            Assert.Equal(MissionPropSnapshotCodec.MaxProps, dec.Count);
+
+            string payload = "5,1,1,2,3,0,0,0,10,3;garbage;6,1,NaN,2,3,0,0,0,10,3;0,1,1,2,3,0,0,0,10,3;7,2,4,5,6,0,0,0,20,2";
+            Assert.True(MissionPropSnapshotCodec.TryDecode(new object[] { payload }, out List<MissionPropEntry> partial));
+            Assert.Equal(new[] { 5, 7 }, partial.Select(e => e.Id).ToArray());
+        }
+
+        [Fact]
+        public void Codec_RejectsWrongTypeAndOversizedPayload()
+        {
+            Assert.False(MissionPropSnapshotCodec.TryDecode(new object[] { 42 }, out _));
+            Assert.False(MissionPropSnapshotCodec.TryDecode(null, out _));
+            Assert.False(MissionPropSnapshotCodec.TryDecode(new object[] { new string('1', MissionPropSnapshotCodec.MaxPayloadChars + 1) }, out _));
+        }
+
+        [Fact]
+        public void HitMessage_ClientAndStampedFormsRoundTrip_AndRejectGarbage()
+        {
+            var fromClient = new MissionPropHitMessage(0, 77, unchecked((int)0x83BF0278), 1f, 2f, 3f);
+            Assert.True(MissionPropHitMessage.TryDecodeFromClient(fromClient.EncodeFromClient(), 9, out MissionPropHitMessage m));
+            Assert.Equal(9, m.SenderId);
+            Assert.Equal(77, m.PropId);
+
+            Assert.True(MissionPropHitMessage.TryDecode(m.Encode(), out MissionPropHitMessage stamped));
+            Assert.Equal(9, stamped.SenderId);
+            Assert.Equal(unchecked((int)0x83BF0278), stamped.WeaponHash);
+            Assert.Equal(3f, stamped.Z);
+
+            Assert.False(MissionPropHitMessage.TryDecodeFromClient(new object[] { 0, 1, 1f, 2f, 3f }, 1, out _));
+            Assert.False(MissionPropHitMessage.TryDecodeFromClient(new object[] { 5, 1, float.NaN, 2f, 3f }, 1, out _));
+            Assert.False(MissionPropHitMessage.TryDecodeFromClient(new object[] { 5 }, 1, out _));
+        }
+
+        [Fact]
+        public void TakeNearest_KeepsClosestInOrder()
+        {
+            var items = new List<KeyValuePair<float, MissionPropEntry>>();
+            for (int i = 0; i < 40; i++) items.Add(new KeyValuePair<float, MissionPropEntry>(100f - i, Prop(i + 1)));
+            List<MissionPropEntry> top = MissionPropSyncCore.TakeNearest(items);
+            Assert.Equal(32, top.Count);
+            Assert.Equal(40, top[0].Id);
+            Assert.Equal(9, top[31].Id);
+        }
+
+        [Fact]
+        public void ShouldSend_OnlyOnChangeHeartbeatOrSingleClear()
+        {
+            var a = new List<MissionPropEntry> { Prop(1), Prop(2) };
+            var same = new List<MissionPropEntry> { Prop(1, x: 10.05f), Prop(2) };
+            var moved = new List<MissionPropEntry> { Prop(1, x: 11f), Prop(2) };
+            var hurt = new List<MissionPropEntry> { Prop(1, hp: 10), Prop(2) };
+            var none = new List<MissionPropEntry>();
+
+            Assert.True(MissionPropSyncCore.ShouldSend(none, a, 0));
+            Assert.False(MissionPropSyncCore.ShouldSend(a, same, 400));
+            Assert.True(MissionPropSyncCore.ShouldSend(a, same, MissionPropSyncCore.HeartbeatMs));
+            Assert.True(MissionPropSyncCore.ShouldSend(a, moved, 0));
+            Assert.True(MissionPropSyncCore.ShouldSend(a, hurt, 0));
+            Assert.True(MissionPropSyncCore.ShouldSend(a, new List<MissionPropEntry> { Prop(1) }, 0));
+
+            // mission ended: clear once, then stay quiet
+            Assert.True(MissionPropSyncCore.ShouldSend(a, none, 0));
+            Assert.False(MissionPropSyncCore.ShouldSend(none, none, 99999));
+        }
+
+        [Fact]
+        public void HealthIsOnlyCopiedWhenPositiveAndDifferent()
+        {
+            Assert.True(MissionPropSyncCore.ShouldApplyHealth(500, 1000));
+            Assert.False(MissionPropSyncCore.ShouldApplyHealth(0, 1000));
+            Assert.False(MissionPropSyncCore.ShouldApplyHealth(1000, 1000));
+        }
+
+        [Fact]
+        public void HitShot_StartsOnShooterSide1p5mAwayAndEndsPastTheCentre()
+        {
+            var center = new Vec3F(100f, 200f, 50f);
+            MissionPropShot s = MissionPropSyncCore.PlanHitShot(center, new Vec3F(100f, 180f, 50f), true, new Vec3F(100f, 199f, 50f));
+            Assert.Equal(198.5f, s.Start.Y, 3);
+            Assert.Equal(200.4f, s.End.Y, 3);
+            Assert.Equal(100f, s.Start.X, 3);
+
+            // no shooter ped: direction comes from the reported hit point
+            MissionPropShot h = MissionPropSyncCore.PlanHitShot(center, Vec3F.Zero, false, new Vec3F(98f, 200f, 50f));
+            Assert.Equal(98.5f, h.Start.X, 3);
+            Assert.Equal(100.4f, h.End.X, 3);
+
+            // degenerate input never produces NaN
+            MissionPropShot d = MissionPropSyncCore.PlanHitShot(center, Vec3F.Zero, false, center);
+            Assert.False(float.IsNaN(d.Start.Y) || float.IsNaN(d.End.Y));
+        }
+
+        [Fact]
+        public void HitWeapon_FallsBackToPistolWhenInvalid()
+        {
+            Assert.Equal(MissionPropSyncCore.DefaultHitWeapon, MissionPropSyncCore.ResolveHitWeapon(0, false));
+            int carbine = unchecked((int)0x83BF0278u);
+            Assert.Equal(carbine, MissionPropSyncCore.ResolveHitWeapon(carbine, true));
+        }
+
+        [Fact]
+        public void RateGate_BlocksBurstsPerSenderOnly()
+        {
+            var gate = new PerSenderRateGate();
+            Assert.True(gate.TryAcquire(1, 1000, 100));
+            Assert.False(gate.TryAcquire(1, 1050, 100));
+            Assert.True(gate.TryAcquire(2, 1050, 100));
+            Assert.True(gate.TryAcquire(1, 1100, 100));
+        }
+
+        // ---------------- server relay ----------------
+        private sealed class Transport : IServerSessionTransport
+        {
+            public readonly Dictionary<int, ConnectedPeerInfo> Peers = new Dictionary<int, ConnectedPeerInfo>();
+            public readonly List<(int ClientId, int EventId, object[] Args)> Sent = new List<(int, int, object[])>();
+
+            public List<ConnectedPeerInfo> SnapshotReadyPeers(int? excludeClientId = null)
+                => Peers.Values.Where(p => !excludeClientId.HasValue || p.Id != excludeClientId.Value).OrderBy(p => p.Id).ToList();
+            public void SendToClient(int clientId, int eventId, params object[] args) => Sent.Add((clientId, eventId, args));
+            public void SendToClients(IReadOnlyList<int> ids, int eventId, params object[] args)
+            {
+                foreach (int id in ids) Sent.Add((id, eventId, args));
+            }
+            public void LogInfo(string message) { }
+            public void LogWarning(string message) { }
+        }
+
+        private static (ServerSessionRouter Router, Transport T, Func<long> Clock, Action<long> Advance) NewSession()
+        {
+            long now = 0;
+            var t = new Transport();
+            var router = new ServerSessionRouter(t, new ServerSessionSettings { PreferLocalhostHost = true, AutoAssignFirstHost = true }, null, () => now);
+            for (int id = 1; id <= 3; id++)
+            {
+                t.Peers[id] = new ConnectedPeerInfo { Id = id, Username = "P" + id, IsLocalhost = id == 1 };
+                router.HandleClientHello(t.Peers[id], new ClientHelloMessage(CoopVersion.ProtocolVersion, "H" + id).Encode(), out _);
+            }
+            t.Sent.Clear();
+            return (router, t, () => now, ms => now += ms);
+        }
+
+        [Fact]
+        public void Router_RelaysHostSnapshotsToPartnersOnly_AndDropsNonHostSnapshots()
+        {
+            var (router, t, _, _) = NewSession();
+            Assert.Equal(1, router.CurrentHostId);
+            object[] snap = MissionPropSnapshotCodec.Encode(new List<MissionPropEntry> { Prop(5) });
+
+            router.HandleMissionPropSync(2, snap); // a Partner must not be able to push props at the Host
+            Assert.Empty(t.Sent);
+
+            router.HandleMissionPropSync(99, snap); // unknown / unaccepted peer
+            Assert.Empty(t.Sent);
+
+            router.HandleMissionPropSync(1, snap);
+            Assert.Equal(new[] { 2, 3 }, t.Sent.Where(e => e.EventId == CoopEvents.MissionPropSync).Select(e => e.ClientId).OrderBy(i => i).ToArray());
+            Assert.True(MissionPropSnapshotCodec.TryDecode(t.Sent[0].Args, out List<MissionPropEntry> dec));
+            Assert.Equal(5, dec[0].Id);
+        }
+
+        [Fact]
+        public void Router_ForwardsPartnerHitsToHostOnly_StampedAndRateLimited()
+        {
+            var (router, t, _, advance) = NewSession();
+            object[] hit = new MissionPropHitMessage(0, 55, 0x1B06D571, 1f, 2f, 3f).EncodeFromClient();
+
+            router.HandleMissionPropHit(1, hit); // Host cannot hit itself through the relay
+            router.HandleMissionPropHit(99, hit);
+            Assert.Empty(t.Sent);
+
+            router.HandleMissionPropHit(2, hit);
+            Assert.Single(t.Sent);
+            Assert.Equal(1, t.Sent[0].ClientId);
+            Assert.Equal(CoopEvents.MissionPropHit, t.Sent[0].EventId);
+            Assert.True(MissionPropHitMessage.TryDecode(t.Sent[0].Args, out MissionPropHitMessage m));
+            Assert.Equal(2, m.SenderId);
+            Assert.Equal(55, m.PropId);
+
+            router.HandleMissionPropHit(2, hit); // same instant: rate limited
+            Assert.Single(t.Sent);
+            advance(200);
+            router.HandleMissionPropHit(2, hit);
+            Assert.Equal(2, t.Sent.Count);
+
+            router.HandleMissionPropHit(3, new object[] { "junk" });
+            Assert.Equal(2, t.Sent.Count);
+        }
+    }
+}
