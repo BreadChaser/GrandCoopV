@@ -388,7 +388,6 @@ namespace GrandCoopV.Client
                 string compsCsv = "";
                 try
                 {
-                    Function.Call((Hash)0xCEA66DAD2E2CD39DUL, true); // SET_FLASH_LIGHT_KEEP_ON_WHILE_MOVING
                     int h = me.Handle;
                     curWep = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, h);
                     on = Function.Call<bool>(Hash.IS_FLASH_LIGHT_ON, h);
@@ -474,7 +473,6 @@ namespace GrandCoopV.Client
                 if (curFlash != loadout.FlashlightOn)
                 {
                     Function.Call(Hash.SET_FLASH_LIGHT_ACTIVE_HISTORY, h, loadout.FlashlightOn);
-                    Function.Call((Hash)0x988DB6FE9B3AC000UL, h, loadout.FlashlightOn); // SET_FLASH_LIGHT_ENABLED
                 }
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ApplyRemoteWeaponLoadout", coopEx); }
