@@ -120,5 +120,65 @@ namespace GrandCoopV.Tests
                 new Vec3F(0f, 0f, 30f), new Vec3F(0f, 20f, 30f), new Vec3F(0f, 3.5f, 0f), new Vec3F(0f, 3.5f, 0f));
             Assert.True(PedLocomotionPolicy.EvaluateBypass(far).SnapPositionToSync);
         }
+
+        [Fact]
+        public void EvaluateRagdollSync_EntryTriggersRagdollWithClampedLaunchVelocity()
+        {
+            var d = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: false, inVehicle: false, syncRagdoll: true,
+                localIsRagdoll: false, localIsGettingUp: false, wasSyncRagdoll: false,
+                syncVel: new Vec3F(0f, 80f, 0f));
+
+            Assert.True(d.CanRagdoll);
+            Assert.True(d.ReleaseBypass);
+            Assert.True(d.ClearTasksBeforeRagdoll);
+            Assert.True(d.TriggerRagdoll);
+            Assert.True(d.ApplyLaunchVelocity);
+            Assert.InRange(d.LaunchVelocity.Y, 34.9f, 35.1f);
+            Assert.True(d.SkipNormalLocomotion);
+        }
+
+        [Fact]
+        public void EvaluateRagdollSync_SustainedRagdollDoesNotReClearTasks()
+        {
+            var d = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: false, inVehicle: false, syncRagdoll: true,
+                localIsRagdoll: true, localIsGettingUp: false, wasSyncRagdoll: true,
+                syncVel: new Vec3F(5f, 0f, 0f));
+
+            Assert.True(d.CanRagdoll);
+            Assert.True(d.ReleaseBypass);
+            Assert.False(d.ClearTasksBeforeRagdoll);
+            Assert.False(d.TriggerRagdoll);
+            Assert.False(d.ApplyLaunchVelocity);
+            Assert.True(d.SkipNormalLocomotion);
+        }
+
+        [Fact]
+        public void EvaluateRagdollSync_ExitCancelsRagdollAndRespectsGetUp()
+        {
+            var exit = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: false, inVehicle: false, syncRagdoll: false,
+                localIsRagdoll: true, localIsGettingUp: false, wasSyncRagdoll: true,
+                syncVel: default(Vec3F));
+            Assert.True(exit.CancelLocalRagdoll);
+            Assert.False(exit.CanRagdoll);
+
+            var gettingUp = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: false, inVehicle: false, syncRagdoll: false,
+                localIsRagdoll: false, localIsGettingUp: true, wasSyncRagdoll: false,
+                syncVel: default(Vec3F));
+            Assert.True(gettingUp.CanRagdoll);
+            Assert.True(gettingUp.ReleaseBypass);
+            Assert.True(gettingUp.SkipNormalLocomotion);
+
+            var normal = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: false, inVehicle: false, syncRagdoll: false,
+                localIsRagdoll: false, localIsGettingUp: false, wasSyncRagdoll: false,
+                syncVel: default(Vec3F));
+            Assert.False(normal.CanRagdoll);
+            Assert.False(normal.ReleaseBypass);
+            Assert.False(normal.SkipNormalLocomotion);
+        }
     }
 }

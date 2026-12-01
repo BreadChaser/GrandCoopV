@@ -173,6 +173,84 @@ namespace GrandCoopV.Core
             return new RemotePedLocomotionDecision(d.DesiredMoveBlendRatio, true, catchup, false, false);
         }
 
+        public readonly struct RagdollSyncDecision
+        {
+            public readonly bool CanRagdoll;
+            public readonly bool ReleaseBypass;
+            public readonly bool ClearTasksBeforeRagdoll;
+            public readonly bool TriggerRagdoll;
+            public readonly bool ApplyLaunchVelocity;
+            public readonly Vec3F LaunchVelocity;
+            public readonly bool CancelLocalRagdoll;
+            public readonly bool SkipNormalLocomotion;
+
+            public RagdollSyncDecision(
+                bool canRagdoll, bool releaseBypass, bool clearTasksBeforeRagdoll,
+                bool triggerRagdoll, bool applyLaunchVelocity, Vec3F launchVelocity,
+                bool cancelLocalRagdoll, bool skipNormalLocomotion)
+            {
+                CanRagdoll = canRagdoll;
+                ReleaseBypass = releaseBypass;
+                ClearTasksBeforeRagdoll = clearTasksBeforeRagdoll;
+                TriggerRagdoll = triggerRagdoll;
+                ApplyLaunchVelocity = applyLaunchVelocity;
+                LaunchVelocity = launchVelocity;
+                CancelLocalRagdoll = cancelLocalRagdoll;
+                SkipNormalLocomotion = skipNormalLocomotion;
+            }
+        }
+
+        public const float MaxRagdollLaunchSpeed = 35.0f;
+
+        // Coordinates remote ragdoll entry, initial launch velocity, and smooth get-up handoff.
+        // Without this, SET_PED_CAN_RAGDOLL(false) + WalkTo bypass silently drop RAGECOOP's ragdoll trigger.
+        public static RagdollSyncDecision EvaluateRagdollSync(
+            bool isDead,
+            bool inVehicle,
+            bool syncRagdoll,
+            bool localIsRagdoll,
+            bool localIsGettingUp,
+            bool wasSyncRagdoll,
+            Vec3F syncVel)
+        {
+            bool canRagdoll = isDead || syncRagdoll || localIsGettingUp;
+            bool releaseBypass = isDead || inVehicle || syncRagdoll || localIsGettingUp;
+            bool skipNormal = releaseBypass;
+
+            if (isDead || inVehicle)
+            {
+                return new RagdollSyncDecision(canRagdoll, true, false, false, false, default(Vec3F), false, true);
+            }
+
+            if (syncRagdoll)
+            {
+                bool trigger = !localIsRagdoll;
+                bool entering = trigger && !wasSyncRagdoll;
+                float speed = (float)Math.Sqrt(
+                    (double)syncVel.X * syncVel.X +
+                    (double)syncVel.Y * syncVel.Y +
+                    (double)syncVel.Z * syncVel.Z);
+                bool applyLaunch = entering && speed >= 1.2f;
+                Vec3F launch = default(Vec3F);
+                if (applyLaunch)
+                {
+                    if (speed > MaxRagdollLaunchSpeed)
+                    {
+                        float s = MaxRagdollLaunchSpeed / speed;
+                        launch = new Vec3F(syncVel.X * s, syncVel.Y * s, syncVel.Z * s);
+                    }
+                    else
+                    {
+                        launch = syncVel;
+                    }
+                }
+                return new RagdollSyncDecision(true, true, entering, trigger, applyLaunch, launch, false, true);
+            }
+
+            bool cancelLocal = localIsRagdoll;
+            return new RagdollSyncDecision(canRagdoll, releaseBypass, false, false, false, default(Vec3F), cancelLocal, skipNormal);
+        }
+
         private static float Horiz(Vec3F a, Vec3F b)
         {
             double dx = a.X - b.X;
