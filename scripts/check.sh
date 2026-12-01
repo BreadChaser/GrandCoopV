@@ -23,6 +23,10 @@ if grep -rnE "Convert\.To[A-Za-z0-9_]+\(e\.Args" src/; then
   echo "FAIL: unchecked Convert.To*(e.Args...) found in src/"
   exit 1
 fi
+if grep -rnE "\(Hash\)\s*0x" src/; then
+  echo "FAIL: raw hex (Hash)0x... native cast found in src/ (use verified GTA.Native.Hash enum values)"
+  exit 1
+fi
 if grep -rn "Resources/Server/GrandCoopV/StoryCoopConfig" README.md docs/ tools/; then
   echo "FAIL: stale non-data config path found in docs or setup scripts"
   exit 1

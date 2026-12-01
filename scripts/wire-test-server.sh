@@ -10,6 +10,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SERVER_BIN="${1:?Usage: wire-test-server.sh <path-to-RageCoop.Server> [server-refs-dir] [zip-path]}"
 SERVER_REFS_DIR="${2:-$ROOT_DIR/.ci-refs/server}"
+PROPS_VER="$(sed -n 's:.*<GrandCoopVersion>\(.*\)</GrandCoopVersion>.*:\1:p' "$ROOT_DIR/Version.props" | head -n 1)"
+PROPS_PROTO="$(sed -n 's:.*<GrandCoopProtocolVersion>\(.*\)</GrandCoopProtocolVersion>.*:\1:p' "$ROOT_DIR/Version.props" | head -n 1)"
 PROPS_SUFFIX="$(sed -n 's:.*<GrandCoopDllSuffix>\(.*\)</GrandCoopDllSuffix>.*:\1:p' "$ROOT_DIR/Version.props" | head -n 1)"
 ZIP_PATH="${3:-$ROOT_DIR/dist/GrandCoopV-${PROPS_SUFFIX}.zip}"
 PORT="${WIRE_TEST_PORT:-44998}"
@@ -65,7 +67,7 @@ echo "==> Booting real RageCoop.Server on 127.0.0.1:${PORT}..."
 LOG_FILE="$TMP_DIR/server.log"
 (
   cd "$TMP_DIR"
-  ./RageCoop.Server < /dev/null > "$LOG_FILE" 2>&1
+  exec ./RageCoop.Server < /dev/null > "$LOG_FILE" 2>&1
 ) &
 SRV_PID=$!
 
@@ -127,4 +129,4 @@ grep -q "Ignored profile save from unaccepted peer 'WireOldProto'" "$LOG_FILE"
 grep -q "disconnected." "$LOG_FILE"
 grep -q "Host changed ->" "$LOG_FILE"
 
-echo "REAL-SERVER MULTI-PEER WIRE INTEGRATION TEST PASSED (v1.0.4, proto 54)!"
+echo "REAL-SERVER MULTI-PEER WIRE INTEGRATION TEST PASSED (v${PROPS_VER}, proto ${PROPS_PROTO})!"
