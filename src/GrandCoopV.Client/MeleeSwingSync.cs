@@ -25,8 +25,6 @@ namespace GrandCoopV.Client
 
         private readonly Dictionary<int, RemoteSwing> _active = new Dictionary<int, RemoteSwing>();
         private DateTime _lastSend = DateTime.MinValue;
-        private int _punchToggle;
-        private bool _wasInGunMelee;
 
         public bool IsActive(int playerId) => _active.ContainsKey(playerId);
 
@@ -34,7 +32,6 @@ namespace GrandCoopV.Client
         {
             _active.Clear();
             _lastSend = DateTime.MinValue;
-            _wasInGunMelee = false;
         }
 
         // Returns the "dict|clip" payload for EVT_MELEE_SWING when the local player just swung.
@@ -49,35 +46,6 @@ namespace GrandCoopV.Client
 
             string dict = MeleeSwingPolicy.DictFor(style);
             string clip = FindPlayingClip(me, dict, MeleeSwingPolicy.ClipsFor(style));
-
-            if (style == MeleeStyle.PistolBash || style == MeleeStyle.RifleBash)
-            {
-                // Gun-bash: use the real bash animation (edge of melee combat), never an unarmed punch.
-                bool inMelee = Function.Call<bool>(Hash.IS_PED_IN_MELEE_COMBAT, me.Handle);
-                if (clip == null && inMelee && !_wasInGunMelee) clip = MeleeSwingPolicy.ClipsFor(style)[0];
-                _wasInGunMelee = inMelee;
-            }
-            else
-            {
-                _wasInGunMelee = false;
-            }
-
-            if (clip == null && MeleeSwingPolicy.AllowsKeyFallback(style))
-            {
-                bool kick = Game.IsControlJustPressed(GTA.Control.MeleeAttackAlternate) ||
-                            Game.IsControlJustPressed(GTA.Control.MeleeAttackHeavy);
-                bool punch = Game.IsControlJustPressed(GTA.Control.MeleeAttack1) ||
-                             Game.IsControlJustPressed(GTA.Control.MeleeAttack2) ||
-                             Game.IsControlJustPressed(GTA.Control.MeleeAttackLight) ||
-                             (style == MeleeStyle.Unarmed && Game.IsControlJustPressed(GTA.Control.Attack));
-                if (punch && !kick) _punchToggle = (_punchToggle + 1) % 3;
-                MeleeKeyPick? pick = MeleeSwingPolicy.PickKeyFallback(style, kick, punch, _punchToggle);
-                if (pick.HasValue)
-                {
-                    clip = pick.Value.Clip;
-                    heavy = pick.Value.Heavy;
-                }
-            }
             if (clip == null) return false;
 
             heavy = heavy || MeleeSwingPolicy.IsHeavyClip(clip);

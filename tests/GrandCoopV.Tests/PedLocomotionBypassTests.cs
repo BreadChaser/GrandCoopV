@@ -42,15 +42,16 @@ namespace GrandCoopV.Tests
             Assert.False(PedLocomotionPolicy.CanBypassWalkTo(Plain(para: true)));
             Assert.False(PedLocomotionPolicy.CanBypassWalkTo(Plain(fire: true)));
             Assert.False(PedLocomotionPolicy.CanBypassWalkTo(Plain(cover: true)));
-            Assert.False(PedLocomotionPolicy.CanBypassWalkTo(Plain(fullSyncPending: true)));
+            // Heartbeat full-sync packet with nothing changed stays in bypass; actual state mismatch hands back.
+            Assert.True(PedLocomotionPolicy.CanBypassWalkTo(Plain(fullSyncPending: true, inSync: true)));
             Assert.False(PedLocomotionPolicy.CanBypassWalkTo(Plain(inSync: false)));
         }
 
         [Fact]
         public void LastUpdated_PausesRageCoopWhileBypassing()
         {
-            Assert.Equal(1002UL, PedLocomotionPolicy.ComputeLastUpdated(true, 1000, 1000, 400));
-            Assert.Equal(1002UL, PedLocomotionPolicy.ComputeLastUpdated(true, 1000, 1002, 400));
+            Assert.Equal(1006UL, PedLocomotionPolicy.ComputeLastUpdated(true, 1000, 1000, 400));
+            Assert.Equal(1006UL, PedLocomotionPolicy.ComputeLastUpdated(true, 1000, 1006, 400));
         }
 
         [Fact]

@@ -221,22 +221,29 @@ namespace GrandCoopV.Client
             return 0UL;
         }
 
-        // True when RAGECOOP's own Update() would find nothing to change for this ped:
-        // same model, held weapon, clothes and (player) health. Unknown members count as NOT in sync.
+        // True when model, held weapon and clothes already match (so RAGECOOP's full-sync block has nothing to rebuild).
+        // Health is synced inline during bypass so MaxHealth clamping on freemode peds never breaks animation bypass.
         public static bool IsPedFullStateInSync(SyncedPed sp)
         {
             Ped p = sp?.MainPed;
             if (p == null || !p.Exists()) return false;
-            if (SvModelProp == null || SpHealthProp == null || SpClothesProp == null ||
+            if (SvModelProp == null || SpClothesProp == null ||
                 SpLastClothesField == null || SpCurWeaponHashProp == null)
                 return false;
             try
             {
                 Model model = (Model)SvModelProp.GetValue(sp, null);
                 if (model.Hash != p.Model.Hash) return false;
-                if (p.Health != Convert.ToInt32(SpHealthProp.GetValue(sp, null), CultureInfo.InvariantCulture)) return false;
                 if ((uint)(int)p.Weapons.Current.Hash != Convert.ToUInt32(SpCurWeaponHashProp.GetValue(sp, null), CultureInfo.InvariantCulture)) return false;
-                return ClothesEqual(SpClothesProp.GetValue(sp, null) as byte[], SpLastClothesField.GetValue(sp) as byte[]);
+                if (!ClothesEqual(SpClothesProp.GetValue(sp, null) as byte[], SpLastClothesField.GetValue(sp) as byte[])) return false;
+                if (SpHealthProp != null)
+                {
+                    int hp = Convert.ToInt32(SpHealthProp.GetValue(sp, null), CultureInfo.InvariantCulture);
+                    if (hp <= 0) return false;
+                    int clamped = Math.Min(hp, Math.Max(100, p.MaxHealth));
+                    if (p.Health != clamped) p.Health = clamped;
+                }
+                return true;
             }
             catch (Exception ex)
             {
