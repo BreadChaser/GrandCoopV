@@ -47,6 +47,10 @@ namespace GrandCoopV.Client
         public static PropertyInfo SpIsParaFreeFallProp { get; private set; }
         public static PropertyInfo SpIsParaOpenProp { get; private set; }
         public static PropertyInfo SpIsOnLadderProp { get; private set; }
+        public static PropertyInfo SpHeadingProp { get; private set; }
+        public static PropertyInfo SpIsAimingProp { get; private set; }
+        public static PropertyInfo SpIsReloadingProp { get; private set; }
+        public static PropertyInfo SpIsInCoverProp { get; private set; }
         public static PropertyInfo PlPedIdProp { get; private set; }
 
         private static PropertyInfo _settingsPedLimitProp;
@@ -132,6 +136,10 @@ namespace GrandCoopV.Client
                 SpIsParaFreeFallProp = spType.GetProperty("IsInParachuteFreeFall", instFlags);
                 SpIsParaOpenProp = spType.GetProperty("IsParachuteOpen", instFlags);
                 SpIsOnLadderProp = spType.GetProperty("IsOnLadder", instFlags);
+                SpHeadingProp = spType.GetProperty("Heading", instFlags);
+                SpIsAimingProp = spType.GetProperty("IsAiming", instFlags);
+                SpIsReloadingProp = spType.GetProperty("IsReloading", instFlags);
+                SpIsInCoverProp = spType.GetProperty("IsInCover", instFlags);
                 _syncedPedDisplayNameTagProp = spType.GetProperty("DisplayNameTag", instFlags);
                 _syncedPedShowNameTagField = spType.GetField("_showNametag", instFlags);
 

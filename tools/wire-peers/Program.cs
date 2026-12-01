@@ -162,7 +162,8 @@ namespace GrandCoopV.WireTest
             int vehId = 0,
             sbyte seat = -1,
             Vec3 velocity = default,
-            ushort extraFlags = 0)
+            ushort extraFlags = 0,
+            Vec3 aimCoords = default)
         {
             if (_conn == null || _peer == null || !Connected) return;
             var m = _peer.CreateMessage();
@@ -181,6 +182,10 @@ namespace GrandCoopV.WireTest
             m.Write(pos.X); m.Write(pos.Y); m.Write(pos.Z);
             m.Write(0f); m.Write(0f); m.Write(heading);
             m.Write(velocity.X); m.Write(velocity.Y); m.Write(velocity.Z);
+            if ((flags & 0x0001) != 0) // PedDataFlags.IsAiming
+            {
+                m.Write(aimCoords.X); m.Write(aimCoords.Y); m.Write(aimCoords.Z);
+            }
             m.Write(heading);
             if (full)
             {
@@ -537,6 +542,7 @@ namespace GrandCoopV.WireTest
                 Console.WriteLine("  GrandCoopV.WireTest standby-host <host> <port> <durationSec> <money> [password]");
                 Console.WriteLine("  GrandCoopV.WireTest choreo <host> <port> [partner|host] [durationSec] [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest physics-fight <host> <port> [zOffset] [password]");
+                Console.WriteLine("  GrandCoopV.WireTest anim-stress <host> <port> [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest record <host> <port> <tape.jsonl> [durationSec] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest replay <host> <port> <tape.jsonl> [password]");
                 return 1;
@@ -571,6 +577,12 @@ namespace GrandCoopV.WireTest
                 float zOffset = args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : -0.9f;
                 string pass = args.Length > 4 ? args[4] : string.Empty;
                 return ChoreoAndReplay.RunPhysicsFight(host, port, zOffset, pass);
+            }
+            if (mode == "anim-stress")
+            {
+                float zOffset = args.Length > 3 ? float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : -0.9f;
+                string pass = args.Length > 4 ? args[4] : string.Empty;
+                return ChoreoAndReplay.RunAnimStress(host, port, zOffset, pass);
             }
             if (mode == "record")
             {
