@@ -13,6 +13,7 @@ namespace GrandCoopV.Client
         private const double PurchasePruneIntervalSeconds = 1.0;
         private const double RestoreRetryIntervalSeconds = 2.0;
         private const double BaselineHeartbeatIntervalSeconds = 60.0;
+        private const double LoadoutAutoSaveIntervalSeconds = 30.0;
 
         private readonly PartnerSaveGuard _saveGuard;
         private readonly IPartnerSaveBackend _backend;
@@ -22,6 +23,7 @@ namespace GrandCoopV.Client
         private DateTime _lastPurchasePruneAt = DateTime.MinValue;
         private DateTime _lastRestoreRetryAt = DateTime.MinValue;
         private DateTime _lastHeartbeatAt = DateTime.MinValue;
+        private DateTime _lastLoadoutSaveAt = DateTime.MinValue;
 
         public PartnerSessionController()
             : this(new GtaPartnerSaveBackend(), BuildPartnerBaselinePath())
@@ -57,7 +59,8 @@ namespace GrandCoopV.Client
         {
             _saveGuard.EnterPartnerSession(_backend, nowUtc);
             _lastHeartbeatAt = nowUtc;
-            RestoreSavedCoopLoadout();
+            _lastLoadoutSaveAt = nowUtc;
+            ApplyIsolatedPartnerCoopLoadout();
         }
 
         public void ExitPartnerSession(bool skipRestore)
@@ -71,6 +74,26 @@ namespace GrandCoopV.Client
             {
                 CoopLog.Warning("ExitPartnerSession: " + failNotice);
                 Notification.PostTicker("~r~Grand Coop V:~w~ " + failNotice, false);
+            }
+        }
+
+        public void ResetCoopLoadoutToStarter()
+        {
+            if (!_saveGuard.IsPartnerActive) return;
+            try
+            {
+                GTA.Ped me = GTA.Game.Player.Character;
+                if (me == null || !me.Exists()) return;
+                GTA.Native.Function.Call(GTA.Native.Hash.REMOVE_ALL_PED_WEAPONS, me.Handle, true);
+                System.Collections.Generic.List<SavedWeaponEntry> starter = PartnerLoadoutPersistence.CreateDefaultStarterLoadout();
+                PlayerModelService.GiveWeaponsToPed(me, starter, PartnerLoadoutPersistence.StarterPistolHash);
+                string path = BuildPartnerLoadoutPath();
+                if (!string.IsNullOrWhiteSpace(path)) PartnerLoadoutPersistence.SaveToFile(path, starter);
+                Notification.PostTicker("~g~Grand Coop V:~w~ Reset your co-op weapons to starter kit (Pistol & Knife).", false);
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("PartnerSessionController.ResetCoopLoadoutToStarter", ex);
             }
         }
 
@@ -95,23 +118,38 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void RestoreSavedCoopLoadout()
+        private void ApplyIsolatedPartnerCoopLoadout()
         {
             try
             {
-                string path = BuildPartnerLoadoutPath();
-                if (string.IsNullOrWhiteSpace(path)) return;
-                System.Collections.Generic.List<SavedWeaponEntry> saved = PartnerLoadoutPersistence.LoadFromFile(path);
-                if (saved == null || saved.Count == 0) return;
                 GTA.Ped me = GTA.Game.Player.Character;
                 if (me == null || !me.Exists()) return;
-                uint curSel = GTA.Native.Function.Call<uint>(GTA.Native.Hash.GET_SELECTED_PED_WEAPON, me.Handle);
-                PlayerModelService.GiveWeaponsToPed(me, saved, curSel);
-                CoopLog.Info("Restored Partner co-op loadout (" + saved.Count + " weapons with attachments)");
+
+                string path = BuildPartnerLoadoutPath();
+                System.Collections.Generic.List<SavedWeaponEntry> saved = !string.IsNullOrWhiteSpace(path)
+                    ? PartnerLoadoutPersistence.LoadFromFile(path)
+                    : null;
+
+                // Strip single-player save weapons so Partners always have a separate co-op weapon inventory.
+                GTA.Native.Function.Call(GTA.Native.Hash.REMOVE_ALL_PED_WEAPONS, me.Handle, true);
+
+                if (saved != null && saved.Count > 0)
+                {
+                    uint firstHash = saved[0].WeaponHash;
+                    PlayerModelService.GiveWeaponsToPed(me, saved, firstHash);
+                    CoopLog.Info("Loaded isolated Partner co-op loadout (" + saved.Count + " weapons)");
+                }
+                else
+                {
+                    System.Collections.Generic.List<SavedWeaponEntry> starter = PartnerLoadoutPersistence.CreateDefaultStarterLoadout();
+                    PlayerModelService.GiveWeaponsToPed(me, starter, PartnerLoadoutPersistence.StarterPistolHash);
+                    if (!string.IsNullOrWhiteSpace(path)) PartnerLoadoutPersistence.SaveToFile(path, starter);
+                    CoopLog.Info("Initialized fresh isolated Partner co-op starter loadout (Pistol & Knife)");
+                }
             }
             catch (Exception ex)
             {
-                CoopLog.WarnThrottled("PartnerSessionController.RestoreSavedCoopLoadout", ex);
+                CoopLog.WarnThrottled("PartnerSessionController.ApplyIsolatedPartnerCoopLoadout", ex);
             }
         }
 
@@ -121,6 +159,12 @@ namespace GrandCoopV.Client
             {
                 _lastPurchasePruneAt = nowUtc;
                 _pendingPurchases.PruneExpired(nowUtc);
+            }
+
+            if (_saveGuard.IsPartnerActive && (nowUtc - _lastLoadoutSaveAt).TotalSeconds >= LoadoutAutoSaveIntervalSeconds)
+            {
+                _lastLoadoutSaveAt = nowUtc;
+                SaveCoopLoadout();
             }
 
             if (_saveGuard.IsPartnerActive && (nowUtc - _lastHeartbeatAt).TotalSeconds >= BaselineHeartbeatIntervalSeconds)

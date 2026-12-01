@@ -26,8 +26,6 @@ namespace GrandCoopV.Client
             if (!_running || !HostStateMessage.TryDecode(e?.Args, out HostStateMessage msg)) return;
             int hostWanted = msg.Wanted;
             int hostMoney = msg.Money;
-            int hostWeapon = msg.WeaponHash;
-            int hostAmmo = msg.Ammo;
             bool hasObj = msg.HasObjective;
             float ox = msg.ObjX;
             float oy = msg.ObjY;
@@ -114,10 +112,8 @@ namespace GrandCoopV.Client
                     _lastAppliedHostArmor = hostArmor;
                 }
 
-                // 4. Sync Weapons + Ammo through the single PartnerSessionController owner
-                uint hostWepUint = unchecked((uint)hostWeapon);
-                _partnerSession.GrantSessionWeapon(hostWepUint, hostAmmo);
-                _weaponCompSync.ApplyHostAttachmentsToPartnerWeapon(me, hostWepUint);
+                // 4. Keep mission interiors uncapped & pinned around Host so Partners never fall through floors
+                _worldState.EnsurePartnerInteriorLoaded(_lastSeenHostPos, me, GetHostRemotePed());
 
                 // 5. Cutscene protection fallback (when buddy isn't already playing the synced cutscene)
                 if (hostCutscene)
@@ -423,6 +419,7 @@ namespace GrandCoopV.Client
 
         private void RunPartnerPeriodicCleanWorld(Ped me, HashSet<int> remotePlayerHandles)
         {
+            _worldState.EnsurePartnerInteriorLoaded(_lastSeenHostPos, me, GetHostRemotePed());
             bool buddyInCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) || _buddyPlayingCutscene;
             TrackHostOriginatedVehicles();
 

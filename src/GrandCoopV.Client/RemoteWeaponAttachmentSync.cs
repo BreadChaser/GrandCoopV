@@ -65,16 +65,6 @@ namespace GrandCoopV.Client
                 TintIndex = Math.Max(0, Math.Min(31, tintIndex)),
                 Components = comps
             };
-
-            if (!localIsHost && senderId == currentHostId && weaponHash != 0 && weaponHash != 0xA2719263u && comps.Count > 0)
-            {
-                _hostWeaponComps[weaponHash] = comps;
-                Ped me = Game.Player.Character;
-                if (me != null && me.Exists())
-                {
-                    ApplyHostAttachmentsToPartnerWeapon(me, weaponHash);
-                }
-            }
         }
 
         public void ApplyHostAttachmentsToPartnerWeapon(Ped me, uint weaponHash)

@@ -720,24 +720,6 @@ namespace GrandCoopV.Client
             catch (Exception ex) { CoopLog.WarnThrottled("PedSync.SaveAllowSnapshots", ex); }
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SnapRect { public int Left, Top, Right, Bottom; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SnapPoint { public int X, Y; }
-
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll")]
-        private static extern bool GetClientRect(IntPtr hWnd, out SnapRect lpRect);
-
-        [DllImport("user32.dll")]
-        private static extern bool ClientToScreen(IntPtr hWnd, ref SnapPoint lpPoint);
-
         private void RequestSyncedDebugSnapshotPair()
         {
             if (!_running || !API.IsOnServer) return;
@@ -841,132 +823,27 @@ namespace GrandCoopV.Client
             return sb.ToString();
         }
 
-        private static ImageCodecInfo GetJpegEncoder()
+        private void SubmitUserBugReport(string message)
         {
-            ImageCodecInfo[] codecs = ImageCodecInfo.GetImageEncoders();
-            for (int i = 0; i < codecs.Length; i++)
-            {
-                if (codecs[i].FormatID == ImageFormat.Jpeg.Guid) return codecs[i];
-            }
-            return null;
+            if (!_running || !API.IsOnServer || string.IsNullOrWhiteSpace(message)) return;
+            string tag = "report_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            SendDiag("BUG_REPORT", "msg=" + message, 0.1);
+            CaptureAndUploadGtaWindowSnapshot(tag, message);
+            Notification.PostTicker("~g~Bug Report Sent:~w~ " + message + " (+ screenshot)", false);
         }
 
-        private void CaptureAndUploadGtaWindowSnapshot(string tag)
+        private void CaptureAndUploadGtaWindowSnapshot(string tag, string userMessage = null)
         {
             DateTime now = DateTime.UtcNow;
             if ((now - _lastSnapshotAt).TotalSeconds < 1.5) return;
             _lastSnapshotAt = now;
 
-            string stateText = BuildSyncStateSnapshotDump(tag);
-            Notification.PostTicker("~b~Sync Snapshot:~w~ Capturing GTA V frame & sync state...", false);
-
-            Bitmap captured = null;
-            try
+            string stateText = (string.IsNullOrWhiteSpace(userMessage) ? "" : ("user_message=" + userMessage + "\n")) + BuildSyncStateSnapshotDump(tag);
+            if (string.IsNullOrWhiteSpace(userMessage))
             {
-                IntPtr hwnd = FindWindow("grcWindow", null);
-                IntPtr fg = GetForegroundWindow();
-                if (hwnd != IntPtr.Zero && hwnd == fg)
-                {
-                    SnapRect rc;
-                    SnapPoint pt = new SnapPoint { X = 0, Y = 0 };
-                    if (GetClientRect(hwnd, out rc) && ClientToScreen(hwnd, ref pt))
-                    {
-                        int w = rc.Right - rc.Left;
-                        int h = rc.Bottom - rc.Top;
-                        if (w >= 320 && h >= 200 && w <= 7680 && h <= 4320)
-                        {
-                            captured = new Bitmap(w, h, PixelFormat.Format24bppRgb);
-                            using (Graphics g = Graphics.FromImage(captured))
-                            {
-                                g.CopyFromScreen(pt.X, pt.Y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
-                            }
-                        }
-                    }
-                }
-                else
-                {
-                    stateText += "note=gtav_window_not_focused\n";
-                }
+                Notification.PostTicker("~b~Sync Snapshot:~w~ Capturing GTA V frame & sync state...", false);
             }
-            catch (Exception ex)
-            {
-                stateText += "note=capture_err_" + ex.GetType().Name + "\n";
-                if (captured != null) { try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CaptureAndUploadGtaWindowSnapshot.DisposeOnError", coopEx); } captured = null; }
-            }
-
-            // Encode downscaled JPEG & upload on background thread so GTA V never drops a frame!
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                try
-                {
-                    if (captured == null)
-                    {
-                        API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, 0, 0, "", stateText, false);
-                        return;
-                    }
-
-                    byte[] jpegBytes = null;
-                    try
-                    {
-                        const int maxW = 640;
-                        int tw = captured.Width > maxW ? maxW : captured.Width;
-                        int th = Math.Max(180, (int)Math.Round(captured.Height * ((double)tw / captured.Width)));
-                        using (Bitmap scaled = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
-                        {
-                            using (Graphics g = Graphics.FromImage(scaled))
-                            {
-                                g.InterpolationMode = InterpolationMode.Bilinear;
-                                g.DrawImage(captured, 0, 0, tw, th);
-                            }
-                            using (MemoryStream ms = new MemoryStream())
-                            {
-                                ImageCodecInfo enc = GetJpegEncoder();
-                                if (enc != null)
-                                {
-                                    using (EncoderParameters ep = new EncoderParameters(1))
-                                    {
-                                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
-                                        scaled.Save(ms, enc, ep);
-                                    }
-                                }
-                                else
-                                {
-                                    scaled.Save(ms, ImageFormat.Jpeg);
-                                }
-                                jpegBytes = ms.ToArray();
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        try { captured.Dispose(); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.CaptureAndUploadGtaWindowSnapshot.DisposeFinally", coopEx); }
-                    }
-
-                    if (jpegBytes == null || jpegBytes.Length == 0)
-                    {
-                        API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, 0, 0, "", stateText, false);
-                        return;
-                    }
-
-                    // Send gently paced 8 KB chunks over EVT_SNAPSHOT_CHUNK ONLY so Lidgren UDP never stalls/disconnects!
-                    string b64 = Convert.ToBase64String(jpegBytes);
-                    const int chunkChars = 8000;
-                    int totalChunks = (b64.Length + chunkChars - 1) / chunkChars;
-                    for (int idx = 0; idx < totalChunks; idx++)
-                    {
-                        if (!_running || !API.IsOnServer) break;
-                        int off = idx * chunkChars;
-                        int len = Math.Min(chunkChars, b64.Length - off);
-                        string part = b64.Substring(off, len);
-                        API.SendCustomEvent(EVT_SNAPSHOT_CHUNK, tag, idx, totalChunks, part, idx == 0 ? stateText : "", true);
-                        if (totalChunks > 1) Thread.Sleep(85);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    API.Logger?.Warning("[GrandCoopV] Snapshot upload failed: " + ex.Message);
-                }
-            });
+            BugReportController.CaptureAndUploadWindow(tag, stateText, EVT_SNAPSHOT_CHUNK, () => _running);
         }
 #endif
     }
