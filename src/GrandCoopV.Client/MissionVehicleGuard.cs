@@ -95,6 +95,7 @@ namespace GrandCoopV.Client
         {
             Vehicle myVeh = me.IsInVehicle() ? me.CurrentVehicle : null;
             int myVehHandle = (myVeh != null && myVeh.Exists()) ? myVeh.Handle : 0;
+            int myLastVehHandle = (me.LastVehicle != null && me.LastVehicle.Exists()) ? me.LastVehicle.Handle : 0;
             List<Vehicle> hostMissionVehs = new List<Vehicle>();
             Vehicle[] allNearby = World.GetNearbyVehicles(me.Position, 160f);
             if (allNearby == null) return hostMissionVehs;
@@ -106,6 +107,7 @@ namespace GrandCoopV.Client
                 if (IsRemoteSyncedVehicle(lv.Handle)) continue;
                 bool localIsMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle) ||
                                       (myVehHandle != 0 && lv.Handle == myVehHandle) ||
+                                      (myLastVehHandle != 0 && lv.Handle == myLastVehHandle) ||
                                       _boostedAllyVehHandles.Contains(lv.Handle);
                 if (localIsMission) hostMissionVehs.Add(lv);
             }

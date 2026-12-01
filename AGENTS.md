@@ -23,7 +23,7 @@ Quick operational reference for building, testing, and contributing to Grand Coo
   ```bash
   bash scripts/smoke-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server"
   ```
-- **Real-server multi-peer wire integration suite (wallet race, mismatch isolation, failover):**
+- **Real-server multi-peer wire integration suite (wallet race, mismatch isolation, failover) & single-client visual/physics harness (`choreo`, `physics-fight`, `record`, `replay`):**
   ```bash
   bash scripts/wire-test-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server" "$PWD/.ci-refs/server"
   ```
