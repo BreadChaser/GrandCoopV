@@ -229,6 +229,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE, p.Handle, 1);
                 Function.Call(Hash.SET_PED_CAN_EVASIVE_DIVE, p.Handle, false);
 
+                RemotePedAnimStabilizer.EnsureRemotePlayerVisible(p, Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) || _buddyPlayingCutscene);
                 RemotePedAnimStabilizer.EnsureRemotePlayerGroupAndPvp(p, _buddyGroup);
                 EnforceRemoteBikeSeatLock(sp, p, ownerId, dv, now);
                 RemotePedAnimStabilizer.ApplyInVehicleAndTransitions(sp, p, ownerId);
@@ -296,14 +297,9 @@ namespace GrandCoopV.Client
                 try { syncRagdoll = (bool)_spIsRagdollProp.GetValue(sp, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.RagdollProp", coopEx); }
             }
 
-            if (!p.IsDead && !syncRagdoll)
+            if (RemotePedAnimStabilizer.HandleRagdollSync(sp, p, syncRagdoll))
             {
-                Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, false);
-                if (p.IsRagdoll) p.CancelRagdoll();
-            }
-            else
-            {
-                Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, true);
+                return;
             }
 
             bool isParaOrLadder = false;
@@ -320,7 +316,7 @@ namespace GrandCoopV.Client
                 try { if ((bool)_spIsOnLadderProp.GetValue(sp, null)) isParaOrLadder = true; } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedOnFootAnim.LadderProp", coopEx); }
             }
 
-            if (p.IsDead || p.IsInVehicle() || syncRagdoll || isParaOrLadder)
+            if (isParaOrLadder)
             {
                 RemotePedAnimStabilizer.ReleaseBypass(sp);
                 return;

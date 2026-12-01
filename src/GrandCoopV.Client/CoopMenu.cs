@@ -27,6 +27,7 @@ namespace GrandCoopV.Client
 
         private NativeItem _hostSwapItem = null;
         private NativeItem _charStudioItem = null;
+        private NativeItem _tpBuddyItem = null;
         private NativeItem _summonItem = null;
         private NativeItem _healItem = null;
         private NativeItem _clearWantedItem = null;
@@ -93,6 +94,14 @@ namespace GrandCoopV.Client
             itemRide.Activated += (s, e) => RunMenuAction(RequestCoopRideOrJoinHost);
             _mainMenu.Add(itemRide);
 
+            _tpBuddyItem = new NativeItem(
+                "Teleport To Teammate",
+                "Warps you directly to your teammate (or into a free seat in their vehicle).",
+                "F11"
+            );
+            _tpBuddyItem.Activated += (s, e) => RunMenuAction(() => TeleportToBuddy(true));
+            _mainMenu.Add(_tpBuddyItem);
+
             _charStudioItem = new NativeItem(
                 "Character Studio",
                 "Customize your own GTA Online Freemode character & swag (Co-op Partners only; saved per username on the server).",
@@ -141,14 +150,6 @@ namespace GrandCoopV.Client
             _mainMenu.AddSubMenu(_squadMenu, ">>>");
             _mainMenu.AddSubMenu(_recoveryMenu, ">>>");
             _mainMenu.AddSubMenu(_settingsMenu, ">>>");
-
-            NativeItem itemTpHost = new NativeItem(
-                "Teleport To Mission Host",
-                "Warps you directly to the Mission Host (or into any free seat in their vehicle).",
-                "F11"
-            );
-            itemTpHost.Activated += (s, e) => RunMenuAction(() => TeleportToBuddy(true));
-            _squadMenu.Add(itemTpHost);
 
             _summonItem = new NativeItem(
                 "Summon All Players To Me",
@@ -369,6 +370,17 @@ namespace GrandCoopV.Client
                         _hostSwapItem.Title = "Claim Host Role (Use My Save)";
                         _hostSwapItem.Description = "Switches YOU to Mission Host live so everyone plays on your story save!";
                     }
+                }
+
+                if (_tpBuddyItem != null)
+                {
+                    string peerName = RemotePedAnimStabilizer.ResolveDefaultTeleportPeerName(API.Players, API.LocalPlayerID, _isHost, _currentHostPlayerId);
+                    _tpBuddyItem.Title = _isHost
+                        ? (!string.IsNullOrEmpty(peerName) ? ("Teleport To " + peerName) : "Teleport To Teammate")
+                        : (!string.IsNullOrEmpty(peerName) ? ("Teleport To Host (" + peerName + ")") : "Teleport To Mission Host");
+                    _tpBuddyItem.Description = _isHost
+                        ? "Warps you directly to your teammate (or into any free seat in their vehicle)."
+                        : "Warps you directly to the Mission Host (or into any free seat in their vehicle).";
                 }
 
                 if (_summonItem != null)

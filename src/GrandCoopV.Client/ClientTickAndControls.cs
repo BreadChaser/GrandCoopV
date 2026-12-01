@@ -377,6 +377,7 @@ namespace GrandCoopV.Client
 
             Vector3 dest = Vector3.Zero;
             Vehicle buddyVeh = null;
+            string targetName = "buddy";
             bool found = false;
 
             try
@@ -403,6 +404,7 @@ namespace GrandCoopV.Client
 
                     if (chosen != null)
                     {
+                        if (!string.IsNullOrEmpty(chosen.Username)) targetName = chosen.Username;
                         Ped b = GetRemotePlayerPed(chosen.ID);
                         if (b != null && b.Exists())
                         {
@@ -428,7 +430,7 @@ namespace GrandCoopV.Client
 
             if (!found)
             {
-                Notification.PostTicker("~y~Story Co-op:~w~ No connected buddy found.", false);
+                Notification.PostTicker("~y~Story Co-op:~w~ No connected teammate found.", false);
                 return;
             }
 
@@ -439,11 +441,12 @@ namespace GrandCoopV.Client
                 {
                     buddyVeh.LockStatus = VehicleLockStatus.Unlocked;
                     me.SetIntoVehicle(buddyVeh, freeSeat);
-                    Notification.PostTicker("~g~Story Co-op:~w~ Warped into buddy's vehicle!", false);
+                    Notification.PostTicker("~g~Story Co-op:~w~ Warped into " + targetName + "'s vehicle!", false);
                     return;
                 }
             }
 
+            Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
             if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
             {
                 me.CurrentVehicle.Position = dest + new Vector3(0, 0, 1.0f);
@@ -452,7 +455,7 @@ namespace GrandCoopV.Client
             {
                 me.Position = dest;
             }
-            Notification.PostTicker("~g~Story Co-op:~w~ Teleported to buddy!", false);
+            Notification.PostTicker("~g~Story Co-op:~w~ Teleported to " + targetName + "!", false);
         }
     }
 }

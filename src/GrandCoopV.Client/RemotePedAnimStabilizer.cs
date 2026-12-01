@@ -45,10 +45,88 @@ namespace GrandCoopV.Client
             return set;
         }
 
+        public static string ResolveDefaultTeleportPeerName(Dictionary<int, RageCoop.Client.Player> players, int localPlayerId, bool isHost, int hostPlayerId)
+        {
+            if (players == null) return null;
+            int targetId = !isHost ? hostPlayerId : 0;
+            if (targetId != 0 && targetId != localPlayerId && players.TryGetValue(targetId, out RageCoop.Client.Player target) && target != null)
+                return target.Username;
+            foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+            {
+                if (kv.Key != localPlayerId && kv.Value != null && !string.IsNullOrEmpty(kv.Value.Username))
+                    return kv.Value.Username;
+            }
+            return null;
+        }
+
         public static void ClearCaches()
         {
             LastVehHandleByOwner.Clear();
             GaitByPedId.Clear();
+            WasSyncRagdollByPedId.Clear();
+        }
+
+        // Restores visibility/alpha on any remote player ped left hidden after a cutscene or mission transition.
+        public static void EnsureRemotePlayerVisible(Ped p, bool inCutscene)
+        {
+            if (inCutscene || p == null || !p.Exists()) return;
+            if (!p.IsVisible || Function.Call<int>(Hash.GET_ENTITY_ALPHA, p.Handle) < 250)
+            {
+                Function.Call(Hash.RESET_ENTITY_ALPHA, p.Handle);
+                Function.Call(Hash.SET_ENTITY_VISIBLE, p.Handle, true, false);
+                p.IsVisible = true;
+            }
+        }
+
+        private static readonly Dictionary<int, bool> WasSyncRagdollByPedId = new Dictionary<int, bool>();
+
+        // Coordinates remote player ragdoll entry, launch velocity, NaturalMotion handoff, and get-up.
+        // Returns true when normal on-foot locomotion should be skipped for this frame.
+        public static bool HandleRagdollSync(SyncedPed sp, Ped p, bool syncRagdoll)
+        {
+            if (sp == null || p == null || !p.Exists()) return true;
+
+            bool wasSyncRagdoll = false;
+            WasSyncRagdollByPedId.TryGetValue(sp.ID, out wasSyncRagdoll);
+
+            Vector3 syncVel = RageCoopBridge.SvVelProp != null
+                ? ReadVector3Prop(RageCoopBridge.SvVelProp, sp)
+                : Vector3.Zero;
+            var d = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: p.IsDead,
+                inVehicle: p.IsInVehicle(),
+                syncRagdoll: syncRagdoll,
+                localIsRagdoll: p.IsRagdoll,
+                localIsGettingUp: p.IsGettingUp,
+                wasSyncRagdoll: wasSyncRagdoll,
+                syncVel: new Vec3F(syncVel.X, syncVel.Y, syncVel.Z));
+
+            WasSyncRagdollByPedId[sp.ID] = syncRagdoll;
+
+            Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, d.CanRagdoll);
+            if (d.ReleaseBypass) ReleaseBypass(sp);
+            if (d.ClearTasksBeforeRagdoll) p.Task.ClearAllImmediately();
+            if (d.TriggerRagdoll)
+            {
+                Function.Call(Hash.SET_PED_TO_RAGDOLL, p.Handle, 4000, 4000, 0, false, false, false);
+            }
+            if (d.ApplyLaunchVelocity)
+            {
+                p.Velocity = new Vector3(d.LaunchVelocity.X, d.LaunchVelocity.Y, d.LaunchVelocity.Z);
+            }
+            if (d.CancelLocalRagdoll)
+            {
+                p.CancelRagdoll();
+            }
+            if (syncRagdoll && p.IsRagdoll && RageCoopBridge.SvPosProp != null)
+            {
+                Vector3 syncPos = ReadVector3Prop(RageCoopBridge.SvPosProp, sp);
+                if (syncPos.LengthSquared() > 1f && p.Position.DistanceTo(syncPos) > 12f)
+                {
+                    p.PositionNoOffset = syncPos;
+                }
+            }
+            return d.SkipNormalLocomotion;
         }
 
         // Enforces per-frame COOP_BUDDY group membership and friendly-fire flags so:
