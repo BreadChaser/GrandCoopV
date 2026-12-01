@@ -336,7 +336,7 @@ namespace GrandCoopV.Client
                     _wingmanNoColPairs.RemoveAt(i);
                     continue;
                 }
-                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, pair.WingmanVeh.Handle, pair.OtherVeh.Handle, false);
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, pair.WingmanVeh.Handle, pair.OtherVeh.Handle, true);
             }
 
             TrySpawnNextQueuedWingman(now);
@@ -478,7 +478,7 @@ namespace GrandCoopV.Client
 
             if (hostVeh != null && hostVeh.Exists())
             {
-                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, v.Handle, hostVeh.Handle, false);
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, v.Handle, hostVeh.Handle, true);
                 _wingmanNoColPairs.Add(new WingmanNoColPair { WingmanVeh = v, OtherVeh = hostVeh, Until = now.AddSeconds(3.5) });
                 v.Velocity = Vector3.Zero;
             }

@@ -519,6 +519,8 @@ namespace GrandCoopV.Client
                 case "CLEAR_WANTED":
                     Game.Player.WantedLevel = 0;
                     Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
+                    _lastAppliedHostWanted = 0;
+                    _wantedClearSuppressUntil = DateTime.UtcNow.AddSeconds(WantedClearSuppressSeconds);
                     Notification.PostTicker("~g~Grand Coop V:~w~ Wanted level cleared!", false);
                     return true;
                 case "SKIP_CUTSCENE":
@@ -797,15 +799,10 @@ namespace GrandCoopV.Client
         {
             Game.Player.WantedLevel = 0;
             Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
-            if (_isHost)
-            {
-                API.SendCustomEvent(EVT_COOP_CMD, "CLEAR_WANTED");
-                Notification.PostTicker("~g~Grand Coop V:~w~ Cleared police stars for all players!", false);
-            }
-            else
-            {
-                Notification.PostTicker("~g~Grand Coop V:~w~ Cleared your wanted level!", false);
-            }
+            _lastAppliedHostWanted = 0;
+            _wantedClearSuppressUntil = DateTime.UtcNow.AddSeconds(WantedClearSuppressSeconds);
+            API.SendCustomEvent(EVT_COOP_CMD, "CLEAR_WANTED");
+            Notification.PostTicker("~g~Grand Coop V:~w~ Cleared police stars for all players!", false);
         }
 
         private void SkipCutsceneBoth()

@@ -147,7 +147,7 @@ namespace GrandCoopV.Tests
         }
 
         // ---------------- server relay ----------------
-        private sealed class Transport : IServerSessionTransport
+        internal sealed class Transport : IServerSessionTransport
         {
             public readonly Dictionary<int, ConnectedPeerInfo> Peers = new Dictionary<int, ConnectedPeerInfo>();
             public readonly List<(int ClientId, int EventId, object[] Args)> Sent = new List<(int, int, object[])>();
@@ -163,7 +163,7 @@ namespace GrandCoopV.Tests
             public void LogWarning(string message) { }
         }
 
-        private static (ServerSessionRouter Router, Transport T, Func<long> Clock, Action<long> Advance) NewSession()
+        internal static (ServerSessionRouter Router, Transport T, Func<long> Clock, Action<long> Advance) NewSession()
         {
             long now = 0;
             var t = new Transport();

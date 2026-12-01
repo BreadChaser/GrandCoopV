@@ -70,6 +70,7 @@ namespace GrandCoopV.Client
         private DoorSyncController _doorSync;
         private WorldStateSyncController _worldState;
         private MissionPropSyncController _missionProps;
+        private MissionExplosionSyncController _explosions;
         private OutfitSyncController _outfitSync;
         private PartnerRadioHudController _radioHud;
         private HotReloadController _hotReload;
@@ -142,6 +143,8 @@ namespace GrandCoopV.Client
         // Buddy synced state
         private int _lastAppliedHostMoney = -1;
         private int _lastAppliedHostWanted = -1;
+        private const double WantedClearSuppressSeconds = 3.5;
+        private DateTime _wantedClearSuppressUntil = DateTime.MinValue; // ignore stale star echoes after a wanted clear
         private int _lastAppliedHostArmor = -1;
         private bool _protectedForHostCutscene = false;
         private readonly List<Blip> _syncedBlips = new List<Blip>();
@@ -190,6 +193,7 @@ namespace GrandCoopV.Client
             _doorSync = new DoorSyncController(() => _running, () => _isHost, () => _lastSeenHostPos);
             _worldState = new WorldStateSyncController(() => _running, () => _isHost, SendTelemetry);
             _missionProps = new MissionPropSyncController(() => _running, () => _isHost, GetRemotePlayerPed, SendTelemetry);
+            _explosions = new MissionExplosionSyncController(() => _running, () => _isHost, SendTelemetry);
             _outfitSync = new OutfitSyncController(
                 () => _running,
                 () => _isHost,
@@ -231,6 +235,7 @@ namespace GrandCoopV.Client
             API.RegisterCustomEventHandler(EVT_FLASHLIGHT_SYNC, OnFlashlightSyncReceived);
             API.RegisterCustomEventHandler(CoopEvents.MissionPropSync, _missionProps.OnSyncReceived);
             API.RegisterCustomEventHandler(CoopEvents.MissionPropHit, _missionProps.OnHitReceived);
+            API.RegisterCustomEventHandler(CoopEvents.ExplosionSync, _explosions.OnExplosionReceived);
 #if GRANDCOOP_DEVTOOLS
             API.RegisterCustomEventHandler(EVT_CLIENT_HOTRELOAD, _hotReload.OnClientHotReloadChunk);
 #endif

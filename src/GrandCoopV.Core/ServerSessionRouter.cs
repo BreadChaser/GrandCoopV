@@ -36,6 +36,7 @@ namespace GrandCoopV.Core
         private readonly ServerSessionSettings _settings;
 
         private readonly PerSenderRateGate _propHitGate = new PerSenderRateGate();
+        private readonly PerSenderRateGate _explosionGate = new PerSenderRateGate();
         private readonly Func<long> _clockMs;
 
         private object[] _lastHostState;
@@ -313,6 +314,16 @@ namespace GrandCoopV.Core
             if (!_propHitGate.TryAcquire(senderId, _clockMs(), MissionPropSyncCore.HitIntervalMs / 2)) return;
             long? hostId = CurrentHostId;
             if (hostId.HasValue) _transport.SendToClient(unchecked((int)hostId.Value), CoopEvents.MissionPropHit, msg.Encode());
+        }
+
+        // Host -> Partners only: membership-checked, validated, rate-limited relay of a mission explosion or fire.
+        public void HandleExplosionSync(int senderId, object[] args)
+        {
+            if (!IsPeerAccepted(senderId) || !IsHost(senderId)) return;
+            if (!ExplosionSyncMessage.TryDecode(args, out ExplosionSyncMessage msg)) return;
+            if (!_explosionGate.TryAcquire(senderId, _clockMs(), MissionExplosionSyncCore.ServerMinIntervalMs)) return;
+            List<int> partners = GetPartnerIds();
+            if (partners.Count > 0) _transport.SendToClients(partners, CoopEvents.ExplosionSync, msg.Encode());
         }
 
         public void HandleVehDamage(int senderId, string senderName, object[] args)

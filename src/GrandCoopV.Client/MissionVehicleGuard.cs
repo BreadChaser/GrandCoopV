@@ -208,12 +208,16 @@ namespace GrandCoopV.Client
                 float dupRad = Math.Max(rvDup, (lv.IsPlane || lv.IsHelicopter) ? 14.0f : 2.0f);
                 bool sameModel = (rv.Model.Hash == lv.Model.Hash);
 
-                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, false);
-                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, rv.Handle, false);
-                _dupNoColPairsCount++;
-                SendDiag("DUP_NOCOL", string.Format(CultureInfo.InvariantCulture,
-                    "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
-                    sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, peerDrivingOrAtVeh ? 1 : 0, isWingman ? 1 : 0), 5.0);
+                // Friends' vehicles always collide; only an empty overlapping clone is ghosted (this frame only) right before its purge.
+                if (DuplicateVehiclePolicy.ShouldDisableCollisionThisFrame(isWingman, hasRemotePlayer, hasAnyOccupant, sameModel, dist, dupRad))
+                {
+                    Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, lv.Handle, true);
+                    Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, lv.Handle, rv.Handle, true);
+                    _dupNoColPairsCount++;
+                    SendDiag("DUP_NOCOL", string.Format(CultureInfo.InvariantCulture,
+                        "rvId={0} rvM=0x{1:X} lvM=0x{2:X} d={3:F1}m same={4} remPl={5} wing={6}",
+                        sv.ID, rv.Model.Hash, lv.Model.Hash, dist, sameModel ? 1 : 0, peerDrivingOrAtVeh ? 1 : 0, isWingman ? 1 : 0), 5.0);
+                }
 
                 bool shouldPurge = DuplicateVehiclePolicy.ShouldHostPurgeRemoteVehicle(new HostRemoteVehicleCheck
                 {

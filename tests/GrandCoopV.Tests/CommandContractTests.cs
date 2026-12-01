@@ -14,6 +14,7 @@ namespace GrandCoopV.Tests
             HostOnly,
             PartnerOnly,
             BothPeers,
+            BothPeersUnstamped,
             HostDevOnly
         }
 
@@ -23,7 +24,6 @@ namespace GrandCoopV.Tests
                 // Host-only sends
                 ["SUMMON"] = ExpectedSenderRole.HostOnly,
                 ["HEAL"] = ExpectedSenderRole.HostOnly,
-                ["CLEAR_WANTED"] = ExpectedSenderRole.HostOnly,
                 ["SKIP_CUTSCENE"] = ExpectedSenderRole.HostOnly,
                 ["CLEAN_WORLD"] = ExpectedSenderRole.HostOnly,
                 ["MEDIA_SYNC"] = ExpectedSenderRole.HostOnly,
@@ -45,6 +45,9 @@ namespace GrandCoopV.Tests
                 ["RADIO_REQ"] = ExpectedSenderRole.BothPeers,
                 ["TAKE_DRIVER_SEAT"] = ExpectedSenderRole.BothPeers,
                 ["WEP_COMP_SYNC"] = ExpectedSenderRole.BothPeers,
+
+                // Either player may clear the shared wanted level (no sender stamp needed)
+                ["CLEAR_WANTED"] = ExpectedSenderRole.BothPeersUnstamped,
 
                 // DevTools-only Host sends
                 ["CAPTURE_SYNC_SNAP"] = ExpectedSenderRole.HostDevOnly
@@ -112,6 +115,10 @@ namespace GrandCoopV.Tests
                         Assert.Equal(CommandRoute.PeerToOthers, partnerRoute);
                         Assert.True(CommandPermissions.OverwritesSenderIdAtArg1(cmd),
                             $"Peer command '{cmd}' must stamp sender ID at arg 1.");
+                        break;
+                    case ExpectedSenderRole.BothPeersUnstamped:
+                        Assert.Equal(CommandRoute.PeerToOthers, hostRoute);
+                        Assert.Equal(CommandRoute.PeerToOthers, partnerRoute);
                         break;
                     case ExpectedSenderRole.HostDevOnly:
                         Assert.Equal(CommandRoute.Reject, hostRoute);

@@ -343,7 +343,9 @@ namespace GrandCoopV.Client
             Vector3 center = Function.Call<Vector3>(Hash.GET_ENTITY_COORDS, handle, true);
             Ped shooter = _getRemotePed(msg.SenderId);
             bool hasShooter = shooter != null && shooter.Exists();
-            Ped owner = hasShooter ? shooter : host;
+            // The Host ped owns the bullet so mission scripts checking HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(prop, PLAYER_PED_ID())
+            // credit Partner shots; the shot still comes from the Partner's direction.
+            Ped owner = host;
             Vector3 shooterPos = hasShooter ? shooter.Position : Vector3.Zero;
 
             MissionPropShot shot = MissionPropSyncCore.PlanHitShot(

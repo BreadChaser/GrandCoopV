@@ -76,7 +76,8 @@ namespace GrandCoopV.Client
                 else if (myWanted > hostWanted && hostWanted == _lastAppliedHostWanted)
                 {
                     int reportWanted = Math.Min(myWanted, clampedMax);
-                    if (reportWanted > hostWanted && (DateTime.UtcNow - _lastBuddyWantedSent).TotalSeconds >= 2.0)
+                    if (reportWanted > hostWanted && DateTime.UtcNow >= _wantedClearSuppressUntil &&
+                        (DateTime.UtcNow - _lastBuddyWantedSent).TotalSeconds >= 2.0)
                     {
                         _lastBuddyWantedSent = DateTime.UtcNow;
                         API.SendCustomEvent(EVT_BUDDY_WANTED, reportWanted);
@@ -86,9 +87,13 @@ namespace GrandCoopV.Client
                 else if (myWanted != hostWanted)
                 {
                     int targetW = Math.Min(hostWanted, clampedMax);
-                    Game.Player.WantedLevel = targetW;
-                    Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
-                    _lastAppliedHostWanted = targetW;
+                    // Right after a clear, a stale Host snapshot must not hand the stars back.
+                    if (!(targetW > myWanted && DateTime.UtcNow < _wantedClearSuppressUntil))
+                    {
+                        Game.Player.WantedLevel = targetW;
+                        Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
+                        _lastAppliedHostWanted = targetW;
+                    }
                 }
                 else
                 {
@@ -220,6 +225,7 @@ namespace GrandCoopV.Client
             API.QueueAction(() =>
             {
                 if (!_isHost || !_running) return;
+                if (DateTime.UtcNow < _wantedClearSuppressUntil) return; // stale stars from before a clear
                 // Never give Host stars if the active mission disabled cops (SET_MAX_WANTED_LEVEL == 0)!
                 int curMax = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
                 if (curMax <= 0) return;
@@ -614,6 +620,7 @@ namespace GrandCoopV.Client
             int primaryBlipColor;
             int primaryBlipSprite;
             string blipsPayload = CollectHostBlips(me, isMission, out hasObj, out objPos, out primaryBlipColor, out primaryBlipSprite);
+            _explosions.SetHostObjective(hasObj, objPos);
             string objHint = BuildHostObjectiveHint(isMission, hasObj, objPos, primaryBlipColor, primaryBlipSprite);
 
             string encodedDoors = _doorSync.BuildHostDoorsPayload(me);

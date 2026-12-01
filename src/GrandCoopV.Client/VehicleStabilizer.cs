@@ -169,6 +169,7 @@ namespace GrandCoopV.Client
             RemotePedAnimStabilizer.ClearCaches();
             _meleeSync.Clear();
             _missionProps?.Clear();
+            _explosions?.Clear();
         }
 
         private ulong GetRageCoopTicked() => RageCoopBridge.ReadTicked();

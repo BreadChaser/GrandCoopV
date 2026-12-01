@@ -8,7 +8,6 @@ namespace GrandCoopV.Tests
         [Theory]
         [InlineData("SUMMON")]
         [InlineData("HEAL")]
-        [InlineData("CLEAR_WANTED")]
         [InlineData("SKIP_CUTSCENE")]
         [InlineData("CLEAN_WORLD")]
         [InlineData("MEDIA_SYNC")]
@@ -19,6 +18,13 @@ namespace GrandCoopV.Tests
         {
             Assert.Equal(CommandRoute.Reject, CommandPermissions.Authorize(cmd, senderIsHost: false, devToolsEnabled: false));
             Assert.Equal(CommandRoute.HostToPartners, CommandPermissions.Authorize(cmd, senderIsHost: true, devToolsEnabled: false));
+        }
+
+        [Fact]
+        public void ClearWanted_AllowedFromHostAndPartner_RelayedToOthers()
+        {
+            Assert.Equal(CommandRoute.PeerToOthers, CommandPermissions.Authorize("CLEAR_WANTED", senderIsHost: true, devToolsEnabled: false));
+            Assert.Equal(CommandRoute.PeerToOthers, CommandPermissions.Authorize("CLEAR_WANTED", senderIsHost: false, devToolsEnabled: false));
         }
 
         [Fact]

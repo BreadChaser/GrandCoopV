@@ -38,6 +38,7 @@ namespace GrandCoopV.Client
             CheckLocalMeleeSwing();
             _meleeSync.TickRemote(GetRemotePlayerPed);
             _missionProps.Tick(DateTime.UtcNow);
+            _explosions.Tick(DateTime.UtcNow);
 
             DateTime now = DateTime.UtcNow;
 

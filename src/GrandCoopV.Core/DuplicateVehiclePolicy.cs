@@ -45,6 +45,15 @@ namespace GrandCoopV.Core
             return (c.SameModelAsMissionVehicle && c.DistanceToMissionVehicle < c.DuplicateRadius) || exactOverlap;
         }
 
+        // Collision is only suppressed (for one frame) on an empty, same-model, overlapping duplicate about to be purged.
+        // Driven, occupied or Wingman vehicles always keep full collision with their friends' vehicles.
+        public static bool ShouldDisableCollisionThisFrame(
+            bool isWingman, bool hasRemotePlayer, bool hasAnyOccupant, bool sameModel, float distance, float duplicateRadius)
+        {
+            if (isWingman || hasRemotePlayer || hasAnyOccupant) return false;
+            return sameModel && distance < duplicateRadius;
+        }
+
         public static bool ShouldPartnerDropStrayLocalVehicle(PartnerLocalVehicleCheck c)
         {
             if (c == null) return false;
