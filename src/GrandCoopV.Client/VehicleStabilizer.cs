@@ -476,7 +476,8 @@ namespace GrandCoopV.Client
                         positionDistance: dist,
                         currentMinusSyncZ: curPos.Z - syncPos.Z,
                         currentVelocity: new GrandCoopV.Core.Vec3F(curVel.X, curVel.Y, curVel.Z),
-                        syncVelocity: new GrandCoopV.Core.Vec3F(syncVel.X, syncVel.Y, syncVel.Z)));
+                        syncVelocity: new GrandCoopV.Core.Vec3F(syncVel.X, syncVel.Y, syncVel.Z),
+                        syncMinusCurrentPos: new GrandCoopV.Core.Vec3F(syncPos.X - curPos.X, syncPos.Y - curPos.Y, syncPos.Z - curPos.Z)));
 
                 if (decision.SanitizeSyncVelocity)
                 {
@@ -501,10 +502,16 @@ namespace GrandCoopV.Client
                     v.Quaternion = syncQuat;
                 }
 
+                // Counteract RAGECOOP's DisplayVehicle() adding degrees*0.2 directly to radians/sec RotationVelocity.
                 Vector3 curAng = v.LocalRotationVelocity;
-                if (curAng.Length() > 6.0f)
+                float maxAng = isAir ? 6.0f : 3.2f;
+                if (curAng.Length() > maxAng)
                 {
-                    v.LocalRotationVelocity = ClampRotVelocity(curAng, 3.0f);
+                    v.LocalRotationVelocity = ClampRotVelocity(curAng, isAir ? 3.0f : 1.8f);
+                    if (!isAir && !decision.SnapPositionToSync)
+                    {
+                        v.Quaternion = Quaternion.Slerp(v.Quaternion, syncQuat, 0.35f);
+                    }
                 }
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ApplyRemoteVehicleAntiFlyingGuard", coopEx); }

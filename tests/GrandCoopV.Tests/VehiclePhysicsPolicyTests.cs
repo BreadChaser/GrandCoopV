@@ -104,5 +104,61 @@ namespace GrandCoopV.Tests
             Assert.False(decision.SnapPositionToSync);
             Assert.False(decision.SanitizeSyncVelocity);
         }
+
+        [Fact]
+        public void PassengerOccupiedGroundVehicle_LaunchedIntoAir_IsClampedAndSnapped()
+        {
+            var input = new RemoteVehiclePhysicsInput(
+                isAircraft: false,
+                localPlayerInside: true,
+                positionDistance: 3.0f,
+                currentMinusSyncZ: 2.8f,
+                currentVelocity: new Vec3F(15f, 0f, 12f),
+                syncVelocity: new Vec3F(15f, 0f, 0.2f));
+
+            var decision = VehiclePhysicsPolicy.Evaluate(input);
+
+            Assert.True(decision.ClampVelocity);
+            Assert.True(decision.SnapPositionToSync);
+            Assert.Equal(0f, decision.ClampedVelocity.Z);
+        }
+
+        [Fact]
+        public void QuadraticCalibrationSurge_ReplacedWithBoundedLinearCatchUp()
+        {
+            // RAGECOOP DisplayVehicle adds dist*(predicted - cur): at dist=5m, +25 m/s surge!
+            var input = new RemoteVehiclePhysicsInput(
+                isAircraft: false,
+                localPlayerInside: true,
+                positionDistance: 5.0f,
+                currentMinusSyncZ: 0.2f,
+                currentVelocity: new Vec3F(41f, 0f, 3.5f),
+                syncVelocity: new Vec3F(16f, 0f, 0.2f),
+                syncMinusCurrentPos: new Vec3F(5f, 0f, -0.2f));
+
+            var decision = VehiclePhysicsPolicy.Evaluate(input);
+
+            Assert.True(decision.ClampVelocity);
+            Assert.False(decision.SnapPositionToSync);
+            Assert.True(decision.ClampedVelocity.X > 16f && decision.ClampedVelocity.X <= 22f);
+            Assert.True(decision.ClampedVelocity.Z <= 0.5f);
+        }
+
+        [Fact]
+        public void LargeDesyncGap_SnapsCleanlyToSyncPosition()
+        {
+            var input = new RemoteVehiclePhysicsInput(
+                isAircraft: false,
+                localPlayerInside: false,
+                positionDistance: 16.0f,
+                currentMinusSyncZ: 0.3f,
+                currentVelocity: new Vec3F(20f, 0f, 0f),
+                syncVelocity: new Vec3F(22f, 0f, 0.1f));
+
+            var decision = VehiclePhysicsPolicy.Evaluate(input);
+
+            Assert.True(decision.ClampVelocity);
+            Assert.True(decision.SnapPositionToSync);
+        }
     }
 }
