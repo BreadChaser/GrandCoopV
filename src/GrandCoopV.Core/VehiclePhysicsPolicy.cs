@@ -28,6 +28,7 @@ namespace GrandCoopV.Core
         public readonly float CurrentMinusSyncZ;
         public readonly Vec3F CurrentVelocity;
         public readonly Vec3F SyncVelocity;
+        public readonly Vec3F SyncMinusCurrentPos;
 
         public RemoteVehiclePhysicsInput(
             bool isAircraft,
@@ -35,7 +36,8 @@ namespace GrandCoopV.Core
             float positionDistance,
             float currentMinusSyncZ,
             Vec3F currentVelocity,
-            Vec3F syncVelocity)
+            Vec3F syncVelocity,
+            Vec3F syncMinusCurrentPos = default(Vec3F))
         {
             IsAircraft = isAircraft;
             LocalPlayerInside = localPlayerInside;
@@ -43,6 +45,7 @@ namespace GrandCoopV.Core
             CurrentMinusSyncZ = currentMinusSyncZ;
             CurrentVelocity = currentVelocity;
             SyncVelocity = syncVelocity;
+            SyncMinusCurrentPos = syncMinusCurrentPos;
         }
     }
 
@@ -85,22 +88,25 @@ namespace GrandCoopV.Core
             float targetSpeed = input.SyncVelocity.Length();
             float maxSpeed = input.IsAircraft ? AircraftMaxSpeed : GroundMaxSpeed;
 
-            // 1. Parked / stopped remote vehicle drifting from local physics impulse
-            if (targetSpeed < 0.25f && curSpeed > 3.5f && !input.LocalPlayerInside)
+            // 1. Parked / stopped remote vehicle drifting or launched by RAGECOOP's 10*dist^2 calibration shove
+            float parkedSpeedThreshold = input.LocalPlayerInside ? 4.5f : 1.5f;
+            if (targetSpeed < 0.25f && curSpeed > parkedSpeedThreshold)
             {
-                bool snap = input.PositionDistance > 2.5f && input.PositionDistance < 45f;
+                bool snap = !input.LocalPlayerInside && input.PositionDistance > 1.5f && input.PositionDistance < 45f;
                 return new RemoteVehiclePhysicsDecision(true, Vec3F.Zero, snap, false, input.SyncVelocity);
             }
 
-            // 2. Ground-vehicle vertical launch spike (e.g. physics-engine overlap launching a car upward)
-            if (!input.IsAircraft && !input.LocalPlayerInside)
+            // 2. Ground-vehicle vertical launch spike (including passenger-occupied remote cars!)
+            if (!input.IsAircraft)
             {
+                float hoverThreshold = input.LocalPlayerInside ? 1.6f : 1.15f;
+                float maxUpwardVel = input.LocalPlayerInside ? GroundMaxUpwardLaunchVel : 4.5f;
                 bool impossibleSyncUpward = input.SyncVelocity.Z > 8.0f && input.CurrentMinusSyncZ >= -0.5f;
-                bool excessiveCurUpward = input.CurrentVelocity.Z > GroundMaxUpwardLaunchVel &&
-                                          (input.CurrentMinusSyncZ > 0.6f ||
-                                           input.CurrentVelocity.Z > input.SyncVelocity.Z + 5.0f ||
+                bool excessiveCurUpward = input.CurrentVelocity.Z > maxUpwardVel &&
+                                          (input.CurrentMinusSyncZ > 0.4f ||
+                                           input.CurrentVelocity.Z > input.SyncVelocity.Z + 3.5f ||
                                            impossibleSyncUpward);
-                bool launchedHighAboveSync = input.CurrentMinusSyncZ > 1.6f && input.PositionDistance < 35f;
+                bool launchedHighAboveSync = input.CurrentMinusSyncZ > hoverThreshold && input.PositionDistance < 45f;
 
                 if (impossibleSyncUpward || excessiveCurUpward || launchedHighAboveSync)
                 {
@@ -117,11 +123,38 @@ namespace GrandCoopV.Core
                 }
             }
 
-            // 3. Large general speed divergence between local physics body and remote synced velocity
-            if (curSpeed > targetSpeed + 14.0f && curSpeed > 18.0f)
+            // 3. Large desync gap: snap cleanly to synced pose instead of letting quadratic velocity rocket the car
+            if (input.PositionDistance > 11.0f && input.PositionDistance < 120.0f)
+            {
+                Vec3F safeSync = input.SyncVelocity;
+                if (!input.IsAircraft && safeSync.Z > GroundClampedUpwardVel)
+                {
+                    safeSync = new Vec3F(safeSync.X, safeSync.Y, GroundClampedUpwardVel);
+                }
+                safeSync = ClampSpeed(safeSync, maxSpeed);
+                return new RemoteVehiclePhysicsDecision(true, safeSync, true, false, input.SyncVelocity);
+            }
+
+            // 4. Replace RAGECOOP's quadratic dist^2 velocity shove with bounded linear catch-up (no upward launch!)
+            float dvx = input.CurrentVelocity.X - input.SyncVelocity.X;
+            float dvy = input.CurrentVelocity.Y - input.SyncVelocity.Y;
+            float dvz = input.CurrentVelocity.Z - input.SyncVelocity.Z;
+            float velDivergence = (float)Math.Sqrt((double)dvx * dvx + (double)dvy * dvy + (double)dvz * dvz);
+            bool quadraticSurge = !input.IsAircraft && (velDivergence > 6.5f || (curSpeed > targetSpeed + 6.5f && curSpeed > 10.0f));
+            bool aircraftSurge = input.IsAircraft && curSpeed > targetSpeed + 14.0f && curSpeed > 18.0f;
+
+            if (quadraticSurge || aircraftSurge)
             {
                 Vec3F safeVel = input.SyncVelocity;
-                if (!input.IsAircraft && !input.LocalPlayerInside && safeVel.Z > GroundClampedUpwardVel && input.CurrentMinusSyncZ > 0.4f)
+                if (!input.IsAircraft && input.PositionDistance > 0.4f && input.PositionDistance < 11.5f && input.SyncMinusCurrentPos.Length() > 0.25f)
+                {
+                    float cx = input.SyncMinusCurrentPos.X * 2.0f;
+                    float cy = input.SyncMinusCurrentPos.Y * 2.0f;
+                    float cz = Math.Max(-4.0f, Math.Min(1.0f, input.SyncMinusCurrentPos.Z * 1.5f));
+                    Vec3F catchup = ClampSpeed(new Vec3F(cx, cy, cz), 5.5f);
+                    safeVel = new Vec3F(safeVel.X + catchup.X, safeVel.Y + catchup.Y, safeVel.Z + catchup.Z);
+                }
+                if (!input.IsAircraft && safeVel.Z > GroundClampedUpwardVel && input.CurrentMinusSyncZ > 0.3f)
                 {
                     safeVel = new Vec3F(safeVel.X, safeVel.Y, GroundClampedUpwardVel);
                 }
