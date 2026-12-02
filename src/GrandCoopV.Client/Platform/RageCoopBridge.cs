@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Windows.Forms;
 using GTA;
 using GTA.UI;
 using RageCoop.Client;
@@ -67,6 +68,11 @@ namespace GrandCoopV.Client
         private static PropertyInfo _settingsVehLimitProp;
         private static PropertyInfo _settingsShowNameTagProp;
         private static PropertyInfo _settingsDisableTrafficProp;
+        private static PropertyInfo _settingsPassengerKeyProp;
+        private static PropertyInfo _settingsMenuKeyProp;
+        private static bool _typingHotkeysSuppressed;
+        private static Keys _savedPassengerKey = Keys.None;
+        private static Keys _savedMenuKey = Keys.None;
         private static FieldInfo _mainChatField;
         private static PropertyInfo _chatFocusedProp;
         private static PropertyInfo _chatInputProp;
@@ -117,6 +123,8 @@ namespace GrandCoopV.Client
                         _settingsVehLimitProp = st.GetProperty("WorldVehicleSoftLimit", instFlags);
                         _settingsShowNameTagProp = st.GetProperty("ShowPlayerNameTag", instFlags);
                         _settingsDisableTrafficProp = st.GetProperty("DisableTraffic", instFlags);
+                        _settingsPassengerKeyProp = st.GetProperty("PassengerKey", instFlags);
+                        _settingsMenuKeyProp = st.GetProperty("MenuKey", instFlags);
                     }
                 }
 
@@ -316,6 +324,51 @@ namespace GrandCoopV.Client
                 }
             }
             catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.SuppressChatWhileTyping", ex); }
+        }
+
+        // Temporarily unbinds RAGECOOP's raw KeyDown hotkeys (G = passenger enter, F9 = menu) while typing
+        // in the on-screen bug report box, because DISABLE_ALL_CONTROL_ACTIONS does not block WinForms KeyDown.
+        public static void SetTypingHotkeySuppression(bool suppress)
+        {
+            try
+            {
+                object settings = MainSettingsField?.GetValue(null);
+                if (settings == null) return;
+
+                if (suppress)
+                {
+                    SuppressChatWhileTyping();
+                    if (!_typingHotkeysSuppressed)
+                    {
+                        if (_settingsPassengerKeyProp != null && _settingsPassengerKeyProp.CanRead)
+                        {
+                            object v = _settingsPassengerKeyProp.GetValue(settings, null);
+                            if (v is Keys pk && pk != Keys.None) _savedPassengerKey = pk;
+                        }
+                        if (_settingsMenuKeyProp != null && _settingsMenuKeyProp.CanRead)
+                        {
+                            object v = _settingsMenuKeyProp.GetValue(settings, null);
+                            if (v is Keys mk && mk != Keys.None) _savedMenuKey = mk;
+                        }
+                        _typingHotkeysSuppressed = true;
+                    }
+                    if (_settingsPassengerKeyProp != null && _settingsPassengerKeyProp.CanWrite)
+                        _settingsPassengerKeyProp.SetValue(settings, Keys.None, null);
+                    if (_settingsMenuKeyProp != null && _settingsMenuKeyProp.CanWrite)
+                        _settingsMenuKeyProp.SetValue(settings, Keys.None, null);
+                }
+                else if (_typingHotkeysSuppressed)
+                {
+                    _typingHotkeysSuppressed = false;
+                    if (_savedPassengerKey != Keys.None && _settingsPassengerKeyProp != null && _settingsPassengerKeyProp.CanWrite)
+                        _settingsPassengerKeyProp.SetValue(settings, _savedPassengerKey, null);
+                    if (_savedMenuKey != Keys.None && _settingsMenuKeyProp != null && _settingsMenuKeyProp.CanWrite)
+                        _settingsMenuKeyProp.SetValue(settings, _savedMenuKey, null);
+                    _savedPassengerKey = Keys.None;
+                    _savedMenuKey = Keys.None;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.SetTypingHotkeySuppression", ex); }
         }
 
         public static void SetDisableTraffic(bool disable)

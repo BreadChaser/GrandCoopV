@@ -130,7 +130,8 @@ namespace GrandCoopV.Tests
                 syncVel: new Vec3F(0f, 80f, 0f));
 
             Assert.True(d.CanRagdoll);
-            Assert.True(d.ReleaseBypass);
+            Assert.True(d.HoldBypass);
+            Assert.False(d.ReleaseBypass);
             Assert.True(d.ClearTasksBeforeRagdoll);
             Assert.True(d.TriggerRagdoll);
             Assert.True(d.ApplyLaunchVelocity);
@@ -139,7 +140,7 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void EvaluateRagdollSync_SustainedRagdollDoesNotReClearTasks()
+        public void EvaluateRagdollSync_SustainedRagdollHoldsBypassAndDoesNotReClearTasks()
         {
             var d = PedLocomotionPolicy.EvaluateRagdollSync(
                 isDead: false, inVehicle: false, syncRagdoll: true,
@@ -147,11 +148,39 @@ namespace GrandCoopV.Tests
                 syncVel: new Vec3F(5f, 0f, 0f));
 
             Assert.True(d.CanRagdoll);
-            Assert.True(d.ReleaseBypass);
+            Assert.True(d.HoldBypass);
+            Assert.False(d.ReleaseBypass);
             Assert.False(d.ClearTasksBeforeRagdoll);
             Assert.False(d.TriggerRagdoll);
             Assert.False(d.ApplyLaunchVelocity);
             Assert.True(d.SkipNormalLocomotion);
+        }
+
+        [Fact]
+        public void EvaluateRagdollSync_DeadCorpseHoldsBypassUntilRespawnThenClearsResurrectedRagdoll()
+        {
+            var deadStillZero = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: true, inVehicle: false, syncRagdoll: true,
+                localIsRagdoll: true, localIsGettingUp: false, wasSyncRagdoll: true,
+                syncVel: default(Vec3F), syncHealth: 0, wasDead: true);
+            Assert.True(deadStillZero.HoldBypass);
+            Assert.False(deadStillZero.ReleaseBypass);
+            Assert.True(deadStillZero.SkipNormalLocomotion);
+
+            var deadRespawning = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: true, inVehicle: false, syncRagdoll: false,
+                localIsRagdoll: true, localIsGettingUp: false, wasSyncRagdoll: false,
+                syncVel: default(Vec3F), syncHealth: 200, wasDead: true);
+            Assert.False(deadRespawning.HoldBypass);
+            Assert.True(deadRespawning.ReleaseBypass);
+
+            var justResurrected = PedLocomotionPolicy.EvaluateRagdollSync(
+                isDead: false, inVehicle: false, syncRagdoll: false,
+                localIsRagdoll: true, localIsGettingUp: false, wasSyncRagdoll: false,
+                syncVel: default(Vec3F), syncHealth: 200, wasDead: true);
+            Assert.True(justResurrected.ClearResurrectedRagdoll);
+            Assert.True(justResurrected.CancelLocalRagdoll);
+            Assert.False(justResurrected.CanRagdoll);
         }
 
         [Fact]

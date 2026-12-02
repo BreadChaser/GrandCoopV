@@ -25,6 +25,12 @@ namespace GrandCoopV.Client
         // ============================================================
         private void StabilizeRemotePedWeapons()
         {
+            Ped localPed = Game.Player.Character;
+            if (localPed != null && localPed.Exists())
+            {
+                _stabPedWeaponFixes += RemotePedAnimStabilizer.SweepOrphanedWorldWeaponProps(localPed.Position, _missionProps.IsManagedHandle);
+            }
+
             if (_pedsByIdField == null || _spWeaponObjField == null || _spCurWeaponHashProp == null) return;
 
             Dictionary<int, SyncedPed> dp = null;
@@ -41,13 +47,12 @@ namespace GrandCoopV.Client
                 SyncedPed sp = snapshot[i];
                 if (sp == null || sp.IsLocal) continue;
                 Ped p = sp.MainPed;
-                if (p == null || !p.Exists()) continue;
 
                 try
                 {
-                    // Floating-weapon fix: remove the standalone weapon prop RageCoop leaves behind on every weapon switch.
+                    // Floating-weapon fix: remove standalone weapon props even when MainPed has despawned (MainPed=NULL).
                     if (RemotePedAnimStabilizer.DeleteOrphanedWeaponProp(sp, p)) _stabPedWeaponFixes++;
-                    if (p.IsDead) continue;
+                    if (p == null || !p.Exists() || p.IsDead) continue;
 
                     uint targetWep = (uint)_spCurWeaponHashProp.GetValue(sp, null);
                     uint curWep = (uint)(int)p.Weapons.Current.Hash;
@@ -103,12 +108,6 @@ namespace GrandCoopV.Client
                     }
                 }
                 catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedWeapons", coopEx); }
-            }
-
-            Ped localPed = Game.Player.Character;
-            if (localPed != null && localPed.Exists())
-            {
-                _stabPedWeaponFixes += RemotePedAnimStabilizer.SweepOrphanedWorldWeaponProps(localPed.Position, _missionProps.IsManagedHandle);
             }
         }
 
@@ -796,10 +795,11 @@ namespace GrandCoopV.Client
                             {
                                 Vector3 rpos = rp.Position;
                                 sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
-                                    "peer[{0}:{1}]: d={2:F1}m pedPos=({3:F1},{4:F1},{5:F1}) netPos=({6:F1},{7:F1},{8:F1}) m=0x{9:X} inVeh={10} vis={11}\n",
+                                    "peer[{0}:{1}]: d={2:F1}m pedPos=({3:F1},{4:F1},{5:F1}) netPos=({6:F1},{7:F1},{8:F1}) m=0x{9:X} inVeh={10} vis={11} dead={12} rag={13} hp={14}\n",
                                     kv.Key, pl.Username ?? "?", p.DistanceTo(rpos), rpos.X, rpos.Y, rpos.Z,
                                     pl.Position.X, pl.Position.Y, pl.Position.Z, rp.Model.Hash,
-                                    rp.IsInVehicle() ? 1 : 0, rp.IsVisible ? 1 : 0);
+                                    rp.IsInVehicle() ? 1 : 0, rp.IsVisible ? 1 : 0,
+                                    rp.IsDead ? 1 : 0, rp.IsRagdoll ? 1 : 0, rp.Health);
                             }
                             else
                             {
@@ -826,6 +826,27 @@ namespace GrandCoopV.Client
                                 "  veh[{0}]: m=0x{1:X} rem={2} sid={3} miss={4} d={5:F1}m hp={6} eng={7:F0} vis={8}\n",
                                 i, v.Model.Hash, rem ? 1 : 0, sid, miss ? 1 : 0,
                                 p.DistanceTo(v.Position), v.Health, v.EngineHealth, v.IsVisible ? 1 : 0);
+                        }
+                    }
+
+                    // Nearby props within 15m (diagnostic for floating weapons / mission objects)
+                    Prop[] nearProps = World.GetNearbyProps(me.Position, 15f);
+                    if (nearProps != null && nearProps.Length > 0)
+                    {
+                        sb.AppendLine("nearbyProps15m=" + nearProps.Length);
+                        for (int i = 0; i < nearProps.Length && i < 6; i++)
+                        {
+                            Prop pr = nearProps[i];
+                            if (pr == null || !pr.Exists()) continue;
+                            int h = pr.Handle;
+                            bool att = Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, h);
+                            int attTo = att ? Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, h) : 0;
+                            bool pku = Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, h);
+                            sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                                "  prop[{0}]: m=0x{1:X} d={2:F1}m vis={3} att={4} to={5} pku={6} wepM={7}\n",
+                                i, pr.Model.Hash, p.DistanceTo(pr.Position), pr.IsVisible ? 1 : 0,
+                                att ? 1 : 0, attTo, pku ? 1 : 0,
+                                RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(pr.Model.Hash) ? 1 : 0);
                         }
                     }
                 }
