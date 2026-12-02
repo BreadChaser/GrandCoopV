@@ -39,6 +39,19 @@ namespace GrandCoopV.Client
             }
         }
 
+        public static bool IsNearAmmuNation(GTA.Math.Vector3 pos, float extraMargin = 22f)
+        {
+            for (int i = 0; i < CoopShopZones.Length; i++)
+            {
+                ShopInteractZone z = CoopShopZones[i];
+                if (z.Kind != CoopShopKind.AmmuNation) continue;
+                float r = z.Radius + extraMargin;
+                float dx = pos.X - z.X, dy = pos.Y - z.Y, dz = pos.Z - z.Z;
+                if (dx * dx + dy * dy + dz * dz <= r * r) return true;
+            }
+            return false;
+        }
+
         // All GTA V Story Mode shops, bars, car washes, masks & safehouses where Partners can press E directly
         // as their Online character without ever morphing into Michael/Franklin/Trevor.
         private static readonly ShopInteractZone[] CoopShopZones = new ShopInteractZone[]
