@@ -40,16 +40,42 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void KeyFallback_NeverFiresPhantomSwingsFromSharedControls()
+        public void KeyFallback_OnlyFiresForUnarmedAndMeleeWeaponsNeverFirearms()
         {
-            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, true, true, 0));
-            Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.LargeWeapon, false, true, 0));
+            Assert.True(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.Unarmed));
+            Assert.True(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.SmallWeapon));
+            Assert.True(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.LargeWeapon));
+            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.PistolBash));
+            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.RifleBash));
+            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.None));
+
+            MeleeKeyPick? p0 = MeleeSwingPolicy.PickKeyFallback(MeleeStyle.Unarmed, false, true, 0);
+            Assert.True(p0.HasValue);
+            Assert.Equal("short_0_punch", p0.Value.Clip);
+
+            MeleeKeyPick? m0 = MeleeSwingPolicy.PickKeyFallback(MeleeStyle.LargeWeapon, false, true, 0);
+            Assert.True(m0.HasValue);
+            Assert.Equal("short_0_attack", m0.Value.Clip);
+
             Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.PistolBash, true, true, 0));
             Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.RifleBash, false, true, 1));
             Assert.Null(MeleeSwingPolicy.PickKeyFallback(MeleeStyle.None, true, true, 1));
-            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.Unarmed));
-            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.LargeWeapon));
-            Assert.False(MeleeSwingPolicy.AllowsKeyFallback(MeleeStyle.RifleBash));
+            Assert.True(MeleeSwingPolicy.IsKnownDict(MeleeSwingPolicy.UnarmedVariationsDict));
+        }
+
+        [Fact]
+        public void DoorSyncPolicy_MirrorsScriptedAndLockedOpenSlidingGatesWithoutLatchingHingedDoors()
+        {
+            Assert.True(DoorSyncPolicy.IsAutomaticOrScriptForcedDoor(0f, 1, 0.95f));
+            Assert.True(DoorSyncPolicy.IsAutomaticOrScriptForcedDoor(0f, 4, 1.0f));
+            Assert.True(DoorSyncPolicy.IsAutomaticOrScriptForcedDoor(0f, 6, 1.0f));
+            Assert.False(DoorSyncPolicy.IsAutomaticOrScriptForcedDoor(0f, 0, 0.8f));
+            Assert.Equal(
+                DoorRatioAction.MirrorOpenRatio,
+                DoorSyncPolicy.EvaluateHostDoorRatio(0f, 1, 1.0f, 0.0f, false));
+            Assert.Equal(
+                DoorRatioAction.None,
+                DoorSyncPolicy.EvaluateHostDoorRatio(0f, 0, 0.8f, 0.0f, false));
         }
 
         [Fact]

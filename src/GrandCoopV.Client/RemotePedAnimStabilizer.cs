@@ -242,8 +242,8 @@ namespace GrandCoopV.Client
             bool aiming = syncAiming || (explicitCoverActive && explicitCoverAiming);
 
             // Skip RAGECOOP's WalkTo() (ClearAll + restart movement task every tick = sprint-start lunge replayed
-            // 20x/s) whenever the ped is in plain on-foot idle/walk/run/sprint and fully in sync.
-            bool bypass = UpdateWalkToBypass(sp, p, syncSpeed, aiming, syncReloading, syncInCover);
+            // 20x/s) whenever the ped is in plain on-foot idle/walk/run/sprint and fully in sync, OR playing a melee swing.
+            bool bypass = UpdateWalkToBypass(sp, p, syncSpeed, aiming, syncReloading, syncInCover, activeMelee);
 
             Vector3 curPos = p.Position;
             Vector3 curVel = p.Velocity;
@@ -335,9 +335,15 @@ namespace GrandCoopV.Client
 
         private static readonly Dictionary<int, GaitState> GaitByPedId = new Dictionary<int, GaitState>();
 
-        private static bool UpdateWalkToBypass(SyncedPed sp, Ped p, byte syncSpeed, bool aiming, bool reloading, bool inCoverSync)
+        private static bool UpdateWalkToBypass(SyncedPed sp, Ped p, byte syncSpeed, bool aiming, bool reloading, bool inCoverSync, bool activeMelee)
         {
             ulong ticked = RageCoopBridge.ReadTicked();
+            if (activeMelee && ticked != 0UL)
+            {
+                // Keep RAGECOOP's WalkTo() paused while a remote melee animation is playing so it never clears the punch.
+                sp.LastUpdated = ticked + PedLocomotionPolicy.BypassPauseTicks;
+                return true;
+            }
             var input = new RemotePedBypassInput(
                 isReady: ReadBoolProp(RageCoopBridge.SvIsReadyProp, sp),
                 hasMainPed: true,

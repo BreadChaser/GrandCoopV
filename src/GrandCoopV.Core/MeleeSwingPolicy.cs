@@ -28,6 +28,7 @@ namespace GrandCoopV.Core
     public static class MeleeSwingPolicy
     {
         public const string UnarmedDict = "melee@unarmed@streamed_core";
+        public const string UnarmedVariationsDict = "melee@unarmed@streamed_variations";
         public const string SmallWeaponDict = "melee@small_wpn@streamed_core";
         public const string LargeWeaponDict = "melee@large_wpn@streamed_core";
         public const string PistolDict = "melee@pistol@streamed_core";
@@ -37,7 +38,16 @@ namespace GrandCoopV.Core
         {
             "kick_close_a", "kick_close_b", "kick_far_a", "vehicle_kick",
             "heavy_punch_a", "heavy_punch_b", "heavy_punch_c",
-            "short_0_punch", "long_0_punch", "walking_punch", "running_punch"
+            "short_0_punch", "long_0_punch", "walking_punch", "running_punch",
+            "ground_attack_0", "ground_attack_1", "counter_attack_l", "counter_attack_r"
+        };
+
+        private static readonly string[] UnarmedVariationClips =
+        {
+            "plyr_takedown_front_slap", "plyr_takedown_front_backslap",
+            "plyr_takedown_front_headbutt", "plyr_takedown_rear_lefthook",
+            "heavy_punch_a", "heavy_punch_b", "heavy_punch_c",
+            "short_0_punch", "long_0_punch"
         };
 
         private static readonly string[] WeaponClips =
@@ -49,6 +59,8 @@ namespace GrandCoopV.Core
         {
             "short_0_punch", "long_0_punch", "walking_punch", "running_punch", "ground_attack_on_spot"
         };
+
+        public static string[] UnarmedVariationsClips() => UnarmedVariationClips;
 
         public static string DictFor(MeleeStyle style)
         {
@@ -78,16 +90,16 @@ namespace GrandCoopV.Core
         // Only these dictionaries may be requested from a remote swing message.
         public static bool IsKnownDict(string dict)
         {
-            return dict == UnarmedDict || dict == SmallWeaponDict || dict == LargeWeaponDict ||
+            return dict == UnarmedDict || dict == UnarmedVariationsDict ||
+                   dict == SmallWeaponDict || dict == LargeWeaponDict ||
                    dict == PistolDict || dict == RifleDict;
         }
 
-        // Never synthesize melee swings from raw key presses: GTA V shares MeleeAttackHeavy / Alternate / 1 / 2
-        // with Sprint, Jump, Cover, and Reload, causing phantom kicks/punches whenever a buddy sprints or jumps nearby.
-        // Only real playing melee animations (IS_ENTITY_PLAYING_ANIM) or explicit IS_PED_IN_MELEE_COMBAT may trigger swings.
+        // Key fallback is safe ONLY for non-shared primary melee buttons (Left-Click Attack / Light Melee R)
+        // when holding fists or a melee weapon — NEVER firearms and NEVER Space/Q (Jump/Sprint/Cover).
         public static bool AllowsKeyFallback(MeleeStyle style)
         {
-            return false;
+            return style == MeleeStyle.Unarmed || style == MeleeStyle.SmallWeapon || style == MeleeStyle.LargeWeapon;
         }
 
         // `toggle` cycles unarmed punches; returns null when no fallback applies.

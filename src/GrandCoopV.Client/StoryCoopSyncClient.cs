@@ -251,6 +251,9 @@ namespace GrandCoopV.Client
                 _syncPedGroupHash = Function.Call<int>(Hash.GET_HASH_KEY, "SYNCPED");
                 _buddyGroup = World.AddRelationshipGroup("COOP_BUDDY");
                 Function.Call(Hash.REQUEST_ANIM_DICT, "melee@unarmed@streamed_core");
+                Function.Call(Hash.REQUEST_ANIM_DICT, "melee@unarmed@streamed_variations");
+                Function.Call(Hash.REQUEST_ANIM_DICT, "melee@small_wpn@streamed_core");
+                Function.Call(Hash.REQUEST_ANIM_DICT, "melee@large_wpn@streamed_core");
 
                 API.Events.OnTick += OnTick;
                 API.Events.OnKeyDown += OnKeyDown;
