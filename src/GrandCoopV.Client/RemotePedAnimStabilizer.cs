@@ -597,6 +597,27 @@ namespace GrandCoopV.Client
             return true;
         }
 
+        private static bool IsProtectedWorldWeaponProp(Prop prop, int handle)
+        {
+            if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, handle)) return true;
+            if (prop.IsPositionFrozen) return true;
+            if (StoryCoopCharacterStudio.IsNearAmmuNation(prop.Position, 22f)) return true;
+            try
+            {
+                OutputArgument outScript = new OutputArgument();
+                string scriptName = Function.Call<string>(Hash.GET_ENTITY_SCRIPT, handle, outScript);
+                if (!string.IsNullOrEmpty(scriptName) &&
+                    (scriptName.IndexOf("shop", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     scriptName.IndexOf("gunclub", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     scriptName.IndexOf("ammu", StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.IsProtectedWorldWeaponProp", ex); }
+            return false;
+        }
+
         // Sweeps unattached or orphan-attached world weapon/component props leaked by RAGECOOP's CREATE_WEAPON_OBJECT.
         public static int SweepOrphanedWorldWeaponProps(Vector3 center, Func<int, bool> isManagedMissionProp)
         {
@@ -620,7 +641,7 @@ namespace GrandCoopV.Client
                     if (prop == null || !prop.Exists()) continue;
                     if (!wepModels.Contains(prop.Model.Hash)) continue;
                     int h = prop.Handle;
-                    if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, h)) continue;
+                    if (IsProtectedWorldWeaponProp(prop, h)) continue;
                     if (IsAttachedToLiveVisibleOwner(h)) continue;
                     if (isManagedMissionProp != null && isManagedMissionProp(h)) continue;
 
