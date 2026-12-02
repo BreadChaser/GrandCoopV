@@ -25,6 +25,7 @@ namespace GrandCoopV.Client
 
         private readonly Dictionary<int, RemoteSwing> _active = new Dictionary<int, RemoteSwing>();
         private DateTime _lastSend = DateTime.MinValue;
+        private int _fallbackToggle = 0;
 
         public bool IsActive(int playerId) => _active.ContainsKey(playerId);
 
@@ -32,6 +33,7 @@ namespace GrandCoopV.Client
         {
             _active.Clear();
             _lastSend = DateTime.MinValue;
+            _fallbackToggle = 0;
         }
 
         // Returns the "dict|clip" payload for EVT_MELEE_SWING when the local player just swung.
@@ -39,13 +41,38 @@ namespace GrandCoopV.Client
         {
             encodedAnim = null;
             heavy = false;
-            if ((now - _lastSend).TotalMilliseconds < 320) return false;
+            if ((now - _lastSend).TotalMilliseconds < 280) return false;
+            if (me.IsJumping || me.IsVaulting || me.IsClimbing || me.IsRagdoll || me.IsInCover) return false;
 
             MeleeStyle style = ClassifyHeldWeapon(me);
             if (style == MeleeStyle.None) return false;
 
             string dict = MeleeSwingPolicy.DictFor(style);
             string clip = FindPlayingClip(me, dict, MeleeSwingPolicy.ClipsFor(style));
+            if (clip == null && style == MeleeStyle.Unarmed)
+            {
+                string varClip = FindPlayingClip(me, MeleeSwingPolicy.UnarmedVariationsDict, MeleeSwingPolicy.UnarmedVariationsClips());
+                if (varClip != null)
+                {
+                    dict = MeleeSwingPolicy.UnarmedVariationsDict;
+                    clip = varClip;
+                }
+            }
+
+            if (clip == null && MeleeSwingPolicy.AllowsKeyFallback(style))
+            {
+                // Only non-shared primary attack buttons (Left-Click / R) — never Space (Jump/Sprint) or Q (Cover).
+                bool punchPressed = Game.IsControlJustPressed(Control.Attack) ||
+                                    Game.IsControlJustPressed(Control.MeleeAttackLight);
+                MeleeKeyPick? pick = MeleeSwingPolicy.PickKeyFallback(style, kickKey: false, punchKey: punchPressed, toggle: _fallbackToggle);
+                if (pick.HasValue)
+                {
+                    _fallbackToggle++;
+                    clip = pick.Value.Clip;
+                    heavy = pick.Value.Heavy;
+                }
+            }
+
             if (clip == null) return false;
 
             heavy = heavy || MeleeSwingPolicy.IsHeavyClip(clip);
@@ -116,6 +143,10 @@ namespace GrandCoopV.Client
         private static void PlaySwing(Ped ped, RemoteSwing st, float phase)
         {
             bool moving = ped.Velocity.Length() >= 1.8f;
+            if (!moving && phase <= 0.001f)
+            {
+                ped.Task.ClearAll();
+            }
             int flag = MeleeSwingPolicy.PlayFlag(st.Clip, moving);
             Function.Call(Hash.TASK_PLAY_ANIM, ped.Handle, st.Dict, st.Clip, 8.0f, -8.0f, st.DurationMs, flag, Math.Min(phase, 0.92f), false, false, false);
         }

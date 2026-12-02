@@ -67,6 +67,7 @@ namespace GrandCoopV.Client
             new SafehouseZone(1273.0f, -1712.0f, 54.8f, 22f),    // Lester's House
             new SafehouseZone(716.84f, -962.05f, 31.59f, 32f),   // Lester's Garment Factory
             new SafehouseZone(-38.62f, -1099.01f, 27.31f, 35f),  // Simeon's Dealership
+            new SafehouseZone(408.8f, -1638.8f, 29.3f, 38f),     // LSPD Auto Impound / Tow Lot
             // All 11 Ammu-Nation Gun Stores (shop_controller locks these for Freemode Partners!)
             new SafehouseZone(22.0f, -1107.0f, 29.8f, 28f),      // Pillbox Hill (Range)
             new SafehouseZone(810.0f, -2157.0f, 29.6f, 28f),     // Cypress Flats (Range)
@@ -141,6 +142,30 @@ namespace GrandCoopV.Client
         };
 
         private static readonly HashSet<int> AutoOpenGarageDoorModels = BuildAutoOpenGarageDoorModels();
+        private static readonly HashSet<int> SlidingGateModels = BuildSlidingGateModels();
+
+        private static HashSet<int> BuildSlidingGateModels()
+        {
+            string[] names = new string[]
+            {
+                "prop_facgate_01", "prop_facgate_01b", "prop_facgate_02_l", "prop_facgate_03_l", "prop_facgate_03_r",
+                "prop_facgate_04_l", "prop_facgate_04_r", "prop_facgate_05_r", "prop_facgate_06_l", "prop_facgate_06_r",
+                "prop_facgate_07", "prop_facgate_07b", "prop_facgate_08",
+                "prop_gate_airport_01", "prop_gate_cult_01_l", "prop_gate_cult_01_r", "prop_gate_docks_ld",
+                "prop_gate_farm_01a", "prop_gate_military_01", "prop_gate_prison_01",
+                "prop_lrggate_01_l", "prop_lrggate_01_r", "prop_lrggate_02", "prop_lrggate_03a", "prop_lrggate_05a", "prop_lrggate_06a",
+                "prop_fnclink_02gate1", "prop_fnclink_02gate2", "prop_fnclink_02gate6_l", "prop_fnclink_02gate6_r", "prop_fnclink_02gate7",
+                "prop_fnclink_03gate1", "prop_fnclink_03gate2", "prop_fnclink_03gate5",
+                "prop_sec_barier_02a", "prop_sec_barier_02b", "prop_sec_barier_04a", "prop_sec_barier_04b",
+                "prop_sec_gate_01b", "prop_sec_gate_01c", "prop_sec_gate_01d", "v_ilev_rc_door2"
+            };
+            var set = new HashSet<int>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                set.Add(unchecked((int)GrandCoopV.Core.WeaponAttachmentCatalog.ComputeJoaat(names[i])));
+            }
+            return set;
+        }
 
         private static HashSet<int> BuildAutoOpenGarageDoorModels()
         {
@@ -224,15 +249,50 @@ namespace GrandCoopV.Client
                 Vector3 pos = p.Position;
                 int model = p.Model.Hash;
                 int doorHash = 0;
+                bool inDoorSystem = false;
 
                 using (OutputArgument outHash = new OutputArgument())
                 {
-                    if (!Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, pos.X, pos.Y, pos.Z, model, outHash))
-                        continue;
-                    doorHash = outHash.GetResult<int>();
+                    if (Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, pos.X, pos.Y, pos.Z, model, outHash))
+                    {
+                        doorHash = outHash.GetResult<int>();
+                        inDoorSystem = doorHash != 0;
+                    }
                 }
 
-                if (doorHash == 0 || !seenHashes.Add(doorHash)) continue;
+                if (!inDoorSystem)
+                {
+                    // Also sync script-slid gates & garage doors that aren't registered in DOOR_SYSTEM (e.g. Impound / mission gates)
+                    if (!SlidingGateModels.Contains(model) && !AutoOpenGarageDoorModels.Contains(model))
+                        continue;
+
+                    int syntheticKey = unchecked(model ^ ((int)Math.Round(pos.X) * 73856093) ^ ((int)Math.Round(pos.Y) * 19349663));
+                    if (!seenHashes.Add(syntheticKey)) continue;
+
+                    bool legLocked = false;
+                    float legHeading = 0f;
+                    using (OutputArgument outLocked = new OutputArgument())
+                    using (OutputArgument outHeading = new OutputArgument())
+                    {
+                        Function.Call(Hash.GET_STATE_OF_CLOSEST_DOOR_OF_TYPE, model, pos.X, pos.Y, pos.Z, outLocked, outHeading);
+                        legLocked = outLocked.GetResult<bool>();
+                        legHeading = outHeading.GetResult<float>();
+                    }
+
+                    found.Add(new SyncedDoorInfo
+                    {
+                        HostDoorHash = 0,
+                        ModelHash = model,
+                        Pos = pos,
+                        HostUnlocked = !legLocked || Math.Abs(legHeading) > 0.1f,
+                        HostState = 5,
+                        OpenRatio = Math.Abs(legHeading) > 0.1f ? legHeading : 1.0f,
+                        AutoDist = 12.0f
+                    });
+                    continue;
+                }
+
+                if (!seenHashes.Add(doorHash)) continue;
 
                 int state = Function.Call<int>(Hash.DOOR_SYSTEM_GET_DOOR_STATE, doorHash);
                 float ratio = Function.Call<float>(Hash.DOOR_SYSTEM_GET_OPEN_RATIO, doorHash);
@@ -246,7 +306,8 @@ namespace GrandCoopV.Client
                     legacyLocked = outLocked.GetResult<bool>();
                 }
 
-                bool isUnlocked = (state == 0 || state == 3 || state == 5) && !legacyLocked;
+                bool visiblyOpen = Math.Abs(ratio) > 0.12f;
+                bool isUnlocked = visiblyOpen || ((state == 0 || state == 3 || state == 4 || state == 5 || state == 6) && !legacyLocked);
 
                 found.Add(new SyncedDoorInfo
                 {
@@ -448,10 +509,41 @@ namespace GrandCoopV.Client
                 {
                     bHash = d.HostDoorHash;
                 }
+                if (bHash == 0)
+                {
+                    // Sliding gates move 4-8m sideways when open on Host, so search nearby matching props at Partner's closed position!
+                    Prop localGate = FindClosestPropByModel(d.Pos, d.ModelHash, 12f);
+                    if (localGate != null && localGate.Exists())
+                    {
+                        Vector3 lp = localGate.Position;
+                        using (OutputArgument outHash = new OutputArgument())
+                        {
+                            if (Function.Call<bool>(Hash.DOOR_SYSTEM_FIND_EXISTING_DOOR, lp.X, lp.Y, lp.Z, d.ModelHash, outHash))
+                            {
+                                bHash = outHash.GetResult<int>();
+                            }
+                        }
+                    }
+                }
                 if (bHash != 0)
                 {
                     d.BuddyDoorHash = bHash;
                     d.BuddyHashResolved = true;
+                }
+            }
+
+            if (d.BuddyDoorHash == 0 && (SlidingGateModels.Contains(d.ModelHash) || AutoOpenGarageDoorModels.Contains(d.ModelHash)))
+            {
+                // Non-DOOR_SYSTEM script-slid gate/garage door: mirror Host's live open position directly!
+                Prop localGate = FindClosestPropByModel(d.Pos, d.ModelHash, 12f);
+                if (localGate != null && localGate.Exists())
+                {
+                    float gap = localGate.Position.DistanceTo(d.Pos);
+                    if (gap > 0.35f && gap < 12f)
+                    {
+                        localGate.IsPositionFrozen = true;
+                        localGate.PositionNoOffset = Vector3.Lerp(localGate.Position, d.Pos, 0.35f);
+                    }
                 }
             }
 
@@ -670,6 +762,27 @@ namespace GrandCoopV.Client
                     });
                 }
             }
+        }
+
+        private static Prop FindClosestPropByModel(Vector3 center, int modelHash, float radius)
+        {
+            if (modelHash == 0) return null;
+            Prop[] nearby = World.GetNearbyProps(center, radius);
+            if (nearby == null || nearby.Length == 0) return null;
+            Prop best = null;
+            float bestDistSq = radius * radius;
+            for (int i = 0; i < nearby.Length; i++)
+            {
+                Prop p = nearby[i];
+                if (p == null || !p.Exists() || p.Model.Hash != modelHash) continue;
+                float dSq = p.Position.DistanceToSquared(center);
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    best = p;
+                }
+            }
+            return best;
         }
     }
 }

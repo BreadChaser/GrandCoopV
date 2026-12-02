@@ -115,7 +115,8 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
-            List<MissionPropEntry> cur = Game.IsMissionActive ? ScanMissionProps(me) : new List<MissionPropEntry>();
+            bool inCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+            List<MissionPropEntry> cur = (Game.IsMissionActive && !inCutscene) ? ScanMissionProps(me) : new List<MissionPropEntry>();
             long sinceSend = (long)(now - _lastSend).TotalMilliseconds;
             if (!MissionPropSyncCore.ShouldSend(_lastSent, cur, sinceSend)) return;
 
@@ -160,12 +161,22 @@ namespace GrandCoopV.Client
                 if (_isHost() || !_isRunning()) return;
                 _lastSnapshot = entries;
                 _lastSnapshotAt = DateTime.UtcNow;
+                if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                {
+                    if (_mirrors.Count > 0) Clear();
+                    return;
+                }
                 ApplySnapshot(entries);
             });
         }
 
         private void TickPartner(DateTime now)
         {
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+            {
+                if (_mirrors.Count > 0) Clear();
+                return;
+            }
             if (_mirrors.Count > 0 && (now - _lastSnapshotAt).TotalMilliseconds > MissionPropSyncCore.StaleMirrorMs)
             {
                 Clear();

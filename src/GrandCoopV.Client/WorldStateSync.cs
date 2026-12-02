@@ -122,14 +122,14 @@ namespace GrandCoopV.Client
         private DateTime _lastIplPassCompleted = DateTime.MinValue;
         private DateTime _lastPriorityIplCheck = DateTime.MinValue;
         private long _lastPriorityIplMask = -1;
-        private int _lastPinnedInteriorId = 0;
+        private readonly System.Collections.Generic.HashSet<int> _uncappedInteriors = new System.Collections.Generic.HashSet<int>();
         private DateTime _lastVoidRescueAt = DateTime.MinValue;
 
         public void ResetPartnerAppliedCache()
         {
             _lastAppliedIplStr = "";
             _lastAppliedPropMask = -1;
-            _lastPinnedInteriorId = 0;
+            _uncappedInteriors.Clear();
         }
 
         // Uncaps, enables, and pins any story mission interior (e.g. Recycling Plant, Foundry, Morgue)
@@ -186,20 +186,22 @@ namespace GrandCoopV.Client
         private void UncapAndPinInterior(int interiorId, Vector3 pos)
         {
             if (interiorId <= 0) return;
+            bool disabled = Function.Call<bool>(Hash.IS_INTERIOR_DISABLED, interiorId);
+            bool capped = Function.Call<bool>(Hash.IS_INTERIOR_CAPPED, interiorId);
+            // Only uncap/refresh interiors that are actually disabled or capped (e.g. Recycling Plant, Foundry).
+            // Never call REFRESH_INTERIOR on normal open interiors like highway tunnels — refreshing active tunnels glitches portals/collision!
+            if (!disabled && !capped) return;
+
             if (pos.LengthSquared() > 1f)
             {
                 Function.Call(Hash.REQUEST_COLLISION_AT_COORD, pos.X, pos.Y, pos.Z);
             }
-            bool disabled = Function.Call<bool>(Hash.IS_INTERIOR_DISABLED, interiorId);
-            bool capped = Function.Call<bool>(Hash.IS_INTERIOR_CAPPED, interiorId);
-            bool ready = Function.Call<bool>(Hash.IS_INTERIOR_READY, interiorId);
-            if (interiorId != _lastPinnedInteriorId || disabled || capped || !ready)
+            if (disabled) Function.Call(Hash.DISABLE_INTERIOR, interiorId, false);
+            if (capped) Function.Call(Hash.CAP_INTERIOR, interiorId, false);
+            if (_uncappedInteriors.Add(interiorId))
             {
-                Function.Call(Hash.DISABLE_INTERIOR, interiorId, false);
-                Function.Call(Hash.CAP_INTERIOR, interiorId, false);
                 Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, interiorId);
                 Function.Call(Hash.REFRESH_INTERIOR, interiorId);
-                _lastPinnedInteriorId = interiorId;
             }
         }
 
