@@ -577,24 +577,52 @@ namespace GrandCoopV.Client
             return set;
         }
 
-        private static bool IsAttachedToLiveVisibleOwner(int handle)
+        private static bool IsAttachedToExistingOwner(int handle, HashSet<int> heldHandles)
         {
+            if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ANY_PED, handle)) return true;
+            if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ANY_VEHICLE, handle)) return true;
             if (!Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle)) return false;
+
             int parent = Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, handle);
             if (parent == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, parent)) return false;
-            if (!Function.Call<bool>(Hash.IS_ENTITY_VISIBLE, parent)) return false;
 
             int parentType = Function.Call<int>(Hash.GET_ENTITY_TYPE, parent);
+            if (parentType == 1 || parentType == 2) return true; // Ped or Vehicle (even if locally hidden in sniper scope / first-person!)
             if (parentType == 3)
             {
-                // Component attached to a weapon object: only keep if that parent object is itself attached to a visible entity.
+                // Component (scope/mag/suppressor) attached to a weapon object: keep whenever the weapon is held or attached to a ped/vehicle.
+                if (heldHandles != null && heldHandles.Contains(parent)) return true;
+                if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ANY_PED, parent) ||
+                    Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ANY_VEHICLE, parent))
+                    return true;
                 if (!Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, parent)) return false;
                 int grandParent = Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, parent);
-                if (grandParent == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, grandParent) ||
-                    !Function.Call<bool>(Hash.IS_ENTITY_VISIBLE, grandParent))
-                    return false;
+                return grandParent != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, grandParent);
             }
             return true;
+        }
+
+        private static HashSet<int> CollectHeldWeaponHandles(Vector3 center)
+        {
+            var heldHandles = new HashSet<int>();
+            Ped me = Game.Player.Character;
+            if (me != null && me.Exists())
+            {
+                Prop myWep = me.Weapons.CurrentWeaponObject;
+                if (myWep != null && myWep.Exists()) heldHandles.Add(myWep.Handle);
+            }
+            Ped[] peds = World.GetNearbyPeds(center, 70f);
+            if (peds != null)
+            {
+                for (int k = 0; k < peds.Length; k++)
+                {
+                    Ped ped = peds[k];
+                    if (ped == null || !ped.Exists()) continue;
+                    Prop held = ped.Weapons.CurrentWeaponObject;
+                    if (held != null && held.Exists()) heldHandles.Add(held.Handle);
+                }
+            }
+            return heldHandles;
         }
 
         private static bool IsProtectedWorldWeaponProp(Prop prop, int handle)
@@ -642,25 +670,11 @@ namespace GrandCoopV.Client
                     if (!wepModels.Contains(prop.Model.Hash)) continue;
                     int h = prop.Handle;
                     if (IsProtectedWorldWeaponProp(prop, h)) continue;
-                    if (IsAttachedToLiveVisibleOwner(h)) continue;
                     if (isManagedMissionProp != null && isManagedMissionProp(h)) continue;
 
-                    if (heldHandles == null)
-                    {
-                        heldHandles = new HashSet<int>();
-                        Ped[] peds = World.GetNearbyPeds(center, 70f);
-                        if (peds != null)
-                        {
-                            for (int k = 0; k < peds.Length; k++)
-                            {
-                                Ped ped = peds[k];
-                                if (ped == null || !ped.Exists() || !ped.IsVisible) continue;
-                                Prop held = ped.Weapons.CurrentWeaponObject;
-                                if (held != null && held.Exists()) heldHandles.Add(held.Handle);
-                            }
-                        }
-                    }
+                    if (heldHandles == null) heldHandles = CollectHeldWeaponHandles(center);
                     if (heldHandles.Contains(h)) continue;
+                    if (IsAttachedToExistingOwner(h, heldHandles)) continue;
 
                     Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, h, true, true);
                     prop.Delete();
