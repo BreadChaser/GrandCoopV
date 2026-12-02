@@ -294,6 +294,7 @@ namespace GrandCoopV.Client
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.OnStop", coopEx); }
 #if GRANDCOOP_DEVTOOLS
+            _bugReport.Cleanup();
             RageCoopBridge.UnregisterScriptHandlers(typeof(StoryCoopSyncClient));
 #endif
             bool skipRestore = _hotReload != null && _hotReload.SkipPartnerRestoreOnStop;

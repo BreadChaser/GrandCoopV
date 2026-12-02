@@ -50,7 +50,7 @@ namespace GrandCoopV.Client
             if (_state != State.Idle) return;
             try
             {
-                RageCoopBridge.SuppressChatWhileTyping();
+                RageCoopBridge.SetTypingHotkeySuppression(true);
                 GTA.UI.Screen.ShowSubtitle("~b~Bug Report:~w~ Type what went wrong, press ~g~ENTER~w~ to send + screenshot (ESC to cancel).", 6000);
                 Function.Call(Hash.DISPLAY_ONSCREEN_KEYBOARD, 1, "FMMC_MPM_NA", "", "", "", "", "", 180);
                 _state = State.Typing;
@@ -58,15 +58,29 @@ namespace GrandCoopV.Client
             catch (Exception ex)
             {
                 _state = State.Idle;
+                RageCoopBridge.SetTypingHotkeySuppression(false);
                 CoopLog.WarnThrottled("BugReportController.OpenPrompt", ex);
             }
+        }
+
+        public void Cleanup()
+        {
+            _state = State.Idle;
+            _pendingMessage = string.Empty;
+            _clearFramesRemaining = 0;
+            RageCoopBridge.SetTypingHotkeySuppression(false);
         }
 
         public void Tick(Action<string> onSubmit)
         {
             if (_state == State.Idle) return;
 
-            RageCoopBridge.SuppressChatWhileTyping();
+            RageCoopBridge.SetTypingHotkeySuppression(true);
+            Ped me = Game.Player.Character;
+            if (me != null && me.Exists() && !me.IsInVehicle() && (me.IsGettingIntoVehicle || me.VehicleTryingToEnter != null))
+            {
+                me.Task.ClearAll();
+            }
 
             if (_state == State.Typing)
             {
@@ -87,6 +101,7 @@ namespace GrandCoopV.Client
                     }
                 }
                 _state = State.Idle;
+                RageCoopBridge.SetTypingHotkeySuppression(false);
                 Notification.PostTicker("~y~Bug Report:~w~ Cancelled.", false);
                 return;
             }
@@ -98,6 +113,7 @@ namespace GrandCoopV.Client
                 string msg = _pendingMessage;
                 _pendingMessage = string.Empty;
                 _state = State.Idle;
+                RageCoopBridge.SetTypingHotkeySuppression(false);
                 try
                 {
                     onSubmit?.Invoke(msg);

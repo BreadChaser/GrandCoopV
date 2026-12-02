@@ -177,6 +177,8 @@ namespace GrandCoopV.Core
         {
             public readonly bool CanRagdoll;
             public readonly bool ReleaseBypass;
+            public readonly bool HoldBypass;
+            public readonly bool ClearResurrectedRagdoll;
             public readonly bool ClearTasksBeforeRagdoll;
             public readonly bool TriggerRagdoll;
             public readonly bool ApplyLaunchVelocity;
@@ -185,12 +187,14 @@ namespace GrandCoopV.Core
             public readonly bool SkipNormalLocomotion;
 
             public RagdollSyncDecision(
-                bool canRagdoll, bool releaseBypass, bool clearTasksBeforeRagdoll,
-                bool triggerRagdoll, bool applyLaunchVelocity, Vec3F launchVelocity,
-                bool cancelLocalRagdoll, bool skipNormalLocomotion)
+                bool canRagdoll, bool releaseBypass, bool holdBypass, bool clearResurrectedRagdoll,
+                bool clearTasksBeforeRagdoll, bool triggerRagdoll, bool applyLaunchVelocity,
+                Vec3F launchVelocity, bool cancelLocalRagdoll, bool skipNormalLocomotion)
             {
                 CanRagdoll = canRagdoll;
                 ReleaseBypass = releaseBypass;
+                HoldBypass = holdBypass;
+                ClearResurrectedRagdoll = clearResurrectedRagdoll;
                 ClearTasksBeforeRagdoll = clearTasksBeforeRagdoll;
                 TriggerRagdoll = triggerRagdoll;
                 ApplyLaunchVelocity = applyLaunchVelocity;
@@ -202,8 +206,9 @@ namespace GrandCoopV.Core
 
         public const float MaxRagdollLaunchSpeed = 35.0f;
 
-        // Coordinates remote ragdoll entry, initial launch velocity, and smooth get-up handoff.
-        // Without this, SET_PED_CAN_RAGDOLL(false) + WalkTo bypass silently drop RAGECOOP's ragdoll trigger.
+        // Coordinates remote ragdoll entry, initial launch velocity, NaturalMotion gravity, and death/respawn recovery.
+        // Holding WalkTo bypass while ragdolling or dead prevents RAGECOOP's SmoothTransition() from applying
+        // upward 5*(Position.Z - ped.Z) velocity that levitates corpses and tumbling peds upside-down in mid-air.
         public static RagdollSyncDecision EvaluateRagdollSync(
             bool isDead,
             bool inVehicle,
@@ -211,15 +216,33 @@ namespace GrandCoopV.Core
             bool localIsRagdoll,
             bool localIsGettingUp,
             bool wasSyncRagdoll,
-            Vec3F syncVel)
+            Vec3F syncVel,
+            int syncHealth = 200,
+            bool wasDead = false)
         {
-            bool canRagdoll = isDead || syncRagdoll || localIsGettingUp;
-            bool releaseBypass = isDead || inVehicle || syncRagdoll || localIsGettingUp;
-            bool skipNormal = releaseBypass;
-
-            if (isDead || inVehicle)
+            if (inVehicle)
             {
-                return new RagdollSyncDecision(canRagdoll, true, false, false, false, default(Vec3F), false, true);
+                return new RagdollSyncDecision(isDead, true, false, false, false, false, false, default(Vec3F), false, true);
+            }
+
+            if (isDead)
+            {
+                // Keep RAGECOOP paused while dead so SmoothTransition() does not levitate the corpse.
+                // Release bypass the moment synced health rises above 0 so RAGECOOP runs MainPed.Resurrect().
+                bool respawnReady = syncHealth > 0;
+                return new RagdollSyncDecision(true, respawnReady, !respawnReady, false, false, false, false, default(Vec3F), false, true);
+            }
+
+            if (wasDead)
+            {
+                // Ped just resurrected from dead -> alive: clear leftover dead-ragdoll posture immediately.
+                return new RagdollSyncDecision(false, true, false, true, false, false, false, default(Vec3F), true, true);
+            }
+
+            if (syncHealth <= 0)
+            {
+                // Peer died on remote client but local ped is still alive: let RAGECOOP run MainPed.Kill().
+                return new RagdollSyncDecision(true, true, false, false, false, false, false, default(Vec3F), false, true);
             }
 
             if (syncRagdoll)
@@ -244,11 +267,13 @@ namespace GrandCoopV.Core
                         launch = syncVel;
                     }
                 }
-                return new RagdollSyncDecision(true, true, entering, trigger, applyLaunch, launch, false, true);
+                return new RagdollSyncDecision(true, false, true, false, entering, trigger, applyLaunch, launch, false, true);
             }
 
+            bool canRagdoll = localIsGettingUp;
+            bool releaseBypass = localIsGettingUp;
             bool cancelLocal = localIsRagdoll;
-            return new RagdollSyncDecision(canRagdoll, releaseBypass, false, false, false, default(Vec3F), cancelLocal, skipNormal);
+            return new RagdollSyncDecision(canRagdoll, releaseBypass, false, false, false, false, false, default(Vec3F), cancelLocal, localIsGettingUp);
         }
 
         private static float Horiz(Vec3F a, Vec3F b)

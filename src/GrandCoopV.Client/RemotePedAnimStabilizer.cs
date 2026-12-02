@@ -64,6 +64,7 @@ namespace GrandCoopV.Client
             LastVehHandleByOwner.Clear();
             GaitByPedId.Clear();
             WasSyncRagdollByPedId.Clear();
+            WasDeadByPedId.Clear();
         }
 
         // Restores visibility/alpha on any remote player ped left hidden after a cutscene or mission transition.
@@ -79,8 +80,9 @@ namespace GrandCoopV.Client
         }
 
         private static readonly Dictionary<int, bool> WasSyncRagdollByPedId = new Dictionary<int, bool>();
+        private static readonly Dictionary<int, bool> WasDeadByPedId = new Dictionary<int, bool>();
 
-        // Coordinates remote player ragdoll entry, launch velocity, NaturalMotion handoff, and get-up.
+        // Coordinates remote player ragdoll entry, launch velocity, NaturalMotion gravity, and death/respawn recovery.
         // Returns true when normal on-foot locomotion should be skipped for this frame.
         public static bool HandleRagdollSync(SyncedPed sp, Ped p, bool syncRagdoll)
         {
@@ -88,23 +90,49 @@ namespace GrandCoopV.Client
 
             bool wasSyncRagdoll = false;
             WasSyncRagdollByPedId.TryGetValue(sp.ID, out wasSyncRagdoll);
+            bool wasDead = false;
+            WasDeadByPedId.TryGetValue(sp.ID, out wasDead);
 
+            int syncHealth = ReadIntProp(RageCoopBridge.SpHealthProp, sp, p.IsDead ? 0 : 200);
             Vector3 syncVel = RageCoopBridge.SvVelProp != null
                 ? ReadVector3Prop(RageCoopBridge.SvVelProp, sp)
                 : Vector3.Zero;
+            bool isDeadNow = p.IsDead;
+
             var d = PedLocomotionPolicy.EvaluateRagdollSync(
-                isDead: p.IsDead,
+                isDead: isDeadNow,
                 inVehicle: p.IsInVehicle(),
                 syncRagdoll: syncRagdoll,
                 localIsRagdoll: p.IsRagdoll,
                 localIsGettingUp: p.IsGettingUp,
                 wasSyncRagdoll: wasSyncRagdoll,
-                syncVel: new Vec3F(syncVel.X, syncVel.Y, syncVel.Z));
+                syncVel: new Vec3F(syncVel.X, syncVel.Y, syncVel.Z),
+                syncHealth: syncHealth,
+                wasDead: wasDead);
 
             WasSyncRagdollByPedId[sp.ID] = syncRagdoll;
+            WasDeadByPedId[sp.ID] = isDeadNow;
 
             Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, d.CanRagdoll);
-            if (d.ReleaseBypass) ReleaseBypass(sp);
+            if (d.HoldBypass) HoldBypass(sp);
+            else if (d.ReleaseBypass) ReleaseBypass(sp);
+
+            if (d.ClearResurrectedRagdoll)
+            {
+                p.CancelRagdoll();
+                p.Task.ClearAllImmediately();
+                Function.Call(Hash.SET_ENTITY_COLLISION, p.Handle, true, true);
+                if (RageCoopBridge.SvPosProp != null)
+                {
+                    Vector3 syncPos = ReadVector3Prop(RageCoopBridge.SvPosProp, sp);
+                    if (syncPos.LengthSquared() > 1f && p.Position.DistanceTo(syncPos) > 2.5f)
+                    {
+                        p.PositionNoOffset = syncPos;
+                    }
+                }
+                return true;
+            }
+
             if (d.ClearTasksBeforeRagdoll) p.Task.ClearAllImmediately();
             if (d.TriggerRagdoll)
             {
@@ -118,6 +146,17 @@ namespace GrandCoopV.Client
             {
                 p.CancelRagdoll();
             }
+
+            // Dead corpse whose synced health is still 0: damp any residual upward hover so it settles on the ground.
+            if (isDeadNow && syncHealth <= 0)
+            {
+                Vector3 curVel = p.Velocity;
+                if (curVel.Z > 0.25f)
+                {
+                    p.Velocity = new Vector3(curVel.X * 0.5f, curVel.Y * 0.5f, 0f);
+                }
+            }
+
             if (syncRagdoll && p.IsRagdoll && RageCoopBridge.SvPosProp != null)
             {
                 Vector3 syncPos = ReadVector3Prop(RageCoopBridge.SvPosProp, sp);
@@ -368,6 +407,18 @@ namespace GrandCoopV.Client
             return bypass;
         }
 
+        // Pauses RAGECOOP's Update() for this ped so SmoothTransition() does not fight NaturalMotion gravity.
+        public static void HoldBypass(SyncedPed sp)
+        {
+            if (sp == null) return;
+            GaitByPedId.Remove(sp.ID);
+            ulong ticked = RageCoopBridge.ReadTicked();
+            if (ticked != 0UL)
+            {
+                sp.LastUpdated = ticked + PedLocomotionPolicy.BypassPauseTicks;
+            }
+        }
+
         // Hands the ped back to RAGECOOP (used when we stop running the ped ourselves).
         public static void ReleaseBypass(SyncedPed sp)
         {
@@ -459,14 +510,24 @@ namespace GrandCoopV.Client
         }
 
         // RAGECOOP's CheckCurrentWeapon() spawns a standalone world weapon prop on every weapon switch and never
-        // deletes it when the weapon ends up on the ped, leaving guns floating in mid-air. Delete the orphan.
+        // deletes it when the weapon ends up on the ped or when MainPed despawns, leaving guns floating in mid-air.
         public static bool DeleteOrphanedWeaponProp(SyncedPed sp, Ped p)
         {
             System.Reflection.FieldInfo field = RageCoopBridge.SpWeaponObjField;
-            if (field == null || sp == null || p == null) return false;
+            if (field == null || sp == null) return false;
 
             Entity tracked = field.GetValue(sp) as Entity;
-            if (tracked == null || !tracked.Exists() || tracked.Handle == p.Handle) return false;
+            if (tracked == null || !tracked.Exists()) return false;
+
+            if (p == null || !p.Exists())
+            {
+                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, tracked.Handle, true, true);
+                tracked.Delete();
+                field.SetValue(sp, null);
+                return true;
+            }
+
+            if (tracked.Handle == p.Handle) return false;
             if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, tracked.Handle, p.Handle)) return false;
 
             Prop live = p.Weapons.CurrentWeaponObject;
@@ -482,6 +543,11 @@ namespace GrandCoopV.Client
         private static HashSet<int> _weaponModelHashes = null;
         private static DateTime _lastOrphanWeaponSweep = DateTime.MinValue;
 
+        public static bool IsWeaponOrAttachmentModel(int modelHash)
+        {
+            return modelHash != 0 && GetWeaponModelHashes().Contains(modelHash);
+        }
+
         private static HashSet<int> GetWeaponModelHashes()
         {
             if (_weaponModelHashes != null) return _weaponModelHashes;
@@ -496,17 +562,46 @@ namespace GrandCoopV.Client
                     int modelHash = Function.Call<int>(Hash.GET_WEAPONTYPE_MODEL, wh);
                     if (modelHash != 0) set.Add(modelHash);
                 }
+
+                Array compRaw = Enum.GetValues(typeof(WeaponComponentHash));
+                for (int i = 0; i < compRaw.Length; i++)
+                {
+                    uint ch = unchecked((uint)(WeaponComponentHash)compRaw.GetValue(i));
+                    if (ch == 0) continue;
+                    int compModel = Function.Call<int>(Hash.GET_WEAPON_COMPONENT_TYPE_MODEL, ch);
+                    if (compModel != 0) set.Add(compModel);
+                }
             }
             catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.GetWeaponModelHashes", ex); }
             _weaponModelHashes = set;
             return set;
         }
 
-        // Sweeps unattached world weapon props leaked by RAGECOOP's CREATE_WEAPON_OBJECT (including their attached scopes/mags).
+        private static bool IsAttachedToLiveVisibleOwner(int handle)
+        {
+            if (!Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle)) return false;
+            int parent = Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, handle);
+            if (parent == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, parent)) return false;
+            if (!Function.Call<bool>(Hash.IS_ENTITY_VISIBLE, parent)) return false;
+
+            int parentType = Function.Call<int>(Hash.GET_ENTITY_TYPE, parent);
+            if (parentType == 3)
+            {
+                // Component attached to a weapon object: only keep if that parent object is itself attached to a visible entity.
+                if (!Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, parent)) return false;
+                int grandParent = Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, parent);
+                if (grandParent == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, grandParent) ||
+                    !Function.Call<bool>(Hash.IS_ENTITY_VISIBLE, grandParent))
+                    return false;
+            }
+            return true;
+        }
+
+        // Sweeps unattached or orphan-attached world weapon/component props leaked by RAGECOOP's CREATE_WEAPON_OBJECT.
         public static int SweepOrphanedWorldWeaponProps(Vector3 center, Func<int, bool> isManagedMissionProp)
         {
             DateTime now = DateTime.UtcNow;
-            if ((now - _lastOrphanWeaponSweep).TotalMilliseconds < 400.0) return 0;
+            if ((now - _lastOrphanWeaponSweep).TotalMilliseconds < 250.0) return 0;
             _lastOrphanWeaponSweep = now;
 
             HashSet<int> wepModels = GetWeaponModelHashes();
@@ -525,7 +620,8 @@ namespace GrandCoopV.Client
                     if (prop == null || !prop.Exists()) continue;
                     if (!wepModels.Contains(prop.Model.Hash)) continue;
                     int h = prop.Handle;
-                    if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, h)) continue;
+                    if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, h)) continue;
+                    if (IsAttachedToLiveVisibleOwner(h)) continue;
                     if (isManagedMissionProp != null && isManagedMissionProp(h)) continue;
 
                     if (heldHandles == null)
@@ -537,7 +633,7 @@ namespace GrandCoopV.Client
                             for (int k = 0; k < peds.Length; k++)
                             {
                                 Ped ped = peds[k];
-                                if (ped == null || !ped.Exists()) continue;
+                                if (ped == null || !ped.Exists() || !ped.IsVisible) continue;
                                 Prop held = ped.Weapons.CurrentWeaponObject;
                                 if (held != null && held.Exists()) heldHandles.Add(held.Handle);
                             }
@@ -603,6 +699,13 @@ namespace GrandCoopV.Client
                     34.0f, 3.2f, 1.0f, 22.0f, 18.0f);
             }
             catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.RenderRemoteFlashlightBeam", ex); }
+        }
+
+        private static int ReadIntProp(System.Reflection.PropertyInfo prop, object obj, int fallback)
+        {
+            if (prop == null) return fallback;
+            try { return Convert.ToInt32(prop.GetValue(obj, null)); }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ReadIntProp", ex); return fallback; }
         }
 
         private static byte ReadByteProp(System.Reflection.PropertyInfo prop, object obj)

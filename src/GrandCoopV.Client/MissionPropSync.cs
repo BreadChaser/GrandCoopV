@@ -138,6 +138,7 @@ namespace GrandCoopV.Client
                 if (!Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, handle)) continue;
                 if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle)) continue;
                 if (!prop.IsVisible) continue;
+                if (RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(prop.Model.Hash)) continue;
 
                 Vector3 pos = prop.Position;
                 Vector3 rot = prop.Rotation;
