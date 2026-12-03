@@ -61,6 +61,7 @@ namespace GrandCoopV.Client
         private DateTime _lastSnapshotAt = DateTime.MinValue;
         private DateTime _lastApply = DateTime.MinValue;
         private DateTime _lastHitSent = DateTime.MinValue;
+        private DateTime _lastLocalShotAt = DateTime.MinValue;
 
         public MissionPropSyncController(Func<bool> isRunning, Func<bool> isHost, Func<int, Ped> getRemotePed, Action<string> telemetry)
         {
@@ -224,7 +225,13 @@ namespace GrandCoopV.Client
                 if (prop == null || !prop.Exists()) continue;
                 int handle = prop.Handle;
                 if (!Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, handle)) continue;
-                if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle)) continue;
+                if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle))
+                {
+                    // Allow mission cargo/containers carried by a vehicle (e.g. Handler crane, Cargobob),
+                    // while still skipping weapons/items attached to peds.
+                    int attachedTo = Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, handle);
+                    if (attachedTo == 0 || !Function.Call<bool>(Hash.IS_ENTITY_A_VEHICLE, attachedTo)) continue;
+                }
                 if (!prop.IsVisible) continue;
                 if (RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(prop.Model.Hash)) continue;
 
@@ -261,6 +268,13 @@ namespace GrandCoopV.Client
 
         private void TickPartner(DateTime now)
         {
+            Ped me = Game.Player.Character;
+            if (me != null && me.Exists() && !me.IsDead &&
+                (me.IsShooting || Function.Call<bool>(Hash.IS_PED_SHOOTING, me.Handle)))
+            {
+                _lastLocalShotAt = now;
+            }
+
             if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
             {
                 if (_mirrors.Count > 0) Clear();
@@ -409,11 +423,14 @@ namespace GrandCoopV.Client
             if (prop == null) return false;
 
             prop.Rotation = rot;
-            prop.IsPositionFrozen = e.IsStationary;
+            // Host owns mirrored mission prop physics; keeping mirrors frozen prevents gravity/vehicle bumps
+            // and crane collisions on Partner while still letting Partner shoot destructible mission targets.
+            prop.IsPositionFrozen = true;
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, prop.Handle, true, true);
             Function.Call(Hash.SET_ENTITY_CAN_BE_DAMAGED, prop.Handle, true);
             prop.IsInvincible = false;
             if (e.Health > 0) prop.Health = e.Health;
+            if (!e.IsStationary) DisableOverlapCollisionWithNearbyVehicles(prop, pos);
             mirror = new Mirror { Entity = prop, Last = e, LastHealth = prop.Health };
             return true;
         }
@@ -425,49 +442,83 @@ namespace GrandCoopV.Client
                          Math.Abs(m.Last.Rx - e.Rx) > 2f || Math.Abs(m.Last.Ry - e.Ry) > 2f || Math.Abs(m.Last.Rz - e.Rz) > 2f;
             if (moved || m.Last.IsStationary != e.IsStationary)
             {
+                var pos = new Vector3(e.X, e.Y, e.Z);
                 prop.IsPositionFrozen = false;
-                prop.PositionNoOffset = new Vector3(e.X, e.Y, e.Z);
+                prop.PositionNoOffset = pos;
                 prop.Rotation = new Vector3(e.Rx, e.Ry, e.Rz);
-                prop.IsPositionFrozen = e.IsStationary;
+                prop.IsPositionFrozen = true;
+                if (!e.IsStationary) DisableOverlapCollisionWithNearbyVehicles(prop, pos);
             }
             if (MissionPropSyncCore.ShouldApplyHealth(e.Health, prop.Health)) prop.Health = e.Health;
             m.LastHealth = prop.Health;
             m.Last = e;
         }
 
-        // Shot (health dropped / damaged by me / destroyed locally) -> tell the Host, then restore the mirror.
+        private static void DisableOverlapCollisionWithNearbyVehicles(Prop prop, Vector3 pos)
+        {
+            Vehicle[] nearby = World.GetNearbyVehicles(pos, 12f);
+            if (nearby == null || nearby.Length == 0) return;
+            for (int i = 0; i < nearby.Length; i++)
+            {
+                Vehicle v = nearby[i];
+                if (v == null || !v.Exists()) continue;
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, prop.Handle, v.Handle, true);
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, v.Handle, prop.Handle, true);
+            }
+        }
+
+        // Shot (only when Partner actually fired nearby) -> tell the Host, then restore the mirror.
+        // Never fires phantom bullets when a mirrored prop streams out at range or gets bumped by a vehicle.
         private void DetectMirrorHits(DateTime now)
         {
             if ((now - _lastHitSent).TotalMilliseconds < MissionPropSyncCore.HitIntervalMs) return;
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
+            long msSinceShot = _lastLocalShotAt == DateTime.MinValue
+                ? long.MaxValue
+                : (long)(now - _lastLocalShotAt).TotalMilliseconds;
+
             foreach (KeyValuePair<int, Mirror> kv in _mirrors)
             {
                 Mirror m = kv.Value;
                 Prop prop = m.Entity;
                 bool gone = prop == null || !prop.Exists();
-                bool damaged = !gone && (prop.Health < m.LastHealth ||
-                                         Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, prop.Handle, me.Handle, true));
-                if (!gone && !damaged)
+                float dist = me.Position.DistanceTo(new Vector3(m.Last.X, m.Last.Y, m.Last.Z));
+
+                if (gone)
+                {
+                    _mirrors.Remove(kv.Key); // re-created on the next snapshot if the Host prop still exists
+                    if (MissionPropSyncCore.ShouldReportMirrorHit(true, false, false, false, msSinceShot, dist))
+                    {
+                        SendHit(kv.Key, m, me, true);
+                        _lastHitSent = now;
+                    }
+                    break;
+                }
+
+                bool healthDropped = prop.Health < m.LastHealth;
+                bool damagedByMe = Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, prop.Handle, me.Handle, true);
+                bool damagedByWeapon = Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_WEAPON, prop.Handle, 0, 2);
+                if (!healthDropped && !damagedByMe && !damagedByWeapon)
                 {
                     m.LastHealth = prop.Health;
                     continue;
                 }
 
-                SendHit(kv.Key, m, me, gone);
-                _lastHitSent = now;
-                if (gone)
+                bool shouldReport = MissionPropSyncCore.ShouldReportMirrorHit(
+                    false, damagedByMe, damagedByWeapon, healthDropped, msSinceShot, dist);
+
+                Function.Call(Hash.CLEAR_ENTITY_LAST_DAMAGE_ENTITY, prop.Handle);
+                if (m.Last.Health > 0) prop.Health = m.Last.Health;
+                m.LastHealth = prop.Health;
+
+                if (shouldReport)
                 {
-                    _mirrors.Remove(kv.Key); // re-created on the next snapshot if the Host prop still exists
+                    SendHit(kv.Key, m, me, false);
+                    _lastHitSent = now;
+                    break;
                 }
-                else
-                {
-                    Function.Call(Hash.CLEAR_ENTITY_LAST_DAMAGE_ENTITY, prop.Handle);
-                    if (m.Last.Health > 0) prop.Health = m.Last.Health;
-                    m.LastHealth = prop.Health;
-                }
-                break; // collection changed or rate limit reached; continue next frame
             }
         }
 
