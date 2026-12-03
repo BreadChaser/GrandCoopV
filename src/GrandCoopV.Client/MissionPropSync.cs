@@ -233,10 +233,13 @@ namespace GrandCoopV.Client
                 if (!Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, handle)) continue;
                 if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle))
                 {
-                    // Allow mission cargo/containers carried by a vehicle (e.g. Handler crane, Cargobob),
-                    // while still skipping weapons/items attached to peds.
+                    // Allow mission cargo/containers/crane parts attached to a vehicle or another prop
+                    // (e.g. Handler crane, Cargobob, gantry crane spreader), while skipping ped-held items.
                     int attachedTo = Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, handle);
-                    if (attachedTo == 0 || !Function.Call<bool>(Hash.IS_ENTITY_A_VEHICLE, attachedTo)) continue;
+                    bool attVehOrObj = attachedTo != 0 &&
+                                       (Function.Call<bool>(Hash.IS_ENTITY_A_VEHICLE, attachedTo) ||
+                                        Function.Call<bool>(Hash.IS_ENTITY_AN_OBJECT, attachedTo));
+                    if (!attVehOrObj) continue;
                 }
                 if (!prop.IsVisible) continue;
                 if (RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(prop.Model.Hash)) continue;

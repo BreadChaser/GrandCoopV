@@ -162,10 +162,16 @@ namespace GrandCoopV.Core
             RemotePedLocomotionDecision d = Evaluate(input);
             float dx = input.SyncPos.X - input.CurrentPos.X;
             float dy = input.SyncPos.Y - input.CurrentPos.Y;
+            float absDz = Math.Abs(input.SyncPos.Z - input.CurrentPos.Z);
             float horiz = (float)Math.Sqrt((double)dx * dx + (double)dy * dy);
 
-            if (horiz >= 8.0f && horiz < 80.0f)
-                return new RemotePedLocomotionDecision(d.DesiredMoveBlendRatio, true, input.SyncVel, true, false);
+            if ((horiz >= 8.0f && horiz < 80.0f) || (absDz >= 2.8f && absDz < 60.0f))
+            {
+                Vec3F snapVel = (absDz >= 2.8f && input.SyncSpeed == 0 && input.SyncVel.Z < -8.0f)
+                    ? new Vec3F(input.SyncVel.X, input.SyncVel.Y, 0f)
+                    : input.SyncVel;
+                return new RemotePedLocomotionDecision(d.DesiredMoveBlendRatio, true, snapVel, true, false);
+            }
             if (d.OverrideVelocity || input.SyncSpeed == 0 || horiz < 0.9f) return d;
 
             float allowed = GetAllowedMaxHorizontalSpeed(input.SyncSpeed, HorizLength(input.SyncVel), false);

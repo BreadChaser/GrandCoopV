@@ -119,6 +119,14 @@ namespace GrandCoopV.Tests
                 2, false, false, false,
                 new Vec3F(0f, 0f, 30f), new Vec3F(0f, 20f, 30f), new Vec3F(0f, 3.5f, 0f), new Vec3F(0f, 3.5f, 0f));
             Assert.True(PedLocomotionPolicy.EvaluateBypass(far).SnapPositionToSync);
+
+            var crane = new RemotePedLocomotionInput(
+                0, false, false, false,
+                new Vec3F(-52f, -2416f, 8.8f), new Vec3F(-52f, -2416f, 20.7f),
+                new Vec3F(0f, 0f, 0f), new Vec3F(0f, 0f, -44.3f));
+            RemotePedLocomotionDecision craneDec = PedLocomotionPolicy.EvaluateBypass(crane);
+            Assert.True(craneDec.SnapPositionToSync);
+            Assert.Equal(0f, craneDec.TargetVelocity.Z);
         }
 
         [Fact]
