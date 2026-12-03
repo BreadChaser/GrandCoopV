@@ -60,6 +60,7 @@ namespace GrandCoopV.Client
                 TickHostWingmanSpawn();
                 CheckHostProtagonistSwitch();
                 _worldState.TickHostWorldStateScan(now);
+                _fxAndParticipant.TickHost(Game.Player.Character, now, payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 // EVERY FRAME on Host: stop double vehicles & physics clipping BEFORE GTA V resolves a single crash impulse!
                 GuardHostAgainstDuplicateRemoteVehicles();
             }
@@ -102,6 +103,14 @@ namespace GrandCoopV.Client
                 TickBuddyAutoRespawnAndRegroup();
                 _doorSync.TickBuddyDoorSync();
                 TickBuddyWingmanSeat();
+                bool blockedByUiOrCut = _menuOpen || API.IsChatFocused || _buddyPlayingCutscene ||
+                                        _smoothRegroupPhase != SmoothRegroupPhase.Idle ||
+                                        Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+                bool extInvincible = _protectedForHostCutscene || _buddyDowned || _smoothRegroupProtectApplied ||
+                                     _buddySpawnProtectUntil != DateTime.MinValue;
+                _fxAndParticipant.TickPartner(
+                    bMe, now, _currentHostPlayerId, GetHostRemotePed(), _lastSeenHostPos,
+                    _meleeSync, blockedByUiOrCut, extInvincible);
                 _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
                     _coopHudEnabled,
                     _lastHostInMission,
