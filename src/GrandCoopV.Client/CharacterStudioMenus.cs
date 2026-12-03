@@ -123,17 +123,21 @@ namespace GrandCoopV.Client
             {
                 if (_dirty) SaveAndSyncProfile(true);
             };
+            _outfitSlotsMenu = CreateStudioMenu("SAVED OUTFIT SLOTS", "Save & equip up to 8 custom outfits (preserves your face & hair)");
             _presetsMenu = CreateStudioMenu("SWAG PRESETS", "One-click complete GTA Online outfits & styles");
             _faceMenu = CreateStudioMenu("FACE, HERITAGE & HAIR", "Customize parents, blend, hair, eyes & grooming");
             _clothingMenu = CreateStudioMenu("CLOTHING & OUTFITS", "Jackets, shirts, torso, pants & shoes");
             _gearMenu = CreateStudioMenu("GEAR & ACCESSORIES", "Masks, chains/ties, body armor & bags");
             _propsMenu = CreateStudioMenu("PROPS & JEWELRY", "Hats, glasses, earrings, watches & bracelets");
 
+            LoadSavedOutfitSlotsFromDisk();
             PopulateStudioMainMenu();
+            PopulateSavedOutfitSlotsMenu();
             PopulateStudioPresetsAndFaceMenus();
             PopulateStudioWardrobeMenus();
 
             _studioPool.Add(_studioMain);
+            _studioPool.Add(_outfitSlotsMenu);
             _studioPool.Add(_presetsMenu);
             _studioPool.Add(_faceMenu);
             _studioPool.Add(_clothingMenu);
@@ -194,6 +198,7 @@ namespace GrandCoopV.Client
             };
             _studioMain.Add(_uiStoryPedList);
 
+            _studioMain.AddSubMenu(_outfitSlotsMenu, ">>>");
             _studioMain.AddSubMenu(_presetsMenu, ">>>");
             _studioMain.AddSubMenu(_faceMenu, ">>>");
             _studioMain.AddSubMenu(_clothingMenu, ">>>");
@@ -203,6 +208,86 @@ namespace GrandCoopV.Client
             NativeItem itemSave = new NativeItem("Save & Sync Profile Now", "Saves your look permanently to your server profile and broadcasts it to all players.");
             itemSave.Activated += (s, e) => SaveAndSyncProfile(true);
             _studioMain.Add(itemSave);
+        }
+
+        private static string GetOutfitSlotsFilePath()
+        {
+            string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrandCoopV");
+            return System.IO.Path.Combine(dir, "outfit_slots.txt");
+        }
+
+        private void LoadSavedOutfitSlotsFromDisk()
+        {
+            _savedOutfitSlots.Clear();
+            try
+            {
+                string path = GetOutfitSlotsFilePath();
+                if (!System.IO.File.Exists(path)) return;
+                Dictionary<int, SavedOutfitSlot> loaded = SavedOutfitSlotStore.Deserialize(System.IO.File.ReadAllText(path));
+                foreach (KeyValuePair<int, SavedOutfitSlot> kv in loaded) _savedOutfitSlots[kv.Key] = kv.Value;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.LoadOutfitSlots", ex); }
+        }
+
+        private void PersistSavedOutfitSlotsToDisk()
+        {
+            try
+            {
+                string path = GetOutfitSlotsFilePath();
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllText(path, SavedOutfitSlotStore.Serialize(_savedOutfitSlots));
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.SaveOutfitSlots", ex); }
+        }
+
+        private void PopulateSavedOutfitSlotsMenu()
+        {
+            _uiOutfitSlotItems.Clear();
+            for (int slot = 1; slot <= SavedOutfitSlot.MaxSlots; slot++)
+            {
+                int slotNum = slot;
+                var item = new NativeListItem<string>(FormatOutfitSlotTitle(slotNum), "Left/Right picks action (Equip / Save Current / Clear), Enter runs it.", "Equip", "Save Current", "Clear");
+                item.Activated += (s, e) => HandleOutfitSlotAction(slotNum, item.SelectedIndex);
+                _uiOutfitSlotItems[slotNum] = item;
+                _outfitSlotsMenu.Add(item);
+            }
+        }
+
+        private string FormatOutfitSlotTitle(int slot)
+        {
+            return _savedOutfitSlots.ContainsKey(slot) ? ("Outfit Slot " + slot + " [Saved]") : ("Outfit Slot " + slot + " (Empty)");
+        }
+
+        private void HandleOutfitSlotAction(int slot, int actionIdx)
+        {
+            if (actionIdx == 0)
+            {
+                if (!_savedOutfitSlots.TryGetValue(slot, out SavedOutfitSlot saved) || saved == null)
+                {
+                    Notification.PostTicker("~y~Outfit Slot " + slot + ":~w~ Empty — pick 'Save Current' first.", false);
+                    return;
+                }
+                EnsureOnlineEnabled();
+                saved.ApplyTo(_profile.CompDraw, _profile.CompTex, _profile.PropDraw, _profile.PropTex);
+                MarkModifiedAndApply(true);
+                SyncStudioUiFromProfile();
+                Notification.PostTicker("~g~Outfit Slot " + slot + ":~w~ Equipped & synced!", false);
+            }
+            else if (actionIdx == 1)
+            {
+                _savedOutfitSlots[slot] = SavedOutfitSlot.Capture(slot, _profile.Gender, _profile.CompDraw, _profile.CompTex, _profile.PropDraw, _profile.PropTex);
+                PersistSavedOutfitSlotsToDisk();
+                if (_uiOutfitSlotItems.TryGetValue(slot, out NativeListItem<string> it)) it.Title = FormatOutfitSlotTitle(slot);
+                Notification.PostTicker("~g~Outfit Slot " + slot + ":~w~ Saved current outfit!", false);
+            }
+            else if (actionIdx == 2)
+            {
+                _savedOutfitSlots.Remove(slot);
+                PersistSavedOutfitSlotsToDisk();
+                if (_uiOutfitSlotItems.TryGetValue(slot, out NativeListItem<string> it)) it.Title = FormatOutfitSlotTitle(slot);
+                Notification.PostTicker("~y~Outfit Slot " + slot + ":~w~ Cleared.", false);
+            }
         }
 
         private void PopulateStudioPresetsAndFaceMenus()

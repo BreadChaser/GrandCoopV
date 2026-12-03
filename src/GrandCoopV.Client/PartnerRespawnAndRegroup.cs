@@ -137,27 +137,30 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // 2. Clean warp beside Host (request collision, probe real ground Z near Host, freeze until collision loads!)
+            // 2. Clean warp right beside Host (interior-safe so Partner never snaps onto a roof above Host!)
             if (destPos.LengthSquared() > 1f)
             {
+                bool hostInInterior = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, destPos.X, destPos.Y, destPos.Z) != 0 ||
+                                      (hostPed != null && hostPed.Exists() && Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, hostPed.Handle) != 0);
+                float offsetDist = hostInInterior ? 1.15f : 1.55f;
                 Vector3 warpPos = destPos;
                 if (hostPed != null && hostPed.Exists())
                 {
-                    warpPos = destPos - hostPed.ForwardVector * 2.4f + new Vector3(0f, 0f, 0.25f);
+                    warpPos = destPos - hostPed.ForwardVector * offsetDist + new Vector3(0f, 0f, hostInInterior ? 0.05f : 0.20f);
                 }
                 else
                 {
-                    warpPos = destPos + new Vector3(1.8f, 1.8f, 0.25f);
+                    warpPos = destPos + new Vector3(offsetDist * 0.7f, offsetDist * 0.7f, hostInInterior ? 0.05f : 0.20f);
                 }
 
                 Function.Call(Hash.REQUEST_COLLISION_AT_COORD, warpPos.X, warpPos.Y, warpPos.Z);
 
-                if (!hostInAirVeh)
+                if (!hostInAirVeh && !hostInInterior)
                 {
                     float gz;
-                    if (TryFindSafeGroundZ(warpPos, true, out gz))
+                    if (TryFindSafeGroundZ(warpPos, true, out gz) && gz <= destPos.Z + 1.2f)
                     {
-                        warpPos.Z = gz + 0.20f;
+                        warpPos.Z = gz + 0.15f;
                     }
                 }
 
@@ -228,14 +231,16 @@ namespace GrandCoopV.Client
 
                 if (waitMs >= 160.0 && (colLoaded || waitMs >= 650.0))
                 {
-                    // Now that collision is loaded, re-snap to exact ground Z before unfreezing so Partner NEVER spawns in the sky!
+                    // Now that collision is loaded, re-snap to exact ground Z before unfreezing (skip roof-snap when indoors!).
                     if (me != null && me.Exists() && !me.IsInVehicle())
                     {
                         Ped hostPed = GetHostRemotePed();
-                        if (!IsPedInAircraftOrParachute(hostPed))
+                        bool inInterior = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, me.Handle) != 0 ||
+                                          Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, me.Position.X, me.Position.Y, me.Position.Z) != 0;
+                        if (!IsPedInAircraftOrParachute(hostPed) && !inInterior)
                         {
                             float finalGz;
-                            if (TryFindSafeGroundZ(me.Position, true, out finalGz))
+                            if (TryFindSafeGroundZ(me.Position, true, out finalGz) && finalGz <= _smoothRegroupTargetPos.Z + 1.5f)
                             {
                                 if (me.Position.Z > finalGz + 1.2f || me.Position.Z < finalGz - 0.5f)
                                 {
@@ -508,8 +513,8 @@ namespace GrandCoopV.Client
                     }
                 }
                 float myHeightAbove = Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle);
-                bool badHeight = myHeightAbove > 3.5f || (hostPos.Length() > 1f && Math.Abs(me.Position.Z - hostPos.Z) > 6.5f);
-                if (hostPos.Length() > 1f && (me.Position.DistanceTo(hostPos) > 45f || badHeight))
+                bool badHeight = myHeightAbove > 3.5f || (hostPos.Length() > 1f && Math.Abs(me.Position.Z - hostPos.Z) > 2.5f);
+                if (hostPos.Length() > 1f && (me.Position.DistanceTo(hostPos) > 10f || badHeight))
                 {
                     BeginSmoothRegroup(hostPos, false, 0, -1, "cutscene_fallback");
                 }
