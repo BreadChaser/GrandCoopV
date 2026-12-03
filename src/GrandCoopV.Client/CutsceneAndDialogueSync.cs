@@ -759,65 +759,11 @@ namespace GrandCoopV.Client
             }
         }
 
-        private static bool IsPedInAircraftOrParachute(Ped p)
-        {
-            if (p == null || !p.Exists()) return false;
-            try
-            {
-                if (p.IsInVehicle() && p.CurrentVehicle != null && p.CurrentVehicle.Exists())
-                {
-                    Vehicle v = p.CurrentVehicle;
-                    if (v.IsPlane || v.IsHelicopter) return true;
-                }
-                int chute = Function.Call<int>(Hash.GET_PED_PARACHUTE_STATE, p.Handle);
-                if (chute > 0) return true;
-            }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.IsPedInAircraftOrParachute", coopEx); }
-            return false;
-        }
+        private bool IsPedInAircraftOrParachute(Ped p)
+            => ScreenEffectAndParticipantSync.IsPedAirborneOrInAircraft(p, _isHost && _fxAndParticipant.HasHostDrugSkyfallFx);
 
         private static bool TryFindSafeGroundZ(Vector3 refPos, bool allowDeepDrop, out float groundZ)
-        {
-            groundZ = refPos.Z;
-            float[] offsets = allowDeepDrop
-                ? new float[] { 2.5f, 12.0f, 50.0f, 200.0f, 600.0f }
-                : new float[] { 2.5f, 10.0f, 30.0f };
-
-            for (int i = 0; i < offsets.Length; i++)
-            {
-                float probeZ = refPos.Z + offsets[i];
-                if (probeZ > 1200f) probeZ = 1200f;
-                OutputArgument outZ = new OutputArgument();
-                bool ok = Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, refPos.X, refPos.Y, probeZ, outZ, false);
-                if (ok)
-                {
-                    float gz = outZ.GetResult<float>();
-                    if (Math.Abs(gz) < 0.001f && Math.Abs(refPos.Z) > 6.0f) continue;
-                    if (gz > -180f && gz < 1200f)
-                    {
-                        if (!allowDeepDrop && Math.Abs(gz - refPos.Z) > 15f) continue;
-                        groundZ = gz;
-                        return true;
-                    }
-                }
-            }
-
-            if (allowDeepDrop)
-            {
-                OutputArgument outHigh = new OutputArgument();
-                if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, refPos.X, refPos.Y, 900.0f, outHigh, false))
-                {
-                    float gz = outHigh.GetResult<float>();
-                    if (Math.Abs(gz) >= 0.001f && gz > -180f && gz < 1200f)
-                    {
-                        groundZ = gz;
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
+            => ScreenEffectAndParticipantSync.TryFindSafeGroundZ(refPos, allowDeepDrop, out groundZ);
 
         private void SendHostCutsceneStop()
         {

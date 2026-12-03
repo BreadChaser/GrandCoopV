@@ -168,6 +168,7 @@ namespace GrandCoopV.Client
             _lastLocalBikeSig = "";
             RemotePedAnimStabilizer.ClearCaches();
             _meleeSync.Clear();
+            _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: true);
             _missionProps?.Clear();
             _explosions?.Clear();
         }

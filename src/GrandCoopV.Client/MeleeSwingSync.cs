@@ -8,8 +8,8 @@ using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
-    // Local melee swing detection (real melee animations first, key fallback only when unarmed / melee weapon)
-    // and one-shot smooth playback of remote players' swings.
+    // Local melee swing, scripted mission/activity animation, and scenario detection,
+    // plus reliable remote playback while holding RAGECOOP's WalkTo() bypass.
     internal sealed class MeleeSwingSync
     {
         private sealed class RemoteSwing
@@ -22,6 +22,8 @@ namespace GrandCoopV.Client
             public bool Played;
             public bool Retried;
             public bool IsScripted;
+            public bool IsScenario;
+            public bool AllowInVehicle;
             public int PlayFlags;
         }
 
@@ -46,38 +48,82 @@ namespace GrandCoopV.Client
             _fallbackToggle = 0;
         }
 
-        // Detects Story Mode scripted mission/activity animations (Yoga, hacking, drilling, C4, phone, etc.)
-        // with near-zero cost by checking HAS_ANIM_DICT_LOADED(dict) first.
+        // Exposes a nearby remote player's current joinable social/activity animation or scenario
+        // (Yoga, drinking, smoking, dancing, push-ups, emotes) so Partner can optionally press E to join in.
+        public bool TryGetRemoteJoinableActivity(
+            int playerId,
+            out bool isScenario,
+            out string dict,
+            out string clipOrScenario,
+            out int playFlags)
+        {
+            isScenario = false;
+            dict = null;
+            clipOrScenario = null;
+            playFlags = 0;
+            if (playerId == 0 || !_active.TryGetValue(playerId, out RemoteSwing st) || st == null) return false;
+            if (!st.IsScripted && !st.IsScenario) return false;
+            if ((DateTime.UtcNow - st.Start).TotalMilliseconds >= st.DurationMs) return false;
+            if (!ScriptedAnimCatalog.IsJoinableActivity(st.IsScenario ? ScriptedAnimCatalog.ScenarioSentinelDict : st.Dict, st.Clip))
+                return false;
+
+            isScenario = st.IsScenario;
+            dict = st.Dict;
+            clipOrScenario = st.Clip;
+            playFlags = st.PlayFlags;
+            return true;
+        }
+
+        // Detects Story Mode scripted mission/activity animations AND active scenarios (Yoga, hacking, drilling,
+        // C4, bong, drinking, smoking, sitting, emotes, etc.) with near-zero idle cost.
         public bool TryDetectLocalScriptedAnim(Ped me, DateTime now, out string encodedAnim)
         {
             encodedAnim = null;
             if ((now - _lastScriptedScan).TotalMilliseconds < 220.0) return false;
             _lastScriptedScan = now;
 
-            string foundDict = null;
-            string foundClip = null;
-            ScriptedAnimGroup[] groups = ScriptedAnimCatalog.Groups;
-            for (int i = 0; i < groups.Length; i++)
+            bool inVeh = me.IsInVehicle();
+            string foundKey = null;
+
+            // 1. Check active Scenario first (single native bool gate — zero probes when not in a scenario!)
+            if (!inVeh && Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, me.Handle))
             {
-                ScriptedAnimGroup g = groups[i];
-                if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, g.Dict)) continue;
-                string clip = FindPlayingClip(me, g.Dict, g.Clips);
-                if (clip != null)
+                string[] scenarios = ScriptedAnimCatalog.Scenarios;
+                for (int i = 0; i < scenarios.Length; i++)
                 {
-                    foundDict = g.Dict;
-                    foundClip = clip;
-                    break;
+                    if (Function.Call<bool>(Hash.IS_PED_USING_SCENARIO, me.Handle, scenarios[i]))
+                    {
+                        foundKey = MeleeSwingMessage.EncodeAnim(ScriptedAnimCatalog.ScenarioSentinelDict, scenarios[i]);
+                        break;
+                    }
                 }
             }
 
-            if (foundDict != null)
+            // 2. Check loaded scripted animation dicts (gated on HAS_ANIM_DICT_LOADED)
+            if (foundKey == null)
             {
-                string key = MeleeSwingMessage.EncodeAnim(foundDict, foundClip);
-                if (key.Length <= 96 && (key != _lastLocalScriptedAnim || (now - _lastScriptedSend).TotalMilliseconds >= 1100.0))
+                ScriptedAnimGroup[] groups = ScriptedAnimCatalog.Groups;
+                for (int i = 0; i < groups.Length; i++)
                 {
-                    _lastLocalScriptedAnim = key;
+                    ScriptedAnimGroup g = groups[i];
+                    if (inVeh && !g.AllowInVehicle) continue;
+                    if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, g.Dict)) continue;
+                    string clip = FindPlayingClip(me, g.Dict, g.Clips);
+                    if (clip != null)
+                    {
+                        foundKey = MeleeSwingMessage.EncodeAnim(g.Dict, clip);
+                        break;
+                    }
+                }
+            }
+
+            if (foundKey != null)
+            {
+                if (foundKey.Length <= 96 && (foundKey != _lastLocalScriptedAnim || (now - _lastScriptedSend).TotalMilliseconds >= 1100.0))
+                {
+                    _lastLocalScriptedAnim = foundKey;
                     _lastScriptedSend = now;
-                    encodedAnim = key;
+                    encodedAnim = foundKey;
                     return true;
                 }
                 return false;
@@ -99,7 +145,7 @@ namespace GrandCoopV.Client
             encodedAnim = null;
             heavy = false;
             if ((now - _lastSend).TotalMilliseconds < 280) return false;
-            if (me.IsJumping || me.IsVaulting || me.IsClimbing || me.IsRagdoll || me.IsInCover) return false;
+            if (me.IsInVehicle() || me.IsJumping || me.IsVaulting || me.IsClimbing || me.IsRagdoll || me.IsInCover) return false;
 
             MeleeStyle style = ClassifyHeldWeapon(me);
             if (style == MeleeStyle.None) return false;
@@ -146,6 +192,28 @@ namespace GrandCoopV.Client
                 return;
             }
 
+            if (ScriptedAnimCatalog.IsScenarioSentinel(msg.Dict))
+            {
+                if (!ScriptedAnimCatalog.IsKnownScenario(msg.Clip)) return;
+                _pendingClear.Remove(senderId);
+                if (_active.TryGetValue(senderId, out RemoteSwing existingScen) &&
+                    existingScen.IsScenario &&
+                    string.Equals(existingScen.Clip, msg.Clip, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingScen.Start = DateTime.UtcNow;
+                    return;
+                }
+                _active[senderId] = new RemoteSwing
+                {
+                    Dict = ScriptedAnimCatalog.ScenarioSentinelDict,
+                    Clip = msg.Clip,
+                    Start = DateTime.UtcNow,
+                    DurationMs = 3200,
+                    IsScenario = true
+                };
+                return;
+            }
+
             if (ScriptedAnimCatalog.IsKnownScriptedDict(msg.Dict))
             {
                 _pendingClear.Remove(senderId);
@@ -162,8 +230,9 @@ namespace GrandCoopV.Client
                     Dict = msg.Dict,
                     Clip = msg.Clip,
                     Start = DateTime.UtcNow,
-                    DurationMs = 2800,
+                    DurationMs = 3500,
                     IsScripted = true,
+                    AllowInVehicle = ScriptedAnimCatalog.AllowsInVehicle(msg.Dict),
                     PlayFlags = ScriptedAnimCatalog.GetPlayFlags(msg.Dict)
                 };
                 return;
@@ -181,7 +250,7 @@ namespace GrandCoopV.Client
             };
         }
 
-        // Plays each swing ONCE with a normal blend-in, and sustains scripted mission/activity poses cleanly.
+        // Plays each swing ONCE with a normal blend-in, and sustains scripted mission/activity poses & scenarios cleanly.
         // RAGECOOP's WalkTo() is bypassed while active (see RemotePedAnimStabilizer), so nothing wipes the animation.
         public void TickRemote(Func<int, Ped> getRemotePed)
         {
@@ -190,7 +259,11 @@ namespace GrandCoopV.Client
                 foreach (int pid in _pendingClear)
                 {
                     Ped ped = getRemotePed(pid);
-                    if (ped != null && ped.Exists() && !ped.IsInVehicle() && !ped.IsDead) ped.Task.ClearAll();
+                    if (ped != null && ped.Exists() && !ped.IsDead)
+                    {
+                        if (ped.IsInVehicle()) ped.Task.ClearSecondary();
+                        else ped.Task.ClearAll();
+                    }
                 }
                 _pendingClear.Clear();
             }
@@ -203,7 +276,8 @@ namespace GrandCoopV.Client
             {
                 RemoteSwing st = kv.Value;
                 double elapsedMs = (now - st.Start).TotalMilliseconds;
-                if (elapsedMs >= st.DurationMs || (!st.Played && elapsedMs > 1200))
+                double unplayedLimitMs = (st.IsScripted || st.IsScenario) ? 4500.0 : 1200.0;
+                if (elapsedMs >= st.DurationMs || (!st.Played && elapsedMs > unplayedLimitMs))
                 {
                     if (expired == null) expired = new List<int>();
                     expired.Add(kv.Key);
@@ -211,7 +285,22 @@ namespace GrandCoopV.Client
                 }
 
                 Ped ped = getRemotePed(kv.Key);
-                if (ped == null || !ped.Exists() || ped.IsInVehicle() || ped.IsDead) continue;
+                if (ped == null || !ped.Exists() || ped.IsDead) continue;
+                if (ped.IsInVehicle() && !st.AllowInVehicle) continue;
+
+                if (st.IsScenario)
+                {
+                    if (!st.Played ||
+                        ((now - st.PlayedAt).TotalMilliseconds > 500 &&
+                         !Function.Call<bool>(Hash.IS_PED_USING_SCENARIO, ped.Handle, st.Clip)))
+                    {
+                        ped.Task.ClearAll();
+                        Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, ped.Handle, st.Clip, 0, true);
+                        st.Played = true;
+                        st.PlayedAt = now;
+                    }
+                    continue;
+                }
 
                 Function.Call(Hash.REQUEST_ANIM_DICT, st.Dict);
                 if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, st.Dict)) continue;
@@ -245,10 +334,14 @@ namespace GrandCoopV.Client
                 for (int i = 0; i < expired.Count; i++)
                 {
                     int pid = expired[i];
-                    if (_active.TryGetValue(pid, out RemoteSwing done) && done.IsScripted)
+                    if (_active.TryGetValue(pid, out RemoteSwing done) && (done.IsScripted || done.IsScenario))
                     {
                         Ped ped = getRemotePed(pid);
-                        if (ped != null && ped.Exists() && !ped.IsInVehicle() && !ped.IsDead) ped.Task.ClearAll();
+                        if (ped != null && ped.Exists() && !ped.IsDead)
+                        {
+                            if (ped.IsInVehicle()) ped.Task.ClearSecondary();
+                            else ped.Task.ClearAll();
+                        }
                     }
                     _active.Remove(pid);
                 }
@@ -259,6 +352,11 @@ namespace GrandCoopV.Client
         {
             if (st.IsScripted)
             {
+                bool upperOnly = (st.PlayFlags & 16) != 0;
+                if (!upperOnly && !ped.IsInVehicle())
+                {
+                    ped.Task.ClearAll();
+                }
                 Function.Call(Hash.TASK_PLAY_ANIM, ped.Handle, st.Dict, st.Clip, 4.0f, -4.0f, -1, st.PlayFlags, 0f, false, false, false);
                 return;
             }

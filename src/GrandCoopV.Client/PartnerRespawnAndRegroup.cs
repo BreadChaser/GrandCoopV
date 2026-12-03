@@ -57,7 +57,7 @@ namespace GrandCoopV.Client
             if (_smoothRegroupProtectApplied)
             {
                 _smoothRegroupProtectApplied = false;
-                if (me != null && me.Exists() && !_protectedForHostCutscene && !_buddyDowned && _buddySpawnProtectUntil == DateTime.MinValue)
+                if (me != null && me.Exists() && !_protectedForHostCutscene && !_buddyDowned && _buddySpawnProtectUntil == DateTime.MinValue && !_fxAndParticipant.IsSkyfallProtected)
                 {
                     me.IsInvincible = false;
                 }
@@ -345,7 +345,7 @@ namespace GrandCoopV.Client
             if (_buddySpawnProtectUntil != DateTime.MinValue && now >= _buddySpawnProtectUntil)
             {
                 _buddySpawnProtectUntil = DateTime.MinValue;
-                if (!_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied)
+                if (!_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied && !_fxAndParticipant.IsSkyfallProtected)
                 {
                     me.IsInvincible = false;
                 }

@@ -131,7 +131,7 @@ namespace GrandCoopV.Client
                 else if (_protectedForHostCutscene)
                 {
                     _protectedForHostCutscene = false;
-                    if (!_smoothRegroupProtectApplied && !_buddyDowned && _buddySpawnProtectUntil == DateTime.MinValue)
+                    if (!_smoothRegroupProtectApplied && !_buddyDowned && _buddySpawnProtectUntil == DateTime.MinValue && !_fxAndParticipant.IsSkyfallProtected)
                     {
                         me.IsInvincible = false;
                     }
@@ -842,7 +842,7 @@ namespace GrandCoopV.Client
         {
             if (_menuOpen || API.IsChatFocused) return;
             Ped me = Game.Player.Character;
-            if (me == null || !me.Exists() || me.IsDead || me.IsInVehicle()) return;
+            if (me == null || !me.Exists() || me.IsDead) return;
 
             DateTime now = DateTime.UtcNow;
             if (_meleeSync.TryDetectLocalScriptedAnim(me, now, out string scriptedAnim))
@@ -850,6 +850,7 @@ namespace GrandCoopV.Client
                 API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, scriptedAnim, 0);
                 return;
             }
+            if (me.IsInVehicle()) return;
             if (_meleeSync.TryDetectLocal(me, now, out string anim, out bool heavy))
             {
                 API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, anim, heavy ? 1 : 0);
@@ -861,14 +862,21 @@ namespace GrandCoopV.Client
             if (!_running || !MeleeSwingMessage.TryDecode(e?.Args, out MeleeSwingMessage msg)) return;
             int senderId = msg.SenderId;
             bool heavy = msg.Heavy;
-            bool isScripted = ScriptedAnimCatalog.IsScriptedOrStopDict(msg.Dict);
-            bool kick = !isScripted && msg.Clip.Contains("kick");
+            bool isMetaFxOrAct = ScreenEffectCatalog.IsEffectPacket(msg.Dict) || CoopParticipantPolicy.IsActivityPacket(msg.Dict);
+            bool isNonMelee = isMetaFxOrAct || ScriptedAnimCatalog.IsNonMeleePacket(msg.Dict);
+            bool kick = !isNonMelee && msg.Clip.Contains("kick");
 
             API.QueueAction(() =>
             {
                 if (!_running) return;
+                if (isMetaFxOrAct)
+                {
+                    bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);
+                    _fxAndParticipant.HandleRelayPacket(msg.Dict, msg.Clip, fromHost);
+                    return;
+                }
                 _meleeSync.BeginRemote(senderId, msg);
-                if (isScripted) return;
+                if (isNonMelee) return;
 
                 Ped remotePed = GetRemotePlayerPed(senderId);
                 if (remotePed == null || !remotePed.Exists() || remotePed.IsInVehicle()) return;
