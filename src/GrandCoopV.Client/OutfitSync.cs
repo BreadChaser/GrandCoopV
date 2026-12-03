@@ -345,7 +345,7 @@ namespace GrandCoopV.Client
                             Ped np = near[i];
                             if (np == null || !np.Exists()) continue;
                             int mh = np.Model.Hash;
-                            if (mh == 0 || IsFreemodePedModel(mh) || !sentModels.Add(mh)) continue;
+                            if (mh == 0 || !_isStoryProtagonistModel(mh) || !sentModels.Add(mh)) continue;
                             string slotKey = "MODEL_" + mh.ToString("X", CultureInfo.InvariantCulture);
                             CapturePedHandleOutfitStrings(np.Handle, out string cStr, out string pStr);
                             string sig = mh + "|" + cStr + "|" + pStr;
@@ -497,7 +497,10 @@ namespace GrandCoopV.Client
                 int curT = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, pedHandle, c);
                 if (curD != draw[c] || curT != tex[c])
                 {
-                    Function.Call(Hash.SET_PED_COMPONENT_VARIATION, pedHandle, c, draw[c], tex[c], pal[c]);
+                    if (Function.Call<bool>(Hash.IS_PED_COMPONENT_VARIATION_VALID, pedHandle, c, draw[c], tex[c]))
+                    {
+                        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, pedHandle, c, draw[c], tex[c], pal[c]);
+                    }
                 }
             }
         }
@@ -631,7 +634,7 @@ namespace GrandCoopV.Client
                             Ped np = near[i];
                             if (np == null || !np.Exists() || np.Handle == me.Handle || appliedHandles.Contains(np.Handle)) continue;
                             int mh = np.Model.Hash;
-                            if (IsFreemodePedModel(mh)) continue;
+                            if (!_isStoryProtagonistModel(mh)) continue;
                             if (_hostOutfitsByModel.TryGetValue(mh, out StoredPedOutfit o) && o != null)
                             {
                                 appliedHandles.Add(np.Handle);
