@@ -93,6 +93,20 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void ScriptedAnimCatalog_CoversYogaAndMissionDictsWithinWireLimit()
+        {
+            Assert.True(ScriptedAnimCatalog.IsKnownScriptedDict("missfam5_yoga"));
+            Assert.True(ScriptedAnimCatalog.IsKnownScriptedDict("anim@heists@ornate_bank@hack"));
+            Assert.True(ScriptedAnimCatalog.IsStopSentinel(ScriptedAnimCatalog.StopSentinelDict));
+            Assert.False(ScriptedAnimCatalog.IsScriptedOrStopDict(MeleeSwingPolicy.UnarmedDict));
+            Assert.All(ScriptedAnimCatalog.Groups, g =>
+            {
+                Assert.NotEmpty(g.Clips);
+                Assert.All(g.Clips, c => Assert.True(MeleeSwingMessage.EncodeAnim(g.Dict, c).Length <= 96));
+            });
+        }
+
+        [Fact]
         public void RemoteSwing_PlaysOnceWithSoftFlags()
         {
             Assert.Equal(0, MeleeSwingPolicy.PlayFlag("kick_close_a", true));

@@ -844,7 +844,13 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead || me.IsInVehicle()) return;
 
-            if (_meleeSync.TryDetectLocal(me, DateTime.UtcNow, out string anim, out bool heavy))
+            DateTime now = DateTime.UtcNow;
+            if (_meleeSync.TryDetectLocalScriptedAnim(me, now, out string scriptedAnim))
+            {
+                API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, scriptedAnim, 0);
+                return;
+            }
+            if (_meleeSync.TryDetectLocal(me, now, out string anim, out bool heavy))
             {
                 API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, anim, heavy ? 1 : 0);
             }
@@ -855,12 +861,14 @@ namespace GrandCoopV.Client
             if (!_running || !MeleeSwingMessage.TryDecode(e?.Args, out MeleeSwingMessage msg)) return;
             int senderId = msg.SenderId;
             bool heavy = msg.Heavy;
-            bool kick = msg.Clip.Contains("kick");
+            bool isScripted = ScriptedAnimCatalog.IsScriptedOrStopDict(msg.Dict);
+            bool kick = !isScripted && msg.Clip.Contains("kick");
 
             API.QueueAction(() =>
             {
                 if (!_running) return;
                 _meleeSync.BeginRemote(senderId, msg);
+                if (isScripted) return;
 
                 Ped remotePed = GetRemotePlayerPed(senderId);
                 if (remotePed == null || !remotePed.Exists() || remotePed.IsInVehicle()) return;
