@@ -21,10 +21,16 @@ namespace GrandCoopV.Client
             public int DurationMs;
             public bool Played;
             public bool Retried;
+            public bool IsScripted;
+            public int PlayFlags;
         }
 
         private readonly Dictionary<int, RemoteSwing> _active = new Dictionary<int, RemoteSwing>();
+        private readonly HashSet<int> _pendingClear = new HashSet<int>();
         private DateTime _lastSend = DateTime.MinValue;
+        private DateTime _lastScriptedScan = DateTime.MinValue;
+        private DateTime _lastScriptedSend = DateTime.MinValue;
+        private string _lastLocalScriptedAnim = "";
         private int _fallbackToggle = 0;
 
         public bool IsActive(int playerId) => _active.ContainsKey(playerId);
@@ -32,8 +38,59 @@ namespace GrandCoopV.Client
         public void Clear()
         {
             _active.Clear();
+            _pendingClear.Clear();
             _lastSend = DateTime.MinValue;
+            _lastScriptedScan = DateTime.MinValue;
+            _lastScriptedSend = DateTime.MinValue;
+            _lastLocalScriptedAnim = "";
             _fallbackToggle = 0;
+        }
+
+        // Detects Story Mode scripted mission/activity animations (Yoga, hacking, drilling, C4, phone, etc.)
+        // with near-zero cost by checking HAS_ANIM_DICT_LOADED(dict) first.
+        public bool TryDetectLocalScriptedAnim(Ped me, DateTime now, out string encodedAnim)
+        {
+            encodedAnim = null;
+            if ((now - _lastScriptedScan).TotalMilliseconds < 220.0) return false;
+            _lastScriptedScan = now;
+
+            string foundDict = null;
+            string foundClip = null;
+            ScriptedAnimGroup[] groups = ScriptedAnimCatalog.Groups;
+            for (int i = 0; i < groups.Length; i++)
+            {
+                ScriptedAnimGroup g = groups[i];
+                if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, g.Dict)) continue;
+                string clip = FindPlayingClip(me, g.Dict, g.Clips);
+                if (clip != null)
+                {
+                    foundDict = g.Dict;
+                    foundClip = clip;
+                    break;
+                }
+            }
+
+            if (foundDict != null)
+            {
+                string key = MeleeSwingMessage.EncodeAnim(foundDict, foundClip);
+                if (key.Length <= 96 && (key != _lastLocalScriptedAnim || (now - _lastScriptedSend).TotalMilliseconds >= 1100.0))
+                {
+                    _lastLocalScriptedAnim = key;
+                    _lastScriptedSend = now;
+                    encodedAnim = key;
+                    return true;
+                }
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(_lastLocalScriptedAnim))
+            {
+                _lastLocalScriptedAnim = "";
+                _lastScriptedSend = now;
+                encodedAnim = MeleeSwingMessage.EncodeAnim(ScriptedAnimCatalog.StopSentinelDict, ScriptedAnimCatalog.StopSentinelClip);
+                return true;
+            }
+            return false;
         }
 
         // Returns the "dict|clip" payload for EVT_MELEE_SWING when the local player just swung.
@@ -83,6 +140,36 @@ namespace GrandCoopV.Client
 
         public void BeginRemote(int senderId, MeleeSwingMessage msg)
         {
+            if (ScriptedAnimCatalog.IsStopSentinel(msg.Dict))
+            {
+                if (_active.Remove(senderId)) _pendingClear.Add(senderId);
+                return;
+            }
+
+            if (ScriptedAnimCatalog.IsKnownScriptedDict(msg.Dict))
+            {
+                _pendingClear.Remove(senderId);
+                if (_active.TryGetValue(senderId, out RemoteSwing existing) &&
+                    existing.IsScripted &&
+                    string.Equals(existing.Dict, msg.Dict, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(existing.Clip, msg.Clip, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing.Start = DateTime.UtcNow;
+                    return;
+                }
+                _active[senderId] = new RemoteSwing
+                {
+                    Dict = msg.Dict,
+                    Clip = msg.Clip,
+                    Start = DateTime.UtcNow,
+                    DurationMs = 2800,
+                    IsScripted = true,
+                    PlayFlags = ScriptedAnimCatalog.GetPlayFlags(msg.Dict)
+                };
+                return;
+            }
+
+            _pendingClear.Remove(senderId);
             string dict = MeleeSwingPolicy.IsKnownDict(msg.Dict) ? msg.Dict : MeleeSwingPolicy.UnarmedDict;
             string clip = msg.Clip;
             _active[senderId] = new RemoteSwing
@@ -94,10 +181,20 @@ namespace GrandCoopV.Client
             };
         }
 
-        // Plays each swing ONCE with a normal blend-in. RAGECOOP's WalkTo() is bypassed while a swing is active
-        // (see RemotePedAnimStabilizer), so nothing wipes the animation every frame any more.
+        // Plays each swing ONCE with a normal blend-in, and sustains scripted mission/activity poses cleanly.
+        // RAGECOOP's WalkTo() is bypassed while active (see RemotePedAnimStabilizer), so nothing wipes the animation.
         public void TickRemote(Func<int, Ped> getRemotePed)
         {
+            if (_pendingClear.Count > 0)
+            {
+                foreach (int pid in _pendingClear)
+                {
+                    Ped ped = getRemotePed(pid);
+                    if (ped != null && ped.Exists() && !ped.IsInVehicle() && !ped.IsDead) ped.Task.ClearAll();
+                }
+                _pendingClear.Clear();
+            }
+
             if (_active.Count == 0) return;
 
             DateTime now = DateTime.UtcNow;
@@ -106,7 +203,7 @@ namespace GrandCoopV.Client
             {
                 RemoteSwing st = kv.Value;
                 double elapsedMs = (now - st.Start).TotalMilliseconds;
-                if (elapsedMs >= st.DurationMs || (!st.Played && elapsedMs > 800))
+                if (elapsedMs >= st.DurationMs || (!st.Played && elapsedMs > 1200))
                 {
                     if (expired == null) expired = new List<int>();
                     expired.Add(kv.Key);
@@ -121,27 +218,50 @@ namespace GrandCoopV.Client
 
                 if (!st.Played)
                 {
-                    PlaySwing(ped, st, 0f);
+                    PlayAnim(ped, st, 0f);
                     st.Played = true;
                     st.PlayedAt = now;
+                }
+                else if (st.IsScripted)
+                {
+                    if ((now - st.PlayedAt).TotalMilliseconds > 350 &&
+                        !Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, ped.Handle, st.Dict, st.Clip, 3))
+                    {
+                        st.PlayedAt = now;
+                        PlayAnim(ped, st, 0f);
+                    }
                 }
                 else if (!st.Retried && (now - st.PlayedAt).TotalMilliseconds > 120 && elapsedMs < st.DurationMs * 0.6 &&
                          !Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, ped.Handle, st.Dict, st.Clip, 3))
                 {
                     // Something outside our control cleared it early: restart once at the current phase.
                     st.Retried = true;
-                    PlaySwing(ped, st, (float)(elapsedMs / st.DurationMs));
+                    PlayAnim(ped, st, (float)(elapsedMs / st.DurationMs));
                 }
             }
 
             if (expired != null)
             {
-                for (int i = 0; i < expired.Count; i++) _active.Remove(expired[i]);
+                for (int i = 0; i < expired.Count; i++)
+                {
+                    int pid = expired[i];
+                    if (_active.TryGetValue(pid, out RemoteSwing done) && done.IsScripted)
+                    {
+                        Ped ped = getRemotePed(pid);
+                        if (ped != null && ped.Exists() && !ped.IsInVehicle() && !ped.IsDead) ped.Task.ClearAll();
+                    }
+                    _active.Remove(pid);
+                }
             }
         }
 
-        private static void PlaySwing(Ped ped, RemoteSwing st, float phase)
+        private static void PlayAnim(Ped ped, RemoteSwing st, float phase)
         {
+            if (st.IsScripted)
+            {
+                Function.Call(Hash.TASK_PLAY_ANIM, ped.Handle, st.Dict, st.Clip, 4.0f, -4.0f, -1, st.PlayFlags, 0f, false, false, false);
+                return;
+            }
             bool moving = ped.Velocity.Length() >= 1.8f;
             if (!moving && phase <= 0.001f)
             {
