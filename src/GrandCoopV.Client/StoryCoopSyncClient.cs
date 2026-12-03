@@ -160,6 +160,7 @@ namespace GrandCoopV.Client
         private bool _pendingDlgPhone = false;
         private int _pendingDlgSlot = 7;
         private DateTime _pendingDlgRequestedAt = DateTime.MinValue;
+        private string _lastSyncedDialogueTag = "";
 
         // Buddy pending native cutscene replay & auto-regroup / auto-respawn
         private string _pendingCutscene = "";
@@ -175,6 +176,7 @@ namespace GrandCoopV.Client
         private readonly HashSet<int> _hostOriginatedVehHandles = new HashSet<int>();
 #if GRANDCOOP_DEVTOOLS
         private readonly BugReportController _bugReport = new BugReportController();
+        private readonly WorldTelemetryCollector _worldTelemetry = new WorldTelemetryCollector();
 #endif
         private readonly HashSet<int> _boostedAllyVehHandles = new HashSet<int>();
         private readonly HashSet<int> _reportedDeadAllyVehHandles = new HashSet<int>();

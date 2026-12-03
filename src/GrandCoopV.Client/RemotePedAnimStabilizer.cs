@@ -646,6 +646,33 @@ namespace GrandCoopV.Client
             return false;
         }
 
+        // Read-only count of unattached, non-protected world weapon/component props near `center` (for telemetry).
+        public static int CountOrphanedWorldWeaponProps(Vector3 center, Func<int, bool> isManagedMissionProp)
+        {
+            HashSet<int> wepModels = GetWeaponModelHashes();
+            if (wepModels.Count == 0) return 0;
+            int count = 0;
+            try
+            {
+                Prop[] nearby = World.GetNearbyProps(center, 35f);
+                if (nearby == null || nearby.Length == 0) return 0;
+                HashSet<int> heldHandles = null;
+                for (int i = 0; i < nearby.Length; i++)
+                {
+                    Prop prop = nearby[i];
+                    if (prop == null || !prop.Exists() || !wepModels.Contains(prop.Model.Hash)) continue;
+                    int h = prop.Handle;
+                    if (IsProtectedWorldWeaponProp(prop, h)) continue;
+                    if (isManagedMissionProp != null && isManagedMissionProp(h)) continue;
+                    if (heldHandles == null) heldHandles = CollectHeldWeaponHandles(center);
+                    if (heldHandles.Contains(h) || IsAttachedToExistingOwner(h, heldHandles)) continue;
+                    count++;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.CountOrphanedWorldWeaponProps", ex); }
+            return count;
+        }
+
         // Sweeps unattached or orphan-attached world weapon/component props leaked by RAGECOOP's CREATE_WEAPON_OBJECT.
         public static int SweepOrphanedWorldWeaponProps(Vector3 center, Func<int, bool> isManagedMissionProp)
         {

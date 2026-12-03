@@ -59,6 +59,7 @@ namespace GrandCoopV.Client
         }
 
         public int MirrorCount => _mirrors.Count;
+        public int HostPropCount => _lastSent.Count;
 
         public bool IsManagedHandle(int handle)
         {

@@ -222,6 +222,7 @@ namespace GrandCoopV.Client
             }
 
             // The optional 5th argument keeps non-phone dialogue byte-compatible with older clients.
+            _lastSyncedDialogueTag = textBlock + ":" + rootLabel;
             if (isPhoneCall) API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString(), true);
             else API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString());
             if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured " + (isPhoneCall ? "phone call: " : "dialogue: ") + textBlock + " / " + rootLabel + " (" + spkSb + ")");
@@ -238,6 +239,7 @@ namespace GrandCoopV.Client
             string speakers = e.Args[2] as string ?? "";
             string lines = e.Args.Length >= 4 ? (e.Args[3] as string ?? "") : "";
             if (string.IsNullOrEmpty(block) || string.IsNullOrEmpty(root)) return;
+            _lastSyncedDialogueTag = block + ":" + root;
             bool hostSawPhone = SafeArgs.TryGetBool(e.Args, 4, out bool phoneFlag) && phoneFlag;
             bool isPhone = DialogueSyncPolicy.IsPhoneCall(hostSawPhone, root);
 

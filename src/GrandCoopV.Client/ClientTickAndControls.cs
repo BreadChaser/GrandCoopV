@@ -173,6 +173,19 @@ namespace GrandCoopV.Client
                 _lastTelemSend = now;
                 SendPeriodicTelemetry();
             }
+#if GRANDCOOP_DEVTOOLS
+            if (_roleKnown)
+            {
+                _worldTelemetry.Tick(now, new WorldTelemetryCollector.Context(
+                    _isHost, _buddyPlayingCutscene,
+                    _isHost ? _hostCutsceneSentName : _activeCutsceneName,
+                    _lastSyncedDialogueTag,
+                    _missionProps.HostPropCount, _missionProps.MirrorCount,
+                    _lastHostHasObj, _lastHostObjPos,
+                    GetRemotePlayerPed, IsRemoteSyncedVehicle,
+                    _radioHud.GetVehicleSyncIdForRadio, _missionProps.IsManagedHandle));
+            }
+#endif
         }
 
 
