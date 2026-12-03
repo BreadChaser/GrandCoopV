@@ -51,6 +51,35 @@ namespace GrandCoopV.Core
     // world prop interaction matching, and SHA-256 protected Partner co-op weapon loadout persistence.
     public static class WeaponAttachmentCatalog
     {
+        private static readonly HashSet<uint> ThrowableOrProjectileWeaponHashes = BuildJoaatSet(new[]
+        {
+            "WEAPON_GRENADE", "WEAPON_STICKYBOMB", "WEAPON_PROXMINE", "WEAPON_PIPEBOMB",
+            "WEAPON_MOLOTOV", "WEAPON_BZGAS", "WEAPON_SMOKEGRENADE", "WEAPON_FLARE",
+            "WEAPON_SNOWBALL", "WEAPON_BALL", "WEAPON_ACIDPACKAGE",
+            "WEAPON_PETROLCAN", "WEAPON_HAZARDCAN", "WEAPON_FERTILIZERCAN",
+            "WEAPON_FIREEXTINGUISHER", "GADGET_PARACHUTE", "GADGET_NIGHTVISION"
+        });
+
+        private static readonly HashSet<uint> ThrowableWeaponGroupHashes = BuildJoaatSet(new[]
+        {
+            "GROUP_THROWN", "GROUP_PETROLCAN", "GROUP_FIREEXTINGUISHER", "GROUP_DIGISCANNER"
+        });
+
+        private static HashSet<uint> BuildJoaatSet(string[] names)
+        {
+            var set = new HashSet<uint>();
+            for (int i = 0; i < names.Length; i++) set.Add(ComputeJoaat(names[i]));
+            return set;
+        }
+
+        // True for throwable explosives, canisters, and gadgets whose world projectile shares the weapon model.
+        // These must never be included in the orphaned-weapon prop sweeper or thrown bombs disappear / detonate early.
+        public static bool IsThrowableOrProjectileWeapon(uint weaponHash)
+            => ThrowableOrProjectileWeaponHashes.Contains(weaponHash);
+
+        public static bool IsThrowableWeaponGroup(uint weaponGroupHash)
+            => ThrowableWeaponGroupHashes.Contains(weaponGroupHash);
+
         public static readonly string[] ExtraComponentNames = new string[]
         {
             // Common suppressors, flashlights, grips, optics & barrels

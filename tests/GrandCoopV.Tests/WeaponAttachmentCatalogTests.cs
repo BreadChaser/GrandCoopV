@@ -78,6 +78,24 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void ThrowableAndExplosiveWeapons_AreExcludedFromOrphanWeaponSweep()
+        {
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_STICKYBOMB")));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_GRENADE")));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_PROXMINE")));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_PIPEBOMB")));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_MOLOTOV")));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_FLARE")));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableWeaponGroup(WeaponAttachmentCatalog.ComputeJoaat("GROUP_THROWN")));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableWeaponGroup(WeaponAttachmentCatalog.ComputeJoaat("GROUP_PETROLCAN")));
+
+            // Regular firearms remain eligible for orphan floating-gun cleanup
+            Assert.False(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_CARBINERIFLE")));
+            Assert.False(WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(WeaponAttachmentCatalog.ComputeJoaat("WEAPON_PISTOL")));
+            Assert.False(WeaponAttachmentCatalog.IsThrowableWeaponGroup(WeaponAttachmentCatalog.ComputeJoaat("GROUP_RIFLE")));
+        }
+
+        [Fact]
         public void PartnerLoadoutPersistence_RoundTripsWeaponsAndAttachmentsAndRejectsTampering()
         {
             var weapons = new List<SavedWeaponEntry>

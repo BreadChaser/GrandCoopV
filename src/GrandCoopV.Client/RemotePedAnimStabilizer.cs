@@ -549,8 +549,8 @@ namespace GrandCoopV.Client
             "WEAPON_TACTICALRIFLE", "WEAPON_HEAVYRIFLE", "WEAPON_MILITARYRIFLE", "WEAPON_BATTLERIFLE",
             "WEAPON_PRECISIONRIFLE", "WEAPON_COMBATSHOTGUN", "WEAPON_GADGETPISTOL", "WEAPON_PISTOLXM3",
             "WEAPON_TECPISTOL", "WEAPON_RAILGUNXM3", "WEAPON_EMPLAUNCHER", "WEAPON_STUNGUN_MP",
-            "WEAPON_SNOWLAUNCHER", "WEAPON_CANDYCANE", "WEAPON_FERTILIZERCAN", "WEAPON_ACIDPACKAGE",
-            "WEAPON_STUNROD", "WEAPON_CERAMICPISTOL", "WEAPON_NAVYREVOLVER", "WEAPON_HAZARDCAN",
+            "WEAPON_SNOWLAUNCHER", "WEAPON_CANDYCANE",
+            "WEAPON_STUNROD", "WEAPON_CERAMICPISTOL", "WEAPON_NAVYREVOLVER",
             "WEAPON_PERICOPISTOL", "WEAPON_STRICKLER"
         };
 
@@ -571,12 +571,21 @@ namespace GrandCoopV.Client
             return modelHash != 0 && GetWeaponModelHashes().Contains(modelHash);
         }
 
+        private static bool ShouldSkipWeaponModelForSweep(uint weaponHash)
+        {
+            if (weaponHash == 0 || weaponHash == 0xA2719263u) return true;
+            if (WeaponAttachmentCatalog.IsThrowableOrProjectileWeapon(weaponHash)) return true;
+            uint groupHash = unchecked((uint)Function.Call<int>(Hash.GET_WEAPONTYPE_GROUP, weaponHash));
+            return WeaponAttachmentCatalog.IsThrowableWeaponGroup(groupHash);
+        }
+
         // Dynamically learns weapon model hashes for any equipped/synced weapon (covers future/DLC weapons missing from old enums).
         public static void LearnWeaponHash(uint weaponHash)
         {
             if (weaponHash == 0 || weaponHash == 0xA2719263u || !_learnedWeaponHashes.Add(weaponHash)) return;
             try
             {
+                if (ShouldSkipWeaponModelForSweep(weaponHash)) return;
                 int modelHash = Function.Call<int>(Hash.GET_WEAPONTYPE_MODEL, weaponHash);
                 if (modelHash != 0) GetWeaponModelHashes().Add(modelHash);
             }
@@ -593,7 +602,7 @@ namespace GrandCoopV.Client
                 for (int i = 0; i < raw.Length; i++)
                 {
                     uint wh = unchecked((uint)(WeaponHash)raw.GetValue(i));
-                    if (wh == 0 || wh == 0xA2719263u) continue;
+                    if (ShouldSkipWeaponModelForSweep(wh)) continue;
                     int modelHash = Function.Call<int>(Hash.GET_WEAPONTYPE_MODEL, wh);
                     if (modelHash != 0) set.Add(modelHash);
                 }
@@ -601,6 +610,7 @@ namespace GrandCoopV.Client
                 for (int i = 0; i < ModernDlcWeaponNames.Length; i++)
                 {
                     uint wh = WeaponAttachmentCatalog.ComputeJoaat(ModernDlcWeaponNames[i]);
+                    if (ShouldSkipWeaponModelForSweep(wh)) continue;
                     int modelHash = Function.Call<int>(Hash.GET_WEAPONTYPE_MODEL, wh);
                     if (modelHash != 0) set.Add(modelHash);
                 }
@@ -639,7 +649,12 @@ namespace GrandCoopV.Client
             if (parentType == 1 || parentType == 2) return true; // Ped or Vehicle (even if locally hidden in sniper scope / first-person!)
             if (parentType == 3)
             {
-                // Component (scope/mag/suppressor) attached to a weapon object: keep whenever the weapon is held or attached to a ped/vehicle.
+                // Component (scope/mag/suppressor) attached to a weapon object: only treat as orphan if parent is itself a weapon model.
+                // Items stuck to regular world props (e.g. planted charges/props on doors or walls) are always kept.
+                int parentModel = Function.Call<int>(Hash.GET_ENTITY_MODEL, parent);
+                HashSet<int> wepModels = GetWeaponModelHashes();
+                if (!wepModels.Contains(parentModel)) return true;
+
                 if (heldHandles != null && heldHandles.Contains(parent)) return true;
                 if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ANY_PED, parent) ||
                     Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ANY_VEHICLE, parent))
@@ -677,6 +692,7 @@ namespace GrandCoopV.Client
         private static bool IsProtectedWorldWeaponProp(Prop prop, int handle)
         {
             if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, handle)) return true;
+            if (prop.Velocity.LengthSquared() > 0.04f) return true;
             if (StoryCoopCharacterStudio.IsNearAmmuNation(prop.Position, 22f)) return true;
             try
             {
