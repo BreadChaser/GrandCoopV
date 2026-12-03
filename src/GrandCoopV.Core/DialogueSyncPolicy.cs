@@ -138,5 +138,12 @@ namespace GrandCoopV.Core
         {
             return prevHostSection >= 0 && curHostSection > prevHostSection + 1 && curHostSection <= 30;
         }
+
+        // If a playback-list cutscene request hasn't loaded within 2.2s, fall back to plain REQUEST_CUTSCENE
+        // so Partners never miss a Story Mode cutscene when a section mask fails to stream.
+        public static bool ShouldFallbackToPlainCutsceneRequest(bool usedPlaybackMask, double elapsedSeconds)
+        {
+            return usedPlaybackMask && elapsedSeconds >= 2.2;
+        }
     }
 }

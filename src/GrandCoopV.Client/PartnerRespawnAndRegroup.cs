@@ -297,6 +297,14 @@ namespace GrandCoopV.Client
 
             if (string.IsNullOrEmpty(_pendingCutscene)) return;
 
+            if (_pendingCutscenePlainRetry)
+            {
+                _pendingCutscenePlainRetry = false;
+                _pendingCutsceneRequestedAt = DateTime.UtcNow;
+                Function.Call(Hash.REQUEST_CUTSCENE, _pendingCutscene, 8);
+                return;
+            }
+
             if (Function.Call<bool>(Hash.CAN_REQUEST_ASSETS_FOR_CUTSCENE_ENTITY))
             {
                 _outfitSync.ApplyHostOutfitToCutsceneProtagonist();
@@ -306,6 +314,8 @@ namespace GrandCoopV.Client
             {
                 string played = _pendingCutscene;
                 _pendingCutscene = "";
+                _pendingCutsceneUsedMask = false;
+                _pendingCutscenePlainRetry = false;
                 _activeCutsceneName = played;
                 _lastCutsceneStartAt = DateTime.UtcNow;
                 _buddyPlayingCutscene = true;
@@ -322,10 +332,22 @@ namespace GrandCoopV.Client
                 return;
             }
 
-            if ((DateTime.UtcNow - _pendingCutsceneRequestedAt).TotalSeconds > 6.0)
+            double pendingSecs = (DateTime.UtcNow - _pendingCutsceneRequestedAt).TotalSeconds;
+            if (CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(_pendingCutsceneUsedMask, pendingSecs))
+            {
+                _pendingCutsceneUsedMask = false;
+                _pendingCutscenePlainRetry = true;
+                Function.Call(Hash.REMOVE_CUTSCENE);
+                SendTelemetry("CS_MASK_FALLBACK name=" + _pendingCutscene);
+                return;
+            }
+
+            if (pendingSecs > 6.0)
             {
                 SendTelemetry("CS_TIMEOUT name=" + _pendingCutscene);
                 _pendingCutscene = "";
+                _pendingCutsceneUsedMask = false;
+                _pendingCutscenePlainRetry = false;
                 Function.Call(Hash.REMOVE_CUTSCENE);
             }
         }

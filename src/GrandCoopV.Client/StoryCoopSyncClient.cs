@@ -166,6 +166,8 @@ namespace GrandCoopV.Client
         // Buddy pending native cutscene replay & auto-regroup / auto-respawn
         private string _pendingCutscene = "";
         private string _activeCutsceneName = "";
+        private bool _pendingCutsceneUsedMask = false;
+        private bool _pendingCutscenePlainRetry = false;
         private DateTime _pendingCutsceneRequestedAt = DateTime.MinValue;
         private DateTime _lastCutsceneStartAt = DateTime.MinValue;
         private bool _buddyPlayingCutscene = false;

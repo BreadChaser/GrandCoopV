@@ -700,19 +700,15 @@ namespace GrandCoopV.Client
                 int mask = CutsceneSectionPolicy.ComputePlaybackListMaskFromSection(startSec);
                 if (isJump)
                 {
-                    if (!_buddyPlayingCutscene || cname != _activeCutsceneName || mask == 0 ||
-                        Function.Call<int>(Hash.GET_CUTSCENE_SECTION_PLAYING) >= startSec) return;
-                    _buddyPlayingCutscene = false;
-                    Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
-                    Function.Call(Hash.REMOVE_CUTSCENE);
-                    _pendingCutscene = cname;
-                    _pendingCutsceneRequestedAt = DateTime.UtcNow;
-                    Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
+                    // Never kill an already-playing cutscene on a mid-scene section jump: stopping & reloading
+                    // with a playback mask on the same frame drops the Partner out of multi-section cutscenes.
                     return;
                 }
                 if (cname == _pendingCutscene || (_buddyPlayingCutscene && cname == _activeCutsceneName) ||
                     (cname == _activeCutsceneName && (DateTime.UtcNow - _lastCutsceneStartAt).TotalSeconds < 10.0)) return;
                 _pendingCutscene = cname;
+                _pendingCutsceneUsedMask = mask != 0;
+                _pendingCutscenePlainRetry = false;
                 _pendingCutsceneRequestedAt = DateTime.UtcNow;
                 _outfitSync.PreloadCutsceneStandInModels();
                 if (mask != 0) Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
