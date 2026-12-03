@@ -21,6 +21,7 @@ namespace GrandCoopV.Core
     {
         public const float ScanRadius = 220f;
         public const int ScanIntervalMs = 500;
+        public const int MovingScanIntervalMs = 150;
         public const int HeartbeatMs = 2500;
         public const int HitIntervalMs = 150;
         public const int StaleMirrorMs = 8000;
