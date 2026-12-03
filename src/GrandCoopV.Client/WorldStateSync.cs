@@ -228,7 +228,17 @@ namespace GrandCoopV.Client
             _lastPriorityIplMask = -1;
         }
 
-        private static long ScanStoryInteriorPropsMask()
+        internal static long ScanStoryIplsMask()
+        {
+            long mask = 0;
+            for (int i = 0; i < StoryIpls.Length && i < 62; i++)
+            {
+                if (Function.Call<bool>(Hash.IS_IPL_ACTIVE, StoryIpls[i])) mask |= (1L << i);
+            }
+            return mask;
+        }
+
+        internal static long ScanStoryInteriorPropsMask()
         {
             long propMask = 0;
             for (int i = 0; i < StoryInteriorProps.Length && i < 62; i++)
