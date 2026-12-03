@@ -1,11 +1,11 @@
 <Project>
   <PropertyGroup>
-    <GrandCoopVersion>1.0.5</GrandCoopVersion>
-    <GrandCoopDllSuffix>v1_0_5</GrandCoopDllSuffix>
-    <GrandCoopProtocolVersion>55</GrandCoopProtocolVersion>
+    <GrandCoopVersion>1.0.6</GrandCoopVersion>
+    <GrandCoopDllSuffix>v1_0_6</GrandCoopDllSuffix>
+    <GrandCoopProtocolVersion>56</GrandCoopProtocolVersion>
     <Version>$(GrandCoopVersion)</Version>
-    <AssemblyVersion>1.0.5.0</AssemblyVersion>
-    <FileVersion>1.0.5.0</FileVersion>
+    <AssemblyVersion>1.0.6.0</AssemblyVersion>
+    <FileVersion>1.0.6.0</FileVersion>
     <InformationalVersion>$(GrandCoopVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Deterministic>true</Deterministic>
