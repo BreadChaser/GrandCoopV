@@ -24,6 +24,9 @@ namespace GrandCoopV.Core
         public const int HeartbeatMs = 2500;
         public const int HitIntervalMs = 150;
         public const int StaleMirrorMs = 8000;
+        public const int RecentShotWindowMs = 650;
+        public const int GoneShotWindowMs = 450;
+        public const float MaxHitDistance = 140f;
         public const int DefaultHitWeapon = 0x1B06D571; // WEAPON_PISTOL
         private const float MoveEpsilon = 0.15f;
         private const float RotEpsilon = 2.0f;
@@ -66,6 +69,24 @@ namespace GrandCoopV.Core
         public static bool ShouldApplyHealth(int hostHealth, int mirrorHealth) => hostHealth > 0 && hostHealth != mirrorHealth;
 
         public static int ResolveHitWeapon(int requested, bool isValidWeapon) => isValidWeapon ? requested : DefaultHitWeapon;
+
+        // Only relay a Partner prop hit back to Host when Partner genuinely shot the prop nearby.
+        // Prevents stream-out despawns (propGone) or vehicle/crane bumps from firing phantom bullets on Host
+        // and failing stealth/dock missions like Scouting the Port.
+        public static bool ShouldReportMirrorHit(
+            bool propGone,
+            bool damagedByLocalPed,
+            bool damagedByWeapon,
+            bool healthDropped,
+            long msSinceLocalShot,
+            float distanceToProp)
+        {
+            if (distanceToProp > MaxHitDistance) return false;
+            if (msSinceLocalShot < 0 || msSinceLocalShot > RecentShotWindowMs) return false;
+            if (propGone) return msSinceLocalShot <= GoneShotWindowMs;
+            if (damagedByWeapon) return true;
+            return damagedByLocalPed && healthDropped;
+        }
 
         // Short-range bullet for the Host: starts 1.5m in front of the prop (on the shooter's side) and ends just past its centre.
         public static MissionPropShot PlanHitShot(Vec3F propCenter, Vec3F shooterPos, bool hasShooter, Vec3F hitPos)

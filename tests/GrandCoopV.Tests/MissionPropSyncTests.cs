@@ -115,6 +115,30 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void ShouldReportMirrorHit_BlocksStreamOutAndVehicleBumpsWithoutRecentShot()
+        {
+            // Streamed-out container at 160m with no recent shot MUST NEVER fire a bullet on Host
+            Assert.False(MissionPropSyncCore.ShouldReportMirrorHit(
+                propGone: true, damagedByLocalPed: false, damagedByWeapon: false,
+                healthDropped: false, msSinceLocalShot: 10000, distanceToProp: 160f));
+
+            // Vehicle bump / gravity health drop with no recent shot MUST NEVER fire a bullet on Host
+            Assert.False(MissionPropSyncCore.ShouldReportMirrorHit(
+                propGone: false, damagedByLocalPed: true, damagedByWeapon: false,
+                healthDropped: true, msSinceLocalShot: 5000, distanceToProp: 15f));
+
+            // Partner genuinely shooting a destructible mission prop (e.g. Cletus dish) STILL relays cleanly
+            Assert.True(MissionPropSyncCore.ShouldReportMirrorHit(
+                propGone: false, damagedByLocalPed: true, damagedByWeapon: true,
+                healthDropped: true, msSinceLocalShot: 120, distanceToProp: 45f));
+
+            // Partner shooting a brittle prop that shatters (propGone) within 450ms STILL relays cleanly
+            Assert.True(MissionPropSyncCore.ShouldReportMirrorHit(
+                propGone: true, damagedByLocalPed: false, damagedByWeapon: false,
+                healthDropped: false, msSinceLocalShot: 200, distanceToProp: 80f));
+        }
+
+        [Fact]
         public void HitShot_StartsOnShooterSide1p5mAwayAndEndsPastTheCentre()
         {
             var center = new Vec3F(100f, 200f, 50f);
