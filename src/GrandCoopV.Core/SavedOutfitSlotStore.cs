@@ -51,9 +51,26 @@ namespace GrandCoopV.Core
         }
     }
 
-    // Pure line-based serializer for Freemode saved outfit slots (1..8).
+    // Pure line-based serializer for Freemode saved outfit slots (1..8) and clothing sync helpers.
     public static class SavedOutfitSlotStore
     {
+        // Decides whether a local Freemode ped's actual worn component drawable/texture should replace
+        // the configured profile value before saving/broadcasting to remote peers.
+        // Handles blank/invalid GTA V DLC drawable gaps (where SET_PED_COMPONENT_VARIATION is a silent no-op)
+        // and engine-redirected DLC drawables >= 256 (which RAGECOOP's 8-bit Clothes byte otherwise wraps mod 256).
+        public static bool ShouldAdoptActualWornComponent(
+            int configuredDrawable,
+            int configuredTexture,
+            int actualDrawable,
+            int actualTexture,
+            bool configuredSlotValid)
+        {
+            if (actualDrawable < 0) return false;
+            int clampedTex = actualTexture < 0 ? 0 : actualTexture;
+            if (actualDrawable == configuredDrawable && clampedTex == configuredTexture) return false;
+            return !configuredSlotValid || actualDrawable >= 256;
+        }
+
         public static string Serialize(IReadOnlyDictionary<int, SavedOutfitSlot> slots)
         {
             if (slots == null || slots.Count == 0) return string.Empty;
