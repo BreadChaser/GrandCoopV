@@ -28,8 +28,17 @@ namespace GrandCoopV.Client
             public DateTime At;
         }
 
+        private sealed class WorldPropHome
+        {
+            public Vector3 HomePos;
+            public float HomeUpZ;
+            public bool Moved;
+        }
+
         private const int MaxPendingHits = 8;
         private const int PendingHitTtlMs = 1500;
+        private const int MaxDynamicWorldProps = 12;
+        private const float DynamicWorldScanRadius = 38f;
         private const int WeaponUnarmed = unchecked((int)0xA2719263u);
 
         private readonly Func<bool> _isRunning;
@@ -42,9 +51,12 @@ namespace GrandCoopV.Client
         private DateTime _lastSend = DateTime.MinValue;
         private List<MissionPropEntry> _lastSent = new List<MissionPropEntry>();
         private readonly List<PendingHit> _pendingHits = new List<PendingHit>();
+        private readonly Dictionary<int, WorldPropHome> _worldPropHomes = new Dictionary<int, WorldPropHome>();
+        private int _lastMissionPropCount = 0;
 
         // Partner state
         private readonly Dictionary<int, Mirror> _mirrors = new Dictionary<int, Mirror>();
+        private readonly Dictionary<int, Prop> _worldBindings = new Dictionary<int, Prop>();
         private List<MissionPropEntry> _lastSnapshot = new List<MissionPropEntry>();
         private DateTime _lastSnapshotAt = DateTime.MinValue;
         private DateTime _lastApply = DateTime.MinValue;
@@ -59,7 +71,7 @@ namespace GrandCoopV.Client
         }
 
         public int MirrorCount => _mirrors.Count;
-        public int HostPropCount => _lastSent.Count;
+        public int HostPropCount => _lastMissionPropCount;
 
         public bool IsManagedHandle(int handle)
         {
@@ -93,6 +105,7 @@ namespace GrandCoopV.Client
         {
             foreach (KeyValuePair<int, Mirror> kv in _mirrors) DeleteEntity(kv.Value.Entity);
             _mirrors.Clear();
+            _worldBindings.Clear();
             _lastSnapshot = new List<MissionPropEntry>();
             ResetHostState();
         }
@@ -101,6 +114,8 @@ namespace GrandCoopV.Client
         {
             _lastSent = new List<MissionPropEntry>();
             _pendingHits.Clear();
+            _worldPropHomes.Clear();
+            _lastMissionPropCount = 0;
             _lastScan = DateTime.MinValue;
             _lastSend = DateTime.MinValue;
         }
@@ -117,13 +132,85 @@ namespace GrandCoopV.Client
             if (me == null || !me.Exists()) return;
 
             bool inCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
-            List<MissionPropEntry> cur = (Game.IsMissionActive && !inCutscene) ? ScanMissionProps(me) : new List<MissionPropEntry>();
+            List<MissionPropEntry> cur;
+            if (inCutscene)
+            {
+                cur = new List<MissionPropEntry>();
+                _lastMissionPropCount = 0;
+            }
+            else
+            {
+                cur = Game.IsMissionActive ? ScanMissionProps(me) : new List<MissionPropEntry>();
+                _lastMissionPropCount = cur.Count;
+                AppendMovedDynamicWorldProps(me, cur);
+            }
             long sinceSend = (long)(now - _lastSend).TotalMilliseconds;
             if (!MissionPropSyncCore.ShouldSend(_lastSent, cur, sinceSend)) return;
 
             API.SendCustomEvent(CoopEvents.MissionPropSync, MissionPropSnapshotCodec.Encode(cur));
             _lastSent = cur;
             _lastSend = now;
+        }
+
+        // Tracks non-mission movable world props (chairs, cones, trash cans, boxes, signs, patio furniture)
+        // that have moved or tipped from their resting spot on Host, and appends up to 12 to the sync batch.
+        private void AppendMovedDynamicWorldProps(Ped me, List<MissionPropEntry> target)
+        {
+            int slotsLeft = Math.Min(MaxDynamicWorldProps, MissionPropSnapshotCodec.MaxProps - target.Count);
+            if (slotsLeft <= 0) return;
+
+            Vector3 origin = me.Position;
+            Prop[] props = World.GetNearbyProps(origin, DynamicWorldScanRadius);
+            if (props == null || props.Length == 0) return;
+
+            var movedItems = new List<KeyValuePair<float, MissionPropEntry>>();
+            for (int i = 0; i < props.Length; i++)
+            {
+                Prop prop = props[i];
+                if (prop == null || !prop.Exists() || !prop.IsVisible || prop.IsPositionFrozen) continue;
+                int handle = prop.Handle;
+                if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, handle)) continue;
+                if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle)) continue;
+                if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, handle)) continue;
+                if (RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(prop.Model.Hash)) continue;
+
+                Vector3 pos = prop.Position;
+                float upZ = prop.UpVector.Z;
+                if (!_worldPropHomes.TryGetValue(handle, out WorldPropHome home))
+                {
+                    if (_worldPropHomes.Count > 240) PruneWorldPropHomes(origin);
+                    home = new WorldPropHome { HomePos = pos, HomeUpZ = upZ, Moved = false };
+                    _worldPropHomes[handle] = home;
+                }
+
+                bool movingNow = prop.Velocity.LengthSquared() > 0.25f;
+                if (!home.Moved && (movingNow || pos.DistanceTo(home.HomePos) > 0.35f || Math.Abs(upZ - home.HomeUpZ) > 0.25f))
+                {
+                    home.Moved = true;
+                }
+                if (!home.Moved) continue;
+
+                Vector3 rot = prop.Rotation;
+                int flags = MissionPropFlags.Visible | MissionPropFlags.WorldDynamic | (movingNow ? 0 : MissionPropFlags.Stationary);
+                movedItems.Add(new KeyValuePair<float, MissionPropEntry>(
+                    pos.DistanceTo(origin),
+                    new MissionPropEntry(handle, prop.Model.Hash, pos.X, pos.Y, pos.Z, rot.X, rot.Y, rot.Z, 0, flags)));
+            }
+
+            if (movedItems.Count == 0) return;
+            List<MissionPropEntry> nearest = MissionPropSyncCore.TakeNearest(movedItems, slotsLeft);
+            for (int i = 0; i < nearest.Count; i++) target.Add(nearest[i]);
+        }
+
+        private void PruneWorldPropHomes(Vector3 origin)
+        {
+            var stale = new List<int>();
+            foreach (KeyValuePair<int, WorldPropHome> kv in _worldPropHomes)
+            {
+                if (!Function.Call<bool>(Hash.DOES_ENTITY_EXIST, kv.Key) || kv.Value.HomePos.DistanceTo(origin) > 85f)
+                    stale.Add(kv.Key);
+            }
+            for (int i = 0; i < stale.Count; i++) _worldPropHomes.Remove(stale[i]);
         }
 
         private static List<MissionPropEntry> ScanMissionProps(Ped me)
@@ -194,11 +281,19 @@ namespace GrandCoopV.Client
         private void ApplySnapshot(List<MissionPropEntry> entries)
         {
             _lastApply = DateTime.UtcNow;
-            var seen = new HashSet<int>();
+            var seenMirrors = new HashSet<int>();
+            var seenWorld = new HashSet<int>();
             for (int i = 0; i < entries.Count; i++)
             {
                 MissionPropEntry e = entries[i];
-                seen.Add(e.Id);
+                if (e.IsWorldDynamic)
+                {
+                    seenWorld.Add(e.Id);
+                    ApplyWorldDynamicProp(e);
+                    continue;
+                }
+
+                seenMirrors.Add(e.Id);
                 Mirror m;
                 if (_mirrors.TryGetValue(e.Id, out m) && m.Entity != null && m.Entity.Exists())
                 {
@@ -210,19 +305,90 @@ namespace GrandCoopV.Client
                 }
             }
 
-            List<int> gone = null;
+            List<int> goneMirrors = null;
             foreach (int id in _mirrors.Keys)
             {
-                if (seen.Contains(id)) continue;
-                if (gone == null) gone = new List<int>();
-                gone.Add(id);
+                if (seenMirrors.Contains(id)) continue;
+                if (goneMirrors == null) goneMirrors = new List<int>();
+                goneMirrors.Add(id);
             }
-            if (gone == null) return;
-            for (int i = 0; i < gone.Count; i++)
+            if (goneMirrors != null)
             {
-                DeleteEntity(_mirrors[gone[i]].Entity);
-                _mirrors.Remove(gone[i]);
+                for (int i = 0; i < goneMirrors.Count; i++)
+                {
+                    DeleteEntity(_mirrors[goneMirrors[i]].Entity);
+                    _mirrors.Remove(goneMirrors[i]);
+                }
             }
+
+            List<int> goneWorld = null;
+            foreach (int id in _worldBindings.Keys)
+            {
+                if (seenWorld.Contains(id)) continue;
+                if (goneWorld == null) goneWorld = new List<int>();
+                goneWorld.Add(id);
+            }
+            if (goneWorld != null)
+            {
+                for (int i = 0; i < goneWorld.Count; i++) _worldBindings.Remove(goneWorld[i]);
+            }
+        }
+
+        private void ApplyWorldDynamicProp(MissionPropEntry e)
+        {
+            var targetPos = new Vector3(e.X, e.Y, e.Z);
+            var targetRot = new Vector3(e.Rx, e.Ry, e.Rz);
+            Prop bound;
+            if (!_worldBindings.TryGetValue(e.Id, out bound) || bound == null || !bound.Exists())
+            {
+                bound = FindUnboundWorldProp(e.ModelHash, targetPos);
+                if (bound == null) return;
+                _worldBindings[e.Id] = bound;
+            }
+
+            if (bound.Position.DistanceTo(targetPos) > 0.12f ||
+                Math.Abs(bound.Rotation.X - targetRot.X) > 3f ||
+                Math.Abs(bound.Rotation.Y - targetRot.Y) > 3f ||
+                Math.Abs(bound.Rotation.Z - targetRot.Z) > 3f)
+            {
+                bound.IsPositionFrozen = false;
+                bound.PositionNoOffset = targetPos;
+                bound.Rotation = targetRot;
+                bound.Velocity = Vector3.Zero;
+            }
+        }
+
+        private Prop FindUnboundWorldProp(int modelHash, Vector3 nearPos)
+        {
+            Prop[] nearby = World.GetNearbyProps(nearPos, 5.5f);
+            if (nearby == null || nearby.Length == 0) return null;
+
+            Prop best = null;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < nearby.Length; i++)
+            {
+                Prop p = nearby[i];
+                if (p == null || !p.Exists() || p.Model.Hash != modelHash) continue;
+                int h = p.Handle;
+                if (IsManagedHandle(h) || IsAlreadyWorldBound(h)) continue;
+                if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, h)) continue;
+                float d = p.Position.DistanceTo(nearPos);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = p;
+                }
+            }
+            return best;
+        }
+
+        private bool IsAlreadyWorldBound(int handle)
+        {
+            foreach (KeyValuePair<int, Prop> kv in _worldBindings)
+            {
+                if (kv.Value != null && kv.Value.Exists() && kv.Value.Handle == handle) return true;
+            }
+            return false;
         }
 
         private bool TryCreateMirror(MissionPropEntry e, out Mirror mirror)

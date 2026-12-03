@@ -9,6 +9,7 @@ namespace GrandCoopV.Protocol
     {
         public const int Stationary = 1;
         public const int Visible = 2;
+        public const int WorldDynamic = 4;
     }
 
     // One Host mission prop (Rockstar mission script object such as a satellite dish or heist target).
@@ -41,6 +42,7 @@ namespace GrandCoopV.Protocol
 
         public bool IsStationary => (Flags & MissionPropFlags.Stationary) != 0;
         public bool IsVisible => (Flags & MissionPropFlags.Visible) != 0;
+        public bool IsWorldDynamic => (Flags & MissionPropFlags.WorldDynamic) != 0;
     }
 
     // Compact, bounded wire codec: one string "id,model,x,y,z,rx,ry,rz,hp,flags;..." (an empty string clears the mirror).
