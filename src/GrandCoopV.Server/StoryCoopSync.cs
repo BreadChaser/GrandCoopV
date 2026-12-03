@@ -41,6 +41,10 @@ namespace GrandCoopV.Server
             new ChunkReassembler(maxTotalBytes: 540 * 1024, maxChunks: 40, maxConcurrentBuffers: 8, expirySeconds: 30);
         private readonly Dictionary<string, string> _snapshotStateText =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private WorldTelemetrySnapshot _latestHostTelemetry;
+        private WorldTelemetrySnapshot _latestPartnerTelemetry;
+        private readonly Dictionary<string, DateTime> _lastWorldDiffAlertAt =
+            new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         private ServerPaths _paths;
         private StoryCoopConfig _config = new StoryCoopConfig();
@@ -537,6 +541,11 @@ namespace GrandCoopV.Server
             try
             {
                 Directory.CreateDirectory(snapDir);
+                if (!hasImage && totalChunks == 0 && string.Equals(rawTag, "world_telem", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleWorldTelemetry(snapDir, role, stateText);
+                    return;
+                }
                 if (!hasImage || totalChunks == 0)
                 {
                     ProfileStorage.WriteTextAtomically(Path.Combine(snapDir, $"{tag}_{role}_{safeUser}.txt"), stateText);
@@ -575,9 +584,71 @@ namespace GrandCoopV.Server
             }
         }
 
+        private void HandleWorldTelemetry(string snapDir, string role, string stateText)
+        {
+            if (!WorldTelemetrySnapshot.TryDeserialize(stateText, out WorldTelemetrySnapshot snap)) return;
+            snap.Role = role;
+
+            WorldDiffReport report = null;
+            lock (_snapshotLock)
+            {
+                if (string.Equals(role, "HOST", StringComparison.OrdinalIgnoreCase))
+                    _latestHostTelemetry = snap;
+                else
+                    _latestPartnerTelemetry = snap;
+
+                if (_latestHostTelemetry != null && _latestPartnerTelemetry != null)
+                {
+                    report = WorldDiffAnalyzer.Compare(_latestHostTelemetry, _latestPartnerTelemetry, maxSkewMs: 9000);
+                }
+            }
+
+            if (report == null) return;
+
+            string summary = report.FormatSummary();
+            ProfileStorage.WriteTextAtomically(Path.Combine(snapDir, "world-diff-latest.txt"), summary);
+            if (report.Alerts.Count == 0) return;
+
+            DateTime now = DateTime.UtcNow;
+            var fresh = new List<WorldDiffAlert>();
+            lock (_snapshotLock)
+            {
+                for (int i = 0; i < report.Alerts.Count; i++)
+                {
+                    WorldDiffAlert a = report.Alerts[i];
+                    if (!_lastWorldDiffAlertAt.TryGetValue(a.Code, out DateTime prev) || (now - prev).TotalSeconds >= 12.0)
+                    {
+                        _lastWorldDiffAlertAt[a.Code] = now;
+                        fresh.Add(a);
+                    }
+                }
+            }
+            if (fresh.Count == 0) return;
+
+            string stamp = now.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < fresh.Count; i++)
+            {
+                WorldDiffAlert a = fresh[i];
+                string line = $"[{stamp}] [{a.Severity}] {a.Code}: {a.Detail}";
+                sb.AppendLine(line);
+                Logger?.Info($"[GrandCoopV][DIFF] {a.Severity} {a.Code}: {a.Detail}");
+            }
+            string alertPath = Path.Combine(snapDir, "world-diff-alerts.log");
+            if (File.Exists(alertPath) && new FileInfo(alertPath).Length > 512 * 1024)
+            {
+                File.WriteAllText(alertPath, sb.ToString());
+            }
+            else
+            {
+                File.AppendAllText(alertPath, sb.ToString());
+            }
+        }
+
         private void EnforceSnapshotRetention(string snapDir)
         {
             var files = new DirectoryInfo(snapDir).GetFiles()
+                .Where(f => !f.Name.StartsWith("world-diff-", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToArray();
             for (int i = MaxStoredSnapshotFiles; i < files.Length; i++)
