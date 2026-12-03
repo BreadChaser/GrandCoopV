@@ -24,6 +24,12 @@ namespace GrandCoopV.Tests
             ScreenEffectCatalog.ComputeTransitions(parsed, next, out ulong toStart, out ulong toStop);
             Assert.Equal(1UL << 15, toStart);
             Assert.Equal(1UL << 1, toStop);
+
+            // If Rampage (looped, bit 15) was cleared locally when a cutscene ended, ComputeMissingLooped flags it
+            // without re-triggering one-shot effects like SuccessTrevor (bit 32).
+            ulong desiredWithOneShot = (1UL << 15) | (1UL << 32);
+            Assert.Equal(1UL << 15, ScreenEffectCatalog.ComputeMissingLooped(desiredWithOneShot, actuallyRunningMask: 0UL));
+            Assert.Equal(0UL, ScreenEffectCatalog.ComputeMissingLooped(desiredWithOneShot, actuallyRunningMask: 1UL << 15));
         }
 
         [Fact]
