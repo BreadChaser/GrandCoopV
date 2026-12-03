@@ -13,9 +13,15 @@ using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
-    // Dev-only periodic structured world-state collector for live Host-vs-Partner world diffing.
-    // Line 1 is the compact WorldTelemetrySnapshot; following lines carry full self/peer outfits,
-    // velocities, nearby vehicles, mission/dead NPCs (with cause/source of death), and mission/moving props.
+    // Dev-only comprehensive structured world-state collector for live Host-vs-Partner diffing.
+    // Captures every dimension where two GTA V clients can diverge:
+    // - Self & Peer: pos, vel, speed, HP/armor, weapon/tint/flashlight, full outfit+props, posture/cover/scenario/scripted anim
+    // - Visual/Camera/HUD: active ANIMPOSTFX mask, timecycle modifiers, cam shake, scripted/cinematic cam, cutscene time/section, wanted/maxWanted/fakeWanted, radar/hud
+    // - Environment: rain/snow/wind, weekday, active Story IPL bitmask, active Interior Entity-Set bitmask, nearby fires, total pool counts
+    // - Vehicles (12 nearest): model, remote/mission, syncId, pos, vel, speed, height, HP/body/engine/petrol, siren/lights/doors/windows/tyres/colors/livery/lock/driver/attached
+    // - NPCs (18 nearest mission/ally/dead/combat): model, remote/mission, HP/max, dead/rag/vis/alpha/inVeh, pos, vel, weapon, combat/shoot/flee/scenario, relToMe, outfitHash, cause/source of death
+    // - Props (18 nearest mission/mirror/moving): handle, model, mis/mir, pos, rot, vel, frozen, attachedModel, HP
+    // - Blips (up to 8 mission/waypoint blips): color, sprite, coords
     internal sealed class WorldTelemetryCollector
     {
         public readonly struct Context
@@ -56,7 +62,7 @@ namespace GrandCoopV.Client
 
         private DateTime _lastSentAt = DateTime.MinValue;
         private const double IntervalSeconds = 3.0;
-        private const int MaxPayloadChars = 14000;
+        private const int MaxPayloadChars = 15200;
 
         public void Reset()
         {
@@ -88,9 +94,10 @@ namespace GrandCoopV.Client
                 snap.MissionPropMirrorCount = ctx.PartnerMissionPropMirrorCount;
                 snap.OrphanWeaponCount = RemotePedAnimStabilizer.CountOrphanedWorldWeaponProps(me.Position, ctx.IsManagedMissionProp);
 
-                var full = new StringBuilder(4096);
+                var full = new StringBuilder(6144);
                 full.Append(snap.Serialize());
                 AppendSelfAndPeerDetails(full, me, peerPed);
+                AppendFxCamEnvAndBlips(full, me);
                 AppendDetailedVehicles(full, me, in ctx);
                 AppendDetailedPeds(full, me);
                 AppendDetailedProps(full, me, in ctx);
@@ -289,8 +296,10 @@ namespace GrandCoopV.Client
             Vector3 v = me.Velocity;
             bool shooting = me.IsShooting || Function.Call<bool>(Hash.IS_PED_SHOOTING, me.Handle);
             sb.AppendFormat(CultureInfo.InvariantCulture,
-                "\nSELF_DET|vel={0:F1},{1:F1},{2:F1}|spd={3:F1}|arm={4}|sht={5}|out={6}",
-                v.X, v.Y, v.Z, v.Length(), me.Armor, shooting ? 1 : 0, ReadOutfitSignature(me.Handle));
+                "\nSELF_DET|vel={0:F1},{1:F1},{2:F1}|spd={3:F1}|arm={4}|sht={5}|alp={6}|act={7}|out={8}",
+                v.X, v.Y, v.Z, v.Length(), me.Armor, shooting ? 1 : 0,
+                Function.Call<int>(Hash.GET_ENTITY_ALPHA, me.Handle),
+                ReadPedActivityFlags(me), ReadOutfitSignature(me.Handle));
 
             if (peer != null && peer.Exists())
             {
@@ -298,8 +307,129 @@ namespace GrandCoopV.Client
                 Vector3 pv = peer.Velocity;
                 bool pShoot = peer.IsShooting || Function.Call<bool>(Hash.IS_PED_SHOOTING, peer.Handle);
                 sb.AppendFormat(CultureInfo.InvariantCulture,
-                    "\nPEER_DET|mod={0:X}|pos={1:F1},{2:F1},{3:F1}|vel={4:F1},{5:F1},{6:F1}|spd={7:F1}|hp={8}|sht={9}|out={10}",
-                    peer.Model.Hash, pp.X, pp.Y, pp.Z, pv.X, pv.Y, pv.Z, pv.Length(), peer.Health, pShoot ? 1 : 0, ReadOutfitSignature(peer.Handle));
+                    "\nPEER_DET|mod={0:X}|pos={1:F1},{2:F1},{3:F1}|vel={4:F1},{5:F1},{6:F1}|spd={7:F1}|hp={8}|sht={9}|alp={10}|act={11}|out={12}",
+                    peer.Model.Hash, pp.X, pp.Y, pp.Z, pv.X, pv.Y, pv.Z, pv.Length(),
+                    peer.Health, pShoot ? 1 : 0,
+                    Function.Call<int>(Hash.GET_ENTITY_ALPHA, peer.Handle),
+                    ReadPedActivityFlags(peer), ReadOutfitSignature(peer.Handle));
+            }
+        }
+
+        private static string ReadPedActivityFlags(Ped p)
+        {
+            int h = p.Handle;
+            int flags = 0;
+            if (Function.Call<bool>(Hash.IS_PED_IN_COVER, h, false)) flags |= 1;
+            if (Function.Call<bool>(Hash.IS_PED_AIMING_FROM_COVER, h)) flags |= 2;
+            if (Function.Call<bool>(Hash.IS_PED_CLIMBING, h)) flags |= 4;
+            if (Function.Call<bool>(Hash.IS_PED_SWIMMING, h)) flags |= 8;
+            if (Function.Call<bool>(Hash.IS_PED_SWIMMING_UNDER_WATER, h)) flags |= 16;
+            if (Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, h)) flags |= 32;
+            if (Function.Call<bool>(Hash.IS_FLASH_LIGHT_ON, h)) flags |= 64;
+            if (p.IsOnFire) flags |= 128;
+            if (Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, h)) flags |= 256;
+            if (Function.Call<bool>(Hash.IS_PED_IN_MELEE_COMBAT, h)) flags |= 512;
+            if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, h)) flags |= 1024;
+            if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, h)) flags |= 2048;
+
+            int chute = Function.Call<int>(Hash.GET_PED_PARACHUTE_STATE, h);
+            string animTag = DetectActiveScriptedAnimOrScenario(p);
+            return string.Format(CultureInfo.InvariantCulture, "{0:X}:ch{1}:{2}", flags, chute, animTag);
+        }
+
+        private static string DetectActiveScriptedAnimOrScenario(Ped p)
+        {
+            int h = p.Handle;
+            if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, h))
+            {
+                string[] scens = ScriptedAnimCatalog.Scenarios;
+                for (int i = 0; i < scens.Length; i++)
+                {
+                    if (Function.Call<bool>(Hash.IS_PED_USING_SCENARIO, h, scens[i])) return "S:" + scens[i];
+                }
+                return "S:OTHER";
+            }
+            ScriptedAnimGroup[] groups = ScriptedAnimCatalog.Groups;
+            for (int i = 0; i < groups.Length; i++)
+            {
+                ScriptedAnimGroup g = groups[i];
+                if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, g.Dict)) continue;
+                for (int c = 0; c < g.Clips.Length; c++)
+                {
+                    if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, h, g.Dict, g.Clips[c], 3))
+                        return g.Dict + "/" + g.Clips[c];
+                }
+            }
+            return "";
+        }
+
+        private static void AppendFxCamEnvAndBlips(StringBuilder sb, Ped me)
+        {
+            ulong fxMask = 0UL;
+            ScreenEffectEntry[] fx = ScreenEffectCatalog.Effects;
+            for (int i = 0; i < fx.Length && i < 64; i++)
+            {
+                if (Function.Call<bool>(Hash.ANIMPOSTFX_IS_RUNNING, fx[i].Name)) fxMask |= (1UL << i);
+            }
+
+            int tcIdx = Function.Call<int>(Hash.GET_TIMECYCLE_MODIFIER_INDEX);
+            int tcTr = Function.Call<int>(Hash.GET_TIMECYCLE_TRANSITION_MODIFIER_INDEX);
+            bool camShk = Function.Call<bool>(Hash.IS_GAMEPLAY_CAM_SHAKING);
+            int renCam = Function.Call<int>(Hash.GET_RENDERING_CAM);
+            bool cinCam = Function.Call<bool>(Hash.IS_CINEMATIC_CAM_RENDERING);
+            bool swProg = Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS);
+            int maxWnt = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
+            int fakeWnt = Function.Call<int>(Hash.GET_FAKE_WANTED_LEVEL);
+            int csTime = Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ? Function.Call<int>(Hash.GET_CUTSCENE_TIME) : 0;
+            int csSec = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) ? Function.Call<int>(Hash.GET_CUTSCENE_SECTION_PLAYING) : -1;
+            bool radHid = Function.Call<bool>(Hash.IS_RADAR_HIDDEN);
+            bool hudHid = Function.Call<bool>(Hash.IS_HUD_HIDDEN);
+
+            sb.AppendFormat(CultureInfo.InvariantCulture,
+                "\nFX_CAM|fx={0:X16}|tc={1}/{2}|shk={3}|cam={4}|cin={5}|sw={6}|maxW={7}|fkW={8}|csT={9}|csS={10}|radH={11}|hudH={12}",
+                fxMask, tcIdx, tcTr, camShk ? 1 : 0, renCam, cinCam ? 1 : 0, swProg ? 1 : 0,
+                maxWnt, fakeWnt, csTime, csSec, radHid ? 1 : 0, hudHid ? 1 : 0);
+
+            Vector3 pos = me.Position;
+            float rain = Function.Call<float>(Hash.GET_RAIN_LEVEL);
+            float snow = Function.Call<float>(Hash.GET_SNOW_LEVEL);
+            float wind = Function.Call<float>(Hash.GET_WIND_SPEED);
+            int dow = Function.Call<int>(Hash.GET_CLOCK_DAY_OF_WEEK);
+            int fires = Function.Call<int>(Hash.GET_NUMBER_OF_FIRES_IN_RANGE, pos.X, pos.Y, pos.Z, 75f);
+            long iplMask = WorldStateSyncController.ScanStoryIplsMask();
+            long intPropMask = WorldStateSyncController.ScanStoryInteriorPropsMask();
+
+            sb.AppendFormat(CultureInfo.InvariantCulture,
+                "\nENV_DET|rain={0:F2}|snow={1:F2}|wind={2:F1}|dow={3}|fires={4}|ipl={5:X16}|iprp={6:X16}",
+                rain, snow, wind, dow, fires, iplMask, intPropMask);
+
+            AppendActiveMissionBlips(sb);
+        }
+
+        private static void AppendActiveMissionBlips(StringBuilder sb)
+        {
+            int[] sprites = new int[] { 1, 225, 226, 422, 423, 427 };
+            sb.Append("\nBLIPS");
+            int added = 0;
+            for (int s = 0; s < sprites.Length && added < 8; s++)
+            {
+                int bh = Function.Call<int>(Hash.GET_FIRST_BLIP_INFO_ID, sprites[s]);
+                while (Function.Call<bool>(Hash.DOES_BLIP_EXIST, bh) && added < 8)
+                {
+                    int alpha = Function.Call<int>(Hash.GET_BLIP_ALPHA, bh);
+                    int disp = Function.Call<int>(Hash.GET_BLIP_INFO_ID_DISPLAY, bh);
+                    int col = Function.Call<int>(Hash.GET_BLIP_COLOUR, bh);
+                    if (alpha > 0 && disp != 0 && (col == 1 || col == 3 || col == 5 || col == 27 || col == 66))
+                    {
+                        Vector3 c = Function.Call<Vector3>(Hash.GET_BLIP_COORDS, bh);
+                        if (c.LengthSquared() > 1f)
+                        {
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "|{0}:{1}:{2:F0},{3:F0},{4:F0}", col, sprites[s], c.X, c.Y, c.Z);
+                            added++;
+                        }
+                    }
+                    bh = Function.Call<int>(Hash.GET_NEXT_BLIP_INFO_ID, sprites[s]);
+                }
             }
         }
 
@@ -319,22 +449,42 @@ namespace GrandCoopV.Client
             ranked.Sort((a, b) => a.Key.CompareTo(b.Key));
 
             sb.Append("\nVEHS");
-            int limit = Math.Min(ranked.Count, 14);
+            int limit = Math.Min(ranked.Count, 12);
             for (int i = 0; i < limit; i++)
             {
                 Vehicle v = ranked[i].Value;
-                bool rem = ctx.IsRemoteSyncedVehicle != null && ctx.IsRemoteSyncedVehicle(v.Handle);
-                bool mis = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle);
+                int h = v.Handle;
+                bool rem = ctx.IsRemoteSyncedVehicle != null && ctx.IsRemoteSyncedVehicle(h);
+                bool mis = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, h);
                 int sid = ctx.GetVehicleSyncId != null ? ctx.GetVehicleSyncId(v) : 0;
                 Vector3 p = v.Position;
                 Vector3 vel = v.Velocity;
-                float hAbv = Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, v.Handle);
+                float hAbv = Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, h);
                 Ped drv = v.Driver;
                 int drvMod = (drv != null && drv.Exists()) ? drv.Model.Hash : 0;
+                int lockSt = Function.Call<int>(Hash.GET_VEHICLE_DOOR_LOCK_STATUS, h);
+                bool siren = Function.Call<bool>(Hash.IS_VEHICLE_SIREN_ON, h);
+                int c1 = 0, c2 = 0;
+                var oc1 = new OutputArgument();
+                var oc2 = new OutputArgument();
+                Function.Call(Hash.GET_VEHICLE_COLOURS, h, oc1, oc2);
+                c1 = oc1.GetResult<int>();
+                c2 = oc2.GetResult<int>();
+                int liv = Function.Call<int>(Hash.GET_VEHICLE_LIVERY, h);
+                int doorMask = 0, winMask = 0, tyreMask = 0;
+                for (int d = 0; d < 6; d++)
+                    if (Function.Call<float>(Hash.GET_VEHICLE_DOOR_ANGLE_RATIO, h, d) > 0.15f) doorMask |= (1 << d);
+                for (int w = 0; w < 6; w++)
+                    if (!Function.Call<bool>(Hash.IS_VEHICLE_WINDOW_INTACT, h, w)) winMask |= (1 << w);
+                for (int t = 0; t < 6; t++)
+                    if (Function.Call<bool>(Hash.IS_VEHICLE_TYRE_BURST, h, t, false)) tyreMask |= (1 << t);
+
                 sb.AppendFormat(CultureInfo.InvariantCulture,
-                    "|{0:X}:{1}:{2}:{3}:{4:F1},{5:F1},{6:F1}:v{7:F1},{8:F1},{9:F1}:s{10:F1}:z{11:F1}:hp{12}:e{13:F0}:d{14:X}",
+                    "|{0:X}:{1}:{2}:{3}:{4:F1},{5:F1},{6:F1}:v{7:F1},{8:F1},{9:F1}:s{10:F1}:z{11:F1}:hp{12}/{13:F0}/{14:F0}:c{15},{16}:l{17}:lk{18}:sr{19}:dm{20:X},{21:X},{22:X}:d{23:X}",
                     v.Model.Hash, rem ? 1 : 0, mis ? 1 : 0, sid,
-                    p.X, p.Y, p.Z, vel.X, vel.Y, vel.Z, vel.Length(), hAbv, v.Health, v.EngineHealth, drvMod);
+                    p.X, p.Y, p.Z, vel.X, vel.Y, vel.Z, vel.Length(), hAbv,
+                    v.Health, v.BodyHealth, v.EngineHealth, c1, c2, liv, lockSt, siren ? 1 : 0,
+                    doorMask, winMask, tyreMask, drvMod);
             }
         }
 
@@ -351,34 +501,42 @@ namespace GrandCoopV.Client
                 if (p == null || !p.Exists() || p.Handle == me.Handle) continue;
                 bool mis = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle);
                 bool ally = RemotePedAnimStabilizer.ProtectedStoryAllyModels.Contains(p.Model.Hash);
-                bool interesting = mis || ally || p.IsDead || p.IsRagdoll || p.Velocity.LengthSquared() > 9f;
+                bool interesting = mis || ally || p.IsDead || p.IsRagdoll || p.IsInCombat || p.Velocity.LengthSquared() > 9f;
                 float d = origin.DistanceTo(p.Position);
                 if (!interesting && d > 40f) continue;
-                float score = d - (ally ? 200f : 0f) - (p.IsDead ? 150f : 0f) - (mis ? 80f : 0f);
+                float score = d - (ally ? 200f : 0f) - (p.IsDead ? 150f : 0f) - (p.IsInCombat ? 100f : 0f) - (mis ? 80f : 0f);
                 ranked.Add(new KeyValuePair<float, Ped>(score, p));
             }
             ranked.Sort((a, b) => a.Key.CompareTo(b.Key));
 
             sb.Append("\nNPCS");
-            int limit = Math.Min(ranked.Count, 20);
+            int limit = Math.Min(ranked.Count, 18);
             for (int i = 0; i < limit; i++)
             {
                 Ped p = ranked[i].Value;
-                bool mis = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle);
+                int h = p.Handle;
+                bool mis = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, h);
                 bool rem = RageCoopBridge.GetPedByHandle != null &&
-                           (RageCoopBridge.GetPedByHandle.Invoke(null, new object[] { p.Handle }) is SyncedPed sp && !sp.IsLocal);
+                           (RageCoopBridge.GetPedByHandle.Invoke(null, new object[] { h }) is SyncedPed sp && !sp.IsLocal);
                 Vector3 pos = p.Position;
                 Vector3 vel = p.Velocity;
-                int cod = p.IsDead ? Function.Call<int>(Hash.GET_PED_CAUSE_OF_DEATH, p.Handle) : 0;
-                int sodEnt = p.IsDead ? Function.Call<int>(Hash.GET_PED_SOURCE_OF_DEATH, p.Handle) : 0;
+                int rel = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, h, me.Handle);
+                int alp = Function.Call<int>(Hash.GET_ENTITY_ALPHA, h);
+                uint wep = unchecked((uint)(int)p.Weapons.Current.Hash);
+                int st = (p.IsInCombat ? 1 : 0) |
+                         (Function.Call<bool>(Hash.IS_PED_SHOOTING, h) ? 2 : 0) |
+                         (Function.Call<bool>(Hash.IS_PED_FLEEING, h) ? 4 : 0) |
+                         (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, h) ? 8 : 0);
+                int cod = p.IsDead ? Function.Call<int>(Hash.GET_PED_CAUSE_OF_DEATH, h) : 0;
+                int sodEnt = p.IsDead ? Function.Call<int>(Hash.GET_PED_SOURCE_OF_DEATH, h) : 0;
                 int sodMod = (sodEnt != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, sodEnt))
                     ? Function.Call<int>(Hash.GET_ENTITY_MODEL, sodEnt)
                     : 0;
                 sb.AppendFormat(CultureInfo.InvariantCulture,
-                    "|{0:X}:{1}:{2}:hp{3}/{4}:d{5}:r{6}:v{7}:iv{8}:{9:F1},{10:F1},{11:F1}:vel{12:F1},{13:F1},{14:F1}:o{15:X}:cod{16:X}:sod{17:X}",
+                    "|{0:X}:{1}:{2}:hp{3}/{4}:d{5}:r{6}:v{7}:a{8}:iv{9}:rl{10}:st{11:X}:w{12:X}:{13:F1},{14:F1},{15:F1}:vel{16:F1},{17:F1},{18:F1}:o{19:X}:cod{20:X}:sod{21:X}",
                     p.Model.Hash, rem ? 1 : 0, mis ? 1 : 0, p.Health, p.MaxHealth,
-                    p.IsDead ? 1 : 0, p.IsRagdoll ? 1 : 0, p.IsVisible ? 1 : 0, p.IsInVehicle() ? 1 : 0,
-                    pos.X, pos.Y, pos.Z, vel.X, vel.Y, vel.Z, ComputeOutfitQuickHash(p.Handle), cod, sodMod);
+                    p.IsDead ? 1 : 0, p.IsRagdoll ? 1 : 0, p.IsVisible ? 1 : 0, alp, p.IsInVehicle() ? 1 : 0,
+                    rel, st, wep, pos.X, pos.Y, pos.Z, vel.X, vel.Y, vel.Z, ComputeOutfitQuickHash(h), cod, sodMod);
             }
         }
 
@@ -405,7 +563,7 @@ namespace GrandCoopV.Client
             ranked.Sort((a, b) => a.Key.CompareTo(b.Key));
 
             sb.Append("\nPROPS");
-            int limit = Math.Min(ranked.Count, 20);
+            int limit = Math.Min(ranked.Count, 18);
             for (int i = 0; i < limit; i++)
             {
                 Prop pr = ranked[i].Value;
