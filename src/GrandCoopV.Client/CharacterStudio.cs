@@ -51,7 +51,10 @@ namespace GrandCoopV.Client
         // Native LemonUI pool & menus
         private ObjectPool _studioPool = null;
         private NativeMenu _studioMain = null;
+        private NativeMenu _outfitSlotsMenu = null;
         private NativeMenu _presetsMenu = null;
+        private readonly Dictionary<int, SavedOutfitSlot> _savedOutfitSlots = new Dictionary<int, SavedOutfitSlot>();
+        private readonly Dictionary<int, NativeListItem<string>> _uiOutfitSlotItems = new Dictionary<int, NativeListItem<string>>();
         private NativeMenu _faceMenu = null;
         private NativeMenu _clothingMenu = null;
         private NativeMenu _gearMenu = null;

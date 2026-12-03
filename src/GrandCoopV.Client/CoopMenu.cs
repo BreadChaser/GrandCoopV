@@ -756,7 +756,7 @@ namespace GrandCoopV.Client
             float dist = me.Position.DistanceTo(destPos);
             float dz = Math.Abs(me.Position.Z - destPos.Z);
             bool needSeat = inVeh && freeSeatIdx >= 0 && !me.IsInVehicle();
-            if (dist > 8.0f || dz > 3.5f || needSeat)
+            if (dist > 5.0f || dz > 2.0f || needSeat)
             {
                 SendDiag("BUDDY_CTRL_WARP", string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "d={0:F1}m dz={1:F1}m inVeh={2}", dist, dz, inVeh ? 1 : 0), 0.5);
