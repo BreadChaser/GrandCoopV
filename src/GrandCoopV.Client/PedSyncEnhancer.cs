@@ -28,6 +28,7 @@ namespace GrandCoopV.Client
             Ped localPed = Game.Player.Character;
             if (localPed != null && localPed.Exists())
             {
+                RemotePedAnimStabilizer.LearnWeaponHash(unchecked((uint)(int)localPed.Weapons.Current.Hash));
                 _stabPedWeaponFixes += RemotePedAnimStabilizer.SweepOrphanedWorldWeaponProps(localPed.Position, _missionProps.IsManagedHandle);
             }
 
@@ -55,7 +56,9 @@ namespace GrandCoopV.Client
                     if (p == null || !p.Exists() || p.IsDead) continue;
 
                     uint targetWep = (uint)_spCurWeaponHashProp.GetValue(sp, null);
+                    RemotePedAnimStabilizer.LearnWeaponHash(targetWep);
                     uint curWep = (uint)(int)p.Weapons.Current.Hash;
+                    RemotePedAnimStabilizer.LearnWeaponHash(curWep);
 
                     // Fix Bug #1: RageCoop's WeaponComponents.Compare(null, null) returns FALSE,
                     // causing MainPed.Weapons.RemoveAll() + recreate on EVERY full sync!
@@ -829,12 +832,18 @@ namespace GrandCoopV.Client
                         }
                     }
 
-                    // Nearby props within 15m (diagnostic for floating weapons / mission objects)
+                    // Nearby props within 15m sorted closest-first (diagnostic for floating weapons / mission objects)
                     Prop[] nearProps = World.GetNearbyProps(me.Position, 15f);
                     if (nearProps != null && nearProps.Length > 0)
                     {
+                        Array.Sort(nearProps, (a, b) =>
+                        {
+                            float da = (a != null && a.Exists()) ? p.DistanceTo(a.Position) : 999f;
+                            float db = (b != null && b.Exists()) ? p.DistanceTo(b.Position) : 999f;
+                            return da.CompareTo(db);
+                        });
                         sb.AppendLine("nearbyProps15m=" + nearProps.Length);
-                        for (int i = 0; i < nearProps.Length && i < 6; i++)
+                        for (int i = 0; i < nearProps.Length && i < 8; i++)
                         {
                             Prop pr = nearProps[i];
                             if (pr == null || !pr.Exists()) continue;
@@ -843,9 +852,9 @@ namespace GrandCoopV.Client
                             int attTo = att ? Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, h) : 0;
                             bool pku = Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, h);
                             sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
-                                "  prop[{0}]: m=0x{1:X} d={2:F1}m vis={3} att={4} to={5} pku={6} wepM={7}\n",
+                                "  prop[{0}]: m=0x{1:X} d={2:F1}m vis={3} att={4} to={5} frz={6} pku={7} wepM={8}\n",
                                 i, pr.Model.Hash, p.DistanceTo(pr.Position), pr.IsVisible ? 1 : 0,
-                                att ? 1 : 0, attTo, pku ? 1 : 0,
+                                att ? 1 : 0, attTo, pr.IsPositionFrozen ? 1 : 0, pku ? 1 : 0,
                                 RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(pr.Model.Hash) ? 1 : 0);
                         }
                     }

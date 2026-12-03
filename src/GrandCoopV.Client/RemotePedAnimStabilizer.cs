@@ -541,11 +541,46 @@ namespace GrandCoopV.Client
         }
 
         private static HashSet<int> _weaponModelHashes = null;
+        private static readonly HashSet<uint> _learnedWeaponHashes = new HashSet<uint>();
         private static DateTime _lastOrphanWeaponSweep = DateTime.MinValue;
+
+        private static readonly string[] ModernDlcWeaponNames = new string[]
+        {
+            "WEAPON_TACTICALRIFLE", "WEAPON_HEAVYRIFLE", "WEAPON_MILITARYRIFLE", "WEAPON_BATTLERIFLE",
+            "WEAPON_PRECISIONRIFLE", "WEAPON_COMBATSHOTGUN", "WEAPON_GADGETPISTOL", "WEAPON_PISTOLXM3",
+            "WEAPON_TECPISTOL", "WEAPON_RAILGUNXM3", "WEAPON_EMPLAUNCHER", "WEAPON_STUNGUN_MP",
+            "WEAPON_SNOWLAUNCHER", "WEAPON_CANDYCANE", "WEAPON_FERTILIZERCAN", "WEAPON_ACIDPACKAGE",
+            "WEAPON_STUNROD", "WEAPON_CERAMICPISTOL", "WEAPON_NAVYREVOLVER", "WEAPON_HAZARDCAN",
+            "WEAPON_PERICOPISTOL", "WEAPON_STRICKLER"
+        };
+
+        private static readonly string[] ModernDlcComponentNames = new string[]
+        {
+            "COMPONENT_TACTICALRIFLE_CLIP_01", "COMPONENT_TACTICALRIFLE_CLIP_02",
+            "COMPONENT_TACTICALRIFLE_FLSH_02", "COMPONENT_TACTICALRIFLE_SUPP",
+            "COMPONENT_TACTICALRIFLE_GRIP", "COMPONENT_HEAVYRIFLE_CLIP_01",
+            "COMPONENT_HEAVYRIFLE_CLIP_02", "COMPONENT_HEAVYRIFLE_SIGHT_01",
+            "COMPONENT_HEAVYRIFLE_SUPP", "COMPONENT_HEAVYRIFLE_FLSH", "COMPONENT_HEAVYRIFLE_GRIP",
+            "COMPONENT_MILITARYRIFLE_CLIP_01", "COMPONENT_MILITARYRIFLE_CLIP_02",
+            "COMPONENT_MILITARYRIFLE_SIGHT_01", "COMPONENT_MILITARYRIFLE_SUPP",
+            "COMPONENT_BATTLERIFLE_CLIP_01", "COMPONENT_BATTLERIFLE_SUPP"
+        };
 
         public static bool IsWeaponOrAttachmentModel(int modelHash)
         {
             return modelHash != 0 && GetWeaponModelHashes().Contains(modelHash);
+        }
+
+        // Dynamically learns weapon model hashes for any equipped/synced weapon (covers future/DLC weapons missing from old enums).
+        public static void LearnWeaponHash(uint weaponHash)
+        {
+            if (weaponHash == 0 || weaponHash == 0xA2719263u || !_learnedWeaponHashes.Add(weaponHash)) return;
+            try
+            {
+                int modelHash = Function.Call<int>(Hash.GET_WEAPONTYPE_MODEL, weaponHash);
+                if (modelHash != 0) GetWeaponModelHashes().Add(modelHash);
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.LearnWeaponHash", ex); }
         }
 
         private static HashSet<int> GetWeaponModelHashes()
@@ -563,11 +598,25 @@ namespace GrandCoopV.Client
                     if (modelHash != 0) set.Add(modelHash);
                 }
 
+                for (int i = 0; i < ModernDlcWeaponNames.Length; i++)
+                {
+                    uint wh = WeaponAttachmentCatalog.ComputeJoaat(ModernDlcWeaponNames[i]);
+                    int modelHash = Function.Call<int>(Hash.GET_WEAPONTYPE_MODEL, wh);
+                    if (modelHash != 0) set.Add(modelHash);
+                }
+
                 Array compRaw = Enum.GetValues(typeof(WeaponComponentHash));
                 for (int i = 0; i < compRaw.Length; i++)
                 {
                     uint ch = unchecked((uint)(WeaponComponentHash)compRaw.GetValue(i));
                     if (ch == 0) continue;
+                    int compModel = Function.Call<int>(Hash.GET_WEAPON_COMPONENT_TYPE_MODEL, ch);
+                    if (compModel != 0) set.Add(compModel);
+                }
+
+                for (int i = 0; i < ModernDlcComponentNames.Length; i++)
+                {
+                    uint ch = WeaponAttachmentCatalog.ComputeJoaat(ModernDlcComponentNames[i]);
                     int compModel = Function.Call<int>(Hash.GET_WEAPON_COMPONENT_TYPE_MODEL, ch);
                     if (compModel != 0) set.Add(compModel);
                 }
@@ -628,7 +677,6 @@ namespace GrandCoopV.Client
         private static bool IsProtectedWorldWeaponProp(Prop prop, int handle)
         {
             if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, handle)) return true;
-            if (prop.IsPositionFrozen) return true;
             if (StoryCoopCharacterStudio.IsNearAmmuNation(prop.Position, 22f)) return true;
             try
             {
