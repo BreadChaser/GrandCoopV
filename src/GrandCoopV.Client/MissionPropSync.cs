@@ -126,7 +126,13 @@ namespace GrandCoopV.Client
         // ============================================================
         private void TickHostScan(DateTime now)
         {
-            if ((now - _lastScan).TotalMilliseconds < MissionPropSyncCore.ScanIntervalMs) return;
+            bool hasMovingProp = false;
+            for (int i = 0; i < _lastSent.Count; i++)
+            {
+                if (!_lastSent[i].IsStationary) { hasMovingProp = true; break; }
+            }
+            int scanMs = hasMovingProp ? MissionPropSyncCore.MovingScanIntervalMs : MissionPropSyncCore.ScanIntervalMs;
+            if ((now - _lastScan).TotalMilliseconds < scanMs) return;
             _lastScan = now;
 
             Ped me = Game.Player.Character;
@@ -237,7 +243,8 @@ namespace GrandCoopV.Client
 
                 Vector3 pos = prop.Position;
                 Vector3 rot = prop.Rotation;
-                bool stationary = prop.Velocity.LengthSquared() < 0.01f;
+                bool attachedToVeh = Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle);
+                bool stationary = !attachedToVeh && prop.Velocity.LengthSquared() < 0.01f;
                 int flags = MissionPropFlags.Visible | (stationary ? MissionPropFlags.Stationary : 0);
                 items.Add(new KeyValuePair<float, MissionPropEntry>(
                     pos.DistanceTo(origin),
@@ -423,9 +430,10 @@ namespace GrandCoopV.Client
             if (prop == null) return false;
 
             prop.Rotation = rot;
-            // Host owns mirrored mission prop physics; keeping mirrors frozen prevents gravity/vehicle bumps
-            // and crane collisions on Partner while still letting Partner shoot destructible mission targets.
+            // Host owns mirrored mission prop physics; keeping mirrors frozen prevents gravity/vehicle bumps,
+            // and disabling collision while moving/carried stops crane containers from freaking out on Partner.
             prop.IsPositionFrozen = true;
+            Function.Call(Hash.SET_ENTITY_COLLISION, prop.Handle, e.IsStationary, true);
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, prop.Handle, true, true);
             Function.Call(Hash.SET_ENTITY_CAN_BE_DAMAGED, prop.Handle, true);
             prop.IsInvincible = false;
@@ -447,6 +455,7 @@ namespace GrandCoopV.Client
                 prop.PositionNoOffset = pos;
                 prop.Rotation = new Vector3(e.Rx, e.Ry, e.Rz);
                 prop.IsPositionFrozen = true;
+                Function.Call(Hash.SET_ENTITY_COLLISION, prop.Handle, e.IsStationary, true);
                 if (!e.IsStationary) DisableOverlapCollisionWithNearbyVehicles(prop, pos);
             }
             if (MissionPropSyncCore.ShouldApplyHealth(e.Health, prop.Health)) prop.Health = e.Health;
