@@ -22,10 +22,15 @@ namespace GrandCoopV.Tests
             Assert.Equal(0x1234ABCD, dec[0].ModelHash);
             Assert.Equal(10f, dec[0].X, 2);
             Assert.Equal(-2.5f, dec[0].Ry, 1);
-            Assert.True(dec[0].IsVisible && dec[0].IsStationary);
+            Assert.True(dec[0].IsVisible && dec[0].IsStationary && !dec[0].IsWorldDynamic);
             Assert.Equal(-12, dec[1].Id);
             Assert.Equal(50, dec[1].Health);
             Assert.False(dec[1].IsVisible);
+
+            var dyn = new List<MissionPropEntry> { Prop(99, flags: MissionPropFlags.Visible | MissionPropFlags.WorldDynamic) };
+            Assert.True(MissionPropSnapshotCodec.TryDecode(MissionPropSnapshotCodec.Encode(dyn), out List<MissionPropEntry> dynDec));
+            Assert.Single(dynDec);
+            Assert.True(dynDec[0].IsWorldDynamic && dynDec[0].IsVisible && !dynDec[0].IsStationary);
 
             Assert.True(MissionPropSnapshotCodec.TryDecode(MissionPropSnapshotCodec.Encode(new List<MissionPropEntry>()), out List<MissionPropEntry> empty));
             Assert.Empty(empty);

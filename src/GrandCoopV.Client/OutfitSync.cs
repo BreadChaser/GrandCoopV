@@ -114,7 +114,11 @@ namespace GrandCoopV.Client
         private DateTime _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
         private readonly List<int> _cutsceneStandInPedHandles = new List<int>();
 
-        // Cached remote player props (applied to remote player's SyncedPed so hats/glasses/helmets show!)
+        // Cached remote player outfits & props (applied to remote non-Freemode SyncedPed so clothes + hats/glasses always match!)
+        private readonly Dictionary<int, int> _remoteModel = new Dictionary<int, int>();
+        private readonly Dictionary<int, int[]> _remoteDraw = new Dictionary<int, int[]>();
+        private readonly Dictionary<int, int[]> _remoteTex = new Dictionary<int, int[]>();
+        private readonly Dictionary<int, int[]> _remotePal = new Dictionary<int, int[]>();
         private readonly Dictionary<int, int[]> _remotePropIdx = new Dictionary<int, int[]>();
         private readonly Dictionary<int, int[]> _remotePropTex = new Dictionary<int, int[]>();
 
@@ -324,6 +328,38 @@ namespace GrandCoopV.Client
                     break;
                 }
             }
+
+            // Universal cutscene actor outfit scan: stream outfits of ALL nearby cutscene peds (Amanda, Jimmy, Fabien, Lester, Lamar, etc.) by model hash!
+            try
+            {
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists())
+                {
+                    Ped[] near = World.GetNearbyPeds(me.Position, 35f);
+                    if (near != null && near.Length > 0)
+                    {
+                        var sentModels = new HashSet<int>();
+                        int sentCount = 0;
+                        for (int i = 0; i < near.Length && sentCount < 12; i++)
+                        {
+                            Ped np = near[i];
+                            if (np == null || !np.Exists()) continue;
+                            int mh = np.Model.Hash;
+                            if (mh == 0 || IsFreemodePedModel(mh) || !sentModels.Add(mh)) continue;
+                            string slotKey = "MODEL_" + mh.ToString("X", CultureInfo.InvariantCulture);
+                            CapturePedHandleOutfitStrings(np.Handle, out string cStr, out string pStr);
+                            string sig = mh + "|" + cStr + "|" + pStr;
+                            if (force || !_lastHostCutsceneOutfitSigs.TryGetValue(slotKey, out string prev) || prev != sig)
+                            {
+                                _lastHostCutsceneOutfitSigs[slotKey] = sig;
+                                API.SendCustomEvent(CoopEvents.CoopCmd, "CS_OUTFIT", "", mh, cStr, pStr);
+                            }
+                            sentCount++;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("OutfitSyncController.SyncHostLiveCutsceneOutfits.Nearby", ex); }
         }
 
         public void HandleCutsceneOutfitReceived(string slotName, int modelHash, string compStr, string propStr)
@@ -373,17 +409,26 @@ namespace GrandCoopV.Client
                 Ped remotePed = _getRemotePlayerPed(senderId);
                 if (IsFreemodePedModel(modelHash) || IsPlayerUsingFreemodeProfile(senderId, remotePed))
                 {
+                    _remoteModel.Remove(senderId);
+                    _remoteDraw.Remove(senderId);
+                    _remoteTex.Remove(senderId);
+                    _remotePal.Remove(senderId);
                     _remotePropIdx.Remove(senderId);
                     _remotePropTex.Remove(senderId);
                 }
                 else
                 {
+                    _remoteModel[senderId] = modelHash;
+                    _remoteDraw[senderId] = draw;
+                    _remoteTex[senderId] = tex;
+                    _remotePal[senderId] = pal;
                     _remotePropIdx[senderId] = pIdx;
                     _remotePropTex[senderId] = pTex;
 
-                    // Apply sender's hats/glasses/helmets onto their remote SyncedPed immediately!
-                    if (remotePed != null && remotePed.Exists())
+                    // Apply sender's full clothes + hats/glasses/helmets onto their remote SyncedPed immediately!
+                    if (remotePed != null && remotePed.Exists() && remotePed.Model.Hash == modelHash)
                     {
+                        ApplyComponentsToPed(remotePed, draw, tex, pal);
                         ApplyPropsToPed(remotePed, pIdx, pTex);
                     }
                 }
@@ -426,9 +471,19 @@ namespace GrandCoopV.Client
             foreach (KeyValuePair<int, int[]> kv in _remotePropIdx)
             {
                 Ped rp = _getRemotePlayerPed(kv.Key);
-                if (rp != null && rp.Exists() && !IsPlayerUsingFreemodeProfile(kv.Key, rp) && _remotePropTex.ContainsKey(kv.Key))
+                if (rp != null && rp.Exists() && !IsPlayerUsingFreemodeProfile(kv.Key, rp))
                 {
-                    ApplyPropsToPed(rp, kv.Value, _remotePropTex[kv.Key]);
+                    if (_remoteModel.TryGetValue(kv.Key, out int expectedModel) && expectedModel == rp.Model.Hash &&
+                        _remoteDraw.TryGetValue(kv.Key, out int[] dr) &&
+                        _remoteTex.TryGetValue(kv.Key, out int[] tx) &&
+                        _remotePal.TryGetValue(kv.Key, out int[] pl))
+                    {
+                        ApplyComponentsToPed(rp, dr, tx, pl);
+                    }
+                    if (_remotePropTex.ContainsKey(kv.Key))
+                    {
+                        ApplyPropsToPed(rp, kv.Value, _remotePropTex[kv.Key]);
+                    }
                 }
             }
         }
@@ -561,6 +616,33 @@ namespace GrandCoopV.Client
                     }
                 }
             }
+
+            // Apply synced outfits by model hash onto all nearby cutscene actors (covers non-protagonist NPCs too!).
+            try
+            {
+                Ped me = Game.Player.Character;
+                if (me != null && me.Exists() && _hostOutfitsByModel.Count > 0)
+                {
+                    Ped[] near = World.GetNearbyPeds(me.Position, 35f);
+                    if (near != null)
+                    {
+                        for (int i = 0; i < near.Length; i++)
+                        {
+                            Ped np = near[i];
+                            if (np == null || !np.Exists() || np.Handle == me.Handle || appliedHandles.Contains(np.Handle)) continue;
+                            int mh = np.Model.Hash;
+                            if (IsFreemodePedModel(mh)) continue;
+                            if (_hostOutfitsByModel.TryGetValue(mh, out StoredPedOutfit o) && o != null)
+                            {
+                                appliedHandles.Add(np.Handle);
+                                ApplyComponentsToPedHandle(np.Handle, o.Draw, o.Tex, o.Pal);
+                                ApplyPropsToPedHandle(np.Handle, o.PropIdx, o.PropTex);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("OutfitSyncController.ApplyLiveCutsceneActorOutfits.Nearby", ex); }
         }
 
         public void PreloadCutsceneStandInModels()
