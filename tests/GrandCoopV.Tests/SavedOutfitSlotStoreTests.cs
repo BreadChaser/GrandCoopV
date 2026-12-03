@@ -52,5 +52,23 @@ namespace GrandCoopV.Tests
             Assert.Equal(4, targetPDraw[0]);
             Assert.Equal(1, targetPTex[0]);
         }
+
+        [Fact]
+        public void ShouldAdoptActualWornComponent_AdoptsInvalidDlcGapAndHighDrawables()
+        {
+            // Blank/invalid DLC slot (463 rejected by GTA V, ped stayed on 464): adopt 464 so peers don't wrap to 208.
+            Assert.True(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(463, 0, 464, 0, configuredSlotValid: false));
+
+            // Engine-redirected high DLC top (hood/hat swap 463 -> 464): still adopt >= 256 so peers stay in sync.
+            Assert.True(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(463, 0, 464, 0, configuredSlotValid: true));
+
+            // Invalid low slot (e.g. out-of-range pants 172 -> actual 171): adopt actual worn drawable.
+            Assert.True(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(172, 0, 171, 0, configuredSlotValid: false));
+
+            // Already matching or valid low slot temporarily overridden by mission gear: keep configured profile.
+            Assert.False(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(464, 0, 464, 0, configuredSlotValid: true));
+            Assert.False(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(15, 2, 22, 0, configuredSlotValid: true));
+            Assert.False(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(15, 0, -1, 0, configuredSlotValid: false));
+        }
     }
 }

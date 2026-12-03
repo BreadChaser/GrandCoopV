@@ -203,7 +203,9 @@ namespace GrandCoopV.Client
 
         private void SaveAndSyncProfile(bool showNotification)
         {
+            if (!_profileLoadedFromServer) return;
             _dirty = false;
+            SyncActualWornComponentsIntoProfile();
             UpdateSharedFreemodeFlags();
             string data = _profile.Serialize();
             _lastLiveSyncSentAt = DateTime.UtcNow;
@@ -239,7 +241,7 @@ namespace GrandCoopV.Client
         private void OnRoleSessionChanged(bool hadRole, bool wasHost, bool isHost, int hostId)
         {
             if (!_running) return;
-            if (hostId > 0) _appliedRemoteStates.Remove(hostId);
+            if (hostId != 0) _appliedRemoteStates.Remove(hostId);
             UpdateSharedFreemodeFlags();
 
             if (API.IsOnServer && !_profileLoadedFromServer && !_profileRequested)
@@ -347,7 +349,7 @@ namespace GrandCoopV.Client
             lock (_sharedFreemodeLock)
             {
                 _sharedFreemodePlayerIds.Clear();
-                if (localActive && API.LocalPlayerID > 0)
+                if (localActive && API.LocalPlayerID != 0)
                 {
                     _sharedFreemodePlayerIds.Add(API.LocalPlayerID);
                 }
@@ -457,7 +459,7 @@ namespace GrandCoopV.Client
             }
 
             // Periodic local overlay/hair maintenance (every 2.5s when already on Freemode ped as Partner)
-            if (!_isHostRole && _profile.Enabled && !_pendingLocalApply && (now - _lastLocalMaintainTick).TotalMilliseconds >= 2500.0)
+            if (!_isHostRole && _profileLoadedFromServer && _profile.Enabled && !_pendingLocalApply && (now - _lastLocalMaintainTick).TotalMilliseconds >= 2500.0)
             {
                 _lastLocalMaintainTick = now;
                 MaintainLocalFreemodeAppearance();
@@ -613,6 +615,37 @@ namespace GrandCoopV.Client
             return modelHash == HashFreemodeMale || modelHash == HashFreemodeFemale;
         }
 
+        private bool SyncActualWornComponentsIntoProfile()
+        {
+            if (!_profileLoadedFromServer || _isHostRole || _profile == null || !_profile.Enabled) return false;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead || me.Model.Hash != _profile.TargetModelHash) return false;
+
+            bool changed = false;
+            int h = me.Handle;
+            for (int i = 0; i < ClothingComponentIds.Length; i++)
+            {
+                int c = ClothingComponentIds[i];
+                int actualD = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, h, c);
+                int actualT = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, h, c);
+                if (actualD < 0) continue;
+                int clampedT = Math.Max(0, actualT);
+                if (actualD == _profile.CompDraw[c] && clampedT == _profile.CompTex[c]) continue;
+
+                // If GTA V silently rejected an empty/invalid DLC drawable slot or auto-redirected a hood/hat top,
+                // keep _profile aligned with the ped's actual worn drawable so remote peers don't stay wrapped via 8-bit ped sync.
+                bool configuredValid = Function.Call<bool>(
+                    Hash.IS_PED_COMPONENT_VARIATION_VALID, h, c, _profile.CompDraw[c], Math.Max(0, _profile.CompTex[c]));
+                if (SavedOutfitSlotStore.ShouldAdoptActualWornComponent(_profile.CompDraw[c], _profile.CompTex[c], actualD, clampedT, configuredValid))
+                {
+                    _profile.CompDraw[c] = actualD;
+                    _profile.CompTex[c] = clampedT;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         private void MaintainLocalFreemodeAppearance()
         {
             if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
@@ -621,6 +654,15 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
             if (!IsFreemodeModel(me.Model.Hash)) return;
+
+            if (SyncActualWornComponentsIntoProfile())
+            {
+                _lastLocalAppliedPedHandle = me.Handle;
+                _lastLocalAppliedProfileHash = ComputeProfileHash(_profile.Serialize());
+                _lastLocalAppliedModelHash = me.Model.Hash;
+                SaveAndSyncProfile(false);
+                return;
+            }
 
             int curProfileHash = ComputeProfileHash(_profile.Serialize());
             if (_lastLocalAppliedPedHandle == me.Handle &&
@@ -640,7 +682,7 @@ namespace GrandCoopV.Client
         private void ApplyRemoteProfileIfNeeded(int playerId, CharProfile prof, int profileHash)
         {
             if (prof == null || !prof.Enabled) return;
-            if (playerId > 0 && playerId == _currentHostPlayerId)
+            if (_currentHostPlayerId != 0 && playerId == _currentHostPlayerId)
             {
                 _appliedRemoteStates.Remove(playerId);
                 return;
