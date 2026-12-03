@@ -448,8 +448,9 @@ namespace GrandCoopV.Client
             // Handle deferred / non-blocking model request & swap
             TickPendingLocalApply(now);
 
-            // Periodic remote player enforcement (every 1.5s) so head blend/hair/overlays/props NEVER revert!
-            if ((now - _lastRemoteSyncTick).TotalMilliseconds >= 1500.0)
+            // Fast remote player enforcement (every 150ms) so RAGECOOP's 8-bit byte Clothes full-sync
+            // never leaves DLC drawables >= 256 visibly wrapped; no-op when drawables already match.
+            if ((now - _lastRemoteSyncTick).TotalMilliseconds >= 150.0)
             {
                 _lastRemoteSyncTick = now;
                 EnforceRemoteProfiles();
