@@ -448,8 +448,9 @@ namespace GrandCoopV.Client
             // Handle deferred / non-blocking model request & swap
             TickPendingLocalApply(now);
 
-            // Periodic remote player enforcement (every 1.5s) so head blend/hair/overlays/props NEVER revert!
-            if ((now - _lastRemoteSyncTick).TotalMilliseconds >= 1500.0)
+            // Fast remote player enforcement (every 150ms) so RAGECOOP's 8-bit byte Clothes full-sync
+            // never leaves DLC drawables >= 256 visibly wrapped; no-op when drawables already match.
+            if ((now - _lastRemoteSyncTick).TotalMilliseconds >= 150.0)
             {
                 _lastRemoteSyncTick = now;
                 EnforceRemoteProfiles();
@@ -660,14 +661,15 @@ namespace GrandCoopV.Client
             bool hasPrev = _appliedRemoteStates.TryGetValue(playerId, out prev);
             bool modelMatchesProfile = (pedModel == prof.TargetModelHash);
 
-            // Only re-apply when ped handle changed (respawn/restream), profile content changed, or model doesn't match profile!
-            // Preserves battle decals/blood and eliminates periodic frame stutters in 4+ player lobbies.
+            // Only re-apply full head blend when ped handle changed (respawn/restream), profile changed, or model changed;
+            // still repair any individual clothing/prop slot clobbered by RAGECOOP's 8-bit byte Clothes sync (drawables >= 256).
             if (hasPrev &&
                 prev.PedHandle == rp.Handle &&
                 prev.ProfileHash == profileHash &&
                 prev.ModelHash == pedModel &&
                 modelMatchesProfile)
             {
+                ApplyClothingAndPropsOnly(rp.Handle, prof);
                 return;
             }
 
@@ -788,7 +790,12 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, h, 8, 2, Clamp(p.LipstickColor, 0, 63), Clamp(p.LipstickColor, 0, 63));
             }
 
-            // 7. Clothing Components (clamped to valid drawables/textures, only set when changed)
+            // 7 & 8. Clothing Components & Props (clamped to valid drawables/textures, only set when changed)
+            ApplyClothingAndPropsOnly(h, p);
+        }
+
+        private static void ApplyClothingAndPropsOnly(int h, CharProfile p)
+        {
             for (int i = 0; i < ClothingComponentIds.Length; i++)
             {
                 int c = ClothingComponentIds[i];
@@ -807,7 +814,6 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // 8. Props (Hat 0, Glasses 1, Ears 2, Watch 6, Bracelet 7)
             for (int i = 0; i < PropSlotIds.Length; i++)
             {
                 int slot = PropSlotIds[i];
