@@ -73,6 +73,7 @@ namespace GrandCoopV.Core
         };
 
         public static readonly ulong ValidMask = Effects.Length >= 64 ? ulong.MaxValue : ((1UL << Effects.Length) - 1UL);
+        public static readonly ulong LoopedMask = BuildFlagMask(e => e.Looped);
         public static readonly ulong DrunkShakeMask = BuildFlagMask(e => e.DrunkShake);
         public static readonly ulong DrugSkyfallMask = BuildFlagMask(e => e.IsDrugSkyfall);
 
@@ -107,6 +108,14 @@ namespace GrandCoopV.Core
             ulong next = nextMask & ValidMask;
             toStart = next & ~prev;
             toStop = prev & ~next;
+        }
+
+        // Returns looped effects that should be active in desiredMask but were silently cleared locally
+        // (e.g. by a Partner cutscene ending right after Host started Rampage or DMT_flight).
+        public static ulong ComputeMissingLooped(ulong desiredMask, ulong actuallyRunningMask)
+        {
+            ulong wantedLooped = desiredMask & ValidMask & LoopedMask;
+            return wantedLooped & ~actuallyRunningMask;
         }
 
         public static bool ShouldApplyDrunkShake(ulong mask)

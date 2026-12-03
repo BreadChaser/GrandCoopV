@@ -22,6 +22,7 @@ namespace GrandCoopV.Client
         private ulong _appliedFxMask = 0UL;
         private bool _appliedDrunkShake = false;
         private DateTime _lastFxReceivedAt = DateTime.MinValue;
+        private DateTime _lastFxVerifyAt = DateTime.MinValue;
 
         // Partner airborne participant state
         private ParticipantActivityState _hostAct = default;
@@ -161,6 +162,11 @@ namespace GrandCoopV.Client
             {
                 StopAllSyncedEffects();
             }
+            else if (_appliedFxMask != 0UL && !blockedByUiOrCutscene && (now - _lastFxVerifyAt).TotalMilliseconds >= 1200.0)
+            {
+                _lastFxVerifyAt = now;
+                EnsureLoopedEffectsRunning(_appliedFxMask);
+            }
 
             TickPartnerAirborneParticipation(me, now, hostPed, blockedByUiOrCutscene, externalInvincibleActive);
             TickPartnerJoinableActivity(me, now, hostPlayerId, hostPed, lastSeenHostPos, animSync, blockedByUiOrCutscene);
@@ -185,6 +191,7 @@ namespace GrandCoopV.Client
             }
 
             _appliedFxMask = nextMask & ScreenEffectCatalog.ValidMask;
+            EnsureLoopedEffectsRunning(_appliedFxMask);
 
             bool wantDrunk = ScreenEffectCatalog.ShouldApplyDrunkShake(_appliedFxMask);
             if (wantDrunk && !_appliedDrunkShake)
@@ -196,6 +203,35 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.STOP_GAMEPLAY_CAM_SHAKING, false);
                 _appliedDrunkShake = false;
+            }
+        }
+
+        private static void EnsureLoopedEffectsRunning(ulong desiredMask)
+        {
+            ulong wantedLooped = desiredMask & ScreenEffectCatalog.ValidMask & ScreenEffectCatalog.LoopedMask;
+            if (wantedLooped == 0UL) return;
+
+            ScreenEffectEntry[] effects = ScreenEffectCatalog.Effects;
+            ulong runningMask = 0UL;
+            for (int i = 0; i < effects.Length && i < 64; i++)
+            {
+                ulong bit = 1UL << i;
+                if ((wantedLooped & bit) == 0UL) continue;
+                if (Function.Call<bool>(Hash.ANIMPOSTFX_IS_RUNNING, effects[i].Name))
+                {
+                    runningMask |= bit;
+                }
+            }
+
+            ulong missing = ScreenEffectCatalog.ComputeMissingLooped(desiredMask, runningMask);
+            if (missing == 0UL) return;
+
+            for (int i = 0; i < effects.Length && i < 64; i++)
+            {
+                if ((missing & (1UL << i)) != 0UL)
+                {
+                    Function.Call(Hash.ANIMPOSTFX_PLAY, effects[i].Name, 0, true);
+                }
             }
         }
 
