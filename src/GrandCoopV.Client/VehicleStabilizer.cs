@@ -169,6 +169,7 @@ namespace GrandCoopV.Client
             RemotePedAnimStabilizer.ClearCaches();
             _meleeSync.Clear();
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: true);
+            _companions.Clear();
             _missionProps?.Clear();
             _explosions?.Clear();
         }

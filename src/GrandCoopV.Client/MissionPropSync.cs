@@ -432,7 +432,15 @@ namespace GrandCoopV.Client
             model.MarkAsNoLongerNeeded();
             if (prop == null) return false;
 
+            // World.CreateProp uses CREATE_OBJECT (which applies a Z bounding-box offset); snap to exact
+            // Host coordinates with PositionNoOffset and raise LOD distance so large offshore/heist props
+            // (e.g. Merryweather testing barges prop_lev_des_barge_01, LOD 2500) never cull on Partner.
+            prop.PositionNoOffset = pos;
             prop.Rotation = rot;
+            Function.Call(Hash.SET_ENTITY_LOD_DIST, prop.Handle, MissionPropSyncCore.MirrorLodDistance);
+            Function.Call(Hash.RESET_ENTITY_ALPHA, prop.Handle);
+            Function.Call(Hash.SET_ENTITY_VISIBLE, prop.Handle, true, false);
+            prop.IsVisible = true;
             // Host owns mirrored mission prop physics; keeping mirrors frozen prevents gravity/vehicle bumps,
             // and disabling collision while moving/carried stops crane containers from freaking out on Partner.
             prop.IsPositionFrozen = true;
@@ -460,6 +468,12 @@ namespace GrandCoopV.Client
                 prop.IsPositionFrozen = true;
                 Function.Call(Hash.SET_ENTITY_COLLISION, prop.Handle, e.IsStationary, true);
                 if (!e.IsStationary) DisableOverlapCollisionWithNearbyVehicles(prop, pos);
+            }
+            if (!prop.IsVisible || Function.Call<int>(Hash.GET_ENTITY_ALPHA, prop.Handle) < 250)
+            {
+                Function.Call(Hash.RESET_ENTITY_ALPHA, prop.Handle);
+                Function.Call(Hash.SET_ENTITY_VISIBLE, prop.Handle, true, false);
+                prop.IsVisible = true;
             }
             if (MissionPropSyncCore.ShouldApplyHealth(e.Health, prop.Health)) prop.Health = e.Health;
             m.LastHealth = prop.Health;

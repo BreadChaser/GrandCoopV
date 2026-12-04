@@ -19,7 +19,8 @@ namespace GrandCoopV.Core
     // Pure policy for Mission Prop Sync: which props to send, when to resend, and how the Host replays a Partner's hit.
     public static class MissionPropSyncCore
     {
-        public const float ScanRadius = 220f;
+        public const float ScanRadius = 450f;
+        public const int MirrorLodDistance = 2500;
         public const int ScanIntervalMs = 500;
         public const int MovingScanIntervalMs = 150;
         public const int HeartbeatMs = 2500;

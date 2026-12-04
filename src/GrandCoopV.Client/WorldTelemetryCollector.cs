@@ -99,7 +99,7 @@ namespace GrandCoopV.Client
                 AppendSelfAndPeerDetails(full, me, peerPed);
                 AppendFxCamEnvAndBlips(full, me);
                 AppendDetailedVehicles(full, me, in ctx);
-                AppendDetailedPeds(full, me);
+                AppendDetailedPeds(full, me, in ctx);
                 AppendDetailedProps(full, me, in ctx);
 
                 string payload = full.Length > MaxPayloadChars ? full.ToString(0, MaxPayloadChars) : full.ToString();
@@ -479,16 +479,20 @@ namespace GrandCoopV.Client
                 for (int t = 0; t < 6; t++)
                     if (Function.Call<bool>(Hash.IS_VEHICLE_TYRE_BURST, h, t, false)) tyreMask |= (1 << t);
 
+                int occCount = 0;
+                Ped[] occ = v.Occupants;
+                if (occ != null) occCount = occ.Length;
+
                 sb.AppendFormat(CultureInfo.InvariantCulture,
-                    "|{0:X}:{1}:{2}:{3}:{4:F1},{5:F1},{6:F1}:v{7:F1},{8:F1},{9:F1}:s{10:F1}:z{11:F1}:hp{12}/{13:F0}/{14:F0}:c{15},{16}:l{17}:lk{18}:sr{19}:dm{20:X},{21:X},{22:X}:d{23:X}",
+                    "|{0:X}:{1}:{2}:{3}:{4:F1},{5:F1},{6:F1}:v{7:F1},{8:F1},{9:F1}:s{10:F1}:z{11:F1}:hp{12}/{13:F0}/{14:F0}:c{15},{16}:l{17}:lk{18}:sr{19}:dm{20:X},{21:X},{22:X}:d{23:X}:occ{24}",
                     v.Model.Hash, rem ? 1 : 0, mis ? 1 : 0, sid,
                     p.X, p.Y, p.Z, vel.X, vel.Y, vel.Z, vel.Length(), hAbv,
                     v.Health, v.BodyHealth, v.EngineHealth, c1, c2, liv, lockSt, siren ? 1 : 0,
-                    doorMask, winMask, tyreMask, drvMod);
+                    doorMask, winMask, tyreMask, drvMod, occCount);
             }
         }
 
-        private static void AppendDetailedPeds(StringBuilder sb, Ped me)
+        private static void AppendDetailedPeds(StringBuilder sb, Ped me, in Context ctx)
         {
             Vector3 origin = me.Position;
             Ped[] peds = World.GetNearbyPeds(origin, 130f);
@@ -532,11 +536,22 @@ namespace GrandCoopV.Client
                 int sodMod = (sodEnt != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, sodEnt))
                     ? Function.Call<int>(Hash.GET_ENTITY_MODEL, sodEnt)
                     : 0;
+                int pVehSid = 0;
+                int pSeat = -2;
+                if (p.IsInVehicle())
+                {
+                    Vehicle pv = p.CurrentVehicle;
+                    if (pv != null && pv.Exists())
+                    {
+                        pVehSid = ctx.GetVehicleSyncId != null ? ctx.GetVehicleSyncId(pv) : 0;
+                        pSeat = (int)p.SeatIndex;
+                    }
+                }
                 sb.AppendFormat(CultureInfo.InvariantCulture,
-                    "|{0:X}:{1}:{2}:hp{3}/{4}:d{5}:r{6}:v{7}:a{8}:iv{9}:rl{10}:st{11:X}:w{12:X}:{13:F1},{14:F1},{15:F1}:vel{16:F1},{17:F1},{18:F1}:o{19:X}:cod{20:X}:sod{21:X}",
+                    "|{0:X}:{1}:{2}:hp{3}/{4}:d{5}:r{6}:v{7}:a{8}:iv{9}:rl{10}:st{11:X}:w{12:X}:{13:F1},{14:F1},{15:F1}:vel{16:F1},{17:F1},{18:F1}:o{19:X}:cod{20:X}:sod{21:X}:vs{22}@{23}",
                     p.Model.Hash, rem ? 1 : 0, mis ? 1 : 0, p.Health, p.MaxHealth,
                     p.IsDead ? 1 : 0, p.IsRagdoll ? 1 : 0, p.IsVisible ? 1 : 0, alp, p.IsInVehicle() ? 1 : 0,
-                    rel, st, wep, pos.X, pos.Y, pos.Z, vel.X, vel.Y, vel.Z, ComputeOutfitQuickHash(h), cod, sodMod);
+                    rel, st, wep, pos.X, pos.Y, pos.Z, vel.X, vel.Y, vel.Z, ComputeOutfitQuickHash(h), cod, sodMod, pVehSid, pSeat);
             }
         }
 

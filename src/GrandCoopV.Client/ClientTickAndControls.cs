@@ -61,6 +61,8 @@ namespace GrandCoopV.Client
                 CheckHostProtagonistSwitch();
                 _worldState.TickHostWorldStateScan(now);
                 _fxAndParticipant.TickHost(Game.Player.Character, now, payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
+                _companions.TickHost(Game.Player.Character, now, GetRemotePlayerPed, _radioHud.GetVehicleSyncIdForRadio,
+                    _outfitSync.BroadcastCompanionOutfitIfChanged, payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 // EVERY FRAME on Host: stop double vehicles & physics clipping BEFORE GTA V resolves a single crash impulse!
                 GuardHostAgainstDuplicateRemoteVehicles();
             }
@@ -111,6 +113,12 @@ namespace GrandCoopV.Client
                 _fxAndParticipant.TickPartner(
                     bMe, now, _currentHostPlayerId, GetHostRemotePed(), _lastSeenHostPos,
                     _meleeSync, blockedByUiOrCut, extInvincible);
+                bool companionCutscene = _buddyPlayingCutscene ||
+                                         Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
+                                         Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+                _companions.TickPartner(
+                    bMe, GetHostRemotePed(), now, companionCutscene, _buddyGroup,
+                    GetRemotePlayerPed, _outfitSync.TryApplyCachedHostOutfitToPed);
                 _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
                     _coopHudEnabled,
                     _lastHostInMission,

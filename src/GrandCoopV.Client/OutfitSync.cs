@@ -52,6 +52,43 @@ namespace GrandCoopV.Client
             _lastHostCutsceneOutfitSigs.Clear();
         }
 
+        public void BroadcastCompanionOutfitIfChanged(Ped ped)
+        {
+            if (!_isHost() || !_isRunning() || ped == null || !ped.Exists()) return;
+            try
+            {
+                int mh = ped.Model.Hash;
+                if (mh == 0 || !_isStoryProtagonistModel(mh)) return;
+                string slotKey = "COMP_" + mh.ToString("X", CultureInfo.InvariantCulture);
+                CapturePedHandleOutfitStrings(ped.Handle, out string cStr, out string pStr);
+                string sig = mh + "|" + cStr + "|" + pStr;
+                if (!_lastHostCutsceneOutfitSigs.TryGetValue(slotKey, out string prev) || prev != sig)
+                {
+                    _lastHostCutsceneOutfitSigs[slotKey] = sig;
+                    API.SendCustomEvent(CoopEvents.CoopCmd, "CS_OUTFIT", "", mh, cStr, pStr);
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("OutfitSyncController.BroadcastCompanionOutfitIfChanged", ex); }
+        }
+
+        public bool TryApplyCachedHostOutfitToPed(Ped ped)
+        {
+            if (_isHost() || !_isRunning() || ped == null || !ped.Exists()) return false;
+            try
+            {
+                if (!_hostOutfitsByModel.TryGetValue(ped.Model.Hash, out StoredPedOutfit outfit) || outfit == null)
+                    return false;
+                ApplyComponentsToPed(ped, outfit.Draw, outfit.Tex, outfit.Pal);
+                ApplyPropsToPed(ped, outfit.PropIdx, outfit.PropTex);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("OutfitSyncController.TryApplyCachedHostOutfitToPed", ex);
+                return false;
+            }
+        }
+
         public void ResetHostOutfitCache()
         {
             _hasHostOutfit = false;
