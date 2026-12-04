@@ -232,7 +232,9 @@ namespace GrandCoopV.Core
             => IsScriptedOrStopDict(dict) ||
                ScreenEffectCatalog.IsEffectPacket(dict) ||
                CoopParticipantPolicy.IsActivityPacket(dict) ||
-               CompanionProtagonistCore.IsPacket(dict);
+               CompanionProtagonistCore.IsPacket(dict) ||
+               VehicleCosmeticCodec.IsPacket(dict) ||
+               NpcAnimCatalog.IsPacket(dict);
 
         public static int GetPlayFlags(string dict)
             => (!string.IsNullOrEmpty(dict) && GroupByDict.TryGetValue(dict, out ScriptedAnimGroup g)) ? g.PlayFlags : FlagHoldLast;

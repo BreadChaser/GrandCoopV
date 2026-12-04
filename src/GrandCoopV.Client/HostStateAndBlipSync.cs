@@ -867,8 +867,9 @@ namespace GrandCoopV.Client
             bool heavy = msg.Heavy;
             bool isCompanion = CompanionProtagonistCore.IsPacket(msg.Dict);
             bool isVehCosmetics = VehicleCosmeticCodec.IsPacket(msg.Dict);
+            bool isNpcAnim = NpcAnimCatalog.IsPacket(msg.Dict);
             bool isMetaFxOrAct = ScreenEffectCatalog.IsEffectPacket(msg.Dict) || CoopParticipantPolicy.IsActivityPacket(msg.Dict);
-            bool isNonMelee = isCompanion || isVehCosmetics || isMetaFxOrAct || ScriptedAnimCatalog.IsNonMeleePacket(msg.Dict);
+            bool isNonMelee = isCompanion || isVehCosmetics || isNpcAnim || isMetaFxOrAct || ScriptedAnimCatalog.IsNonMeleePacket(msg.Dict);
             bool kick = !isNonMelee && msg.Clip.Contains("kick");
 
             API.QueueAction(() =>
@@ -880,11 +881,8 @@ namespace GrandCoopV.Client
                     _companions.HandleRelayPacket(msg.Dict, msg.Clip, fromHost);
                     return;
                 }
-                if (isVehCosmetics)
-                {
-                    _vehCosmetics.HandleRelayPacket(msg.Dict, msg.Clip);
-                    return;
-                }
+                if (isVehCosmetics) { _vehCosmetics.HandleRelayPacket(msg.Dict, msg.Clip); return; }
+                if (isNpcAnim) { if (!_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId)) _npcAnims.HandleRelayPacket(msg.Dict, msg.Clip); return; }
                 if (isMetaFxOrAct)
                 {
                     bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);

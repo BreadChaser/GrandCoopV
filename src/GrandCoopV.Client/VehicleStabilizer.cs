@@ -171,6 +171,7 @@ namespace GrandCoopV.Client
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: true);
             _companions.Clear();
             _vehCosmetics.Clear();
+            _npcAnims.Clear();
             _missionProps?.Clear();
             _explosions?.Clear();
         }
