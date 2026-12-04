@@ -553,13 +553,17 @@ namespace GrandCoopV.Client
                         {
                             if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
                             {
-                                // Hide remote synced world vehicles during cutscenes so they NEVER double-up
-                                // on top of the cutscene's own animated vehicles!
+                                // Hide & ghost remote synced world vehicles during cutscenes so they NEVER double-up
+                                // or collide with the cutscene's own animated vehicles (popping doors/windows)!
                                 if (sv.MainVehicle.IsVisible)
                                 {
                                     sv.MainVehicle.IsVisible = false;
                                     Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, sv.MainVehicle.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_COLLISION, sv.MainVehicle.Handle, false, false);
+                                    Function.Call(Hash.SET_ENTITY_PROOFS, sv.MainVehicle.Handle, true, true, true, true, true, true, true, true);
                                     _hiddenForCutscene.Add(sv.MainVehicle);
+                                    if (!_collisionDisabledCutsceneVehs.Contains(sv.MainVehicle))
+                                        _collisionDisabledCutsceneVehs.Add(sv.MainVehicle);
                                 }
                             }
                         }

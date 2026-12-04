@@ -62,6 +62,9 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_MAX_WANTED_LEVEL, clampedMax);
 
                 int myWanted = Game.Player.WantedLevel;
+                DateTime utcNow = DateTime.UtcNow;
+                bool inCutsceneOrRegroup = hostCutscene || _buddyPlayingCutscene || _protectedForHostCutscene || _smoothRegroupPhase != SmoothRegroupPhase.Idle;
+                bool clearSuppress = utcNow < _wantedClearSuppressUntil;
                 if (clampedMax == 0)
                 {
                     if (myWanted > 0)
@@ -71,22 +74,23 @@ namespace GrandCoopV.Client
                     }
                     _lastAppliedHostWanted = 0;
                 }
-                else if (myWanted > hostWanted && hostWanted == _lastAppliedHostWanted)
+                else if (WantedSyncPolicy.ShouldPartnerReportWantedToHost(
+                    myWanted, hostWanted, _lastAppliedHostWanted, clampedMax, inCutsceneOrRegroup, clearSuppress,
+                    (utcNow - _lastBuddyWantedSent).TotalSeconds, out int reportWanted))
                 {
-                    int reportWanted = Math.Min(myWanted, clampedMax);
-                    if (reportWanted > hostWanted && DateTime.UtcNow >= _wantedClearSuppressUntil &&
-                        (DateTime.UtcNow - _lastBuddyWantedSent).TotalSeconds >= 2.0)
-                    {
-                        _lastBuddyWantedSent = DateTime.UtcNow;
-                        API.SendCustomEvent(EVT_BUDDY_WANTED, reportWanted);
-                    }
+                    _lastBuddyWantedSent = utcNow;
+                    API.SendCustomEvent(EVT_BUDDY_WANTED, reportWanted);
+                    _lastAppliedHostWanted = hostWanted;
+                }
+                else if (myWanted > hostWanted && hostWanted == _lastAppliedHostWanted && !inCutsceneOrRegroup && !clearSuppress)
+                {
                     _lastAppliedHostWanted = hostWanted;
                 }
                 else if (myWanted != hostWanted)
                 {
                     int targetW = Math.Min(hostWanted, clampedMax);
                     // Right after a clear, a stale Host snapshot must not hand the stars back.
-                    if (!(targetW > myWanted && DateTime.UtcNow < _wantedClearSuppressUntil))
+                    if (!(targetW > myWanted && clearSuppress))
                     {
                         Game.Player.WantedLevel = targetW;
                         Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
@@ -221,14 +225,12 @@ namespace GrandCoopV.Client
             API.QueueAction(() =>
             {
                 if (!_isHost || !_running) return;
-                if (DateTime.UtcNow < _wantedClearSuppressUntil) return; // stale stars from before a clear
-                // Never give Host stars if the active mission disabled cops (SET_MAX_WANTED_LEVEL == 0)!
+                bool hostInCutscene = _hostCutsceneActive || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
                 int curMax = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
-                if (curMax <= 0) return;
-                int clamped = Math.Min(buddyWanted, curMax);
-                if (clamped > Game.Player.WantedLevel)
+                if (WantedSyncPolicy.ShouldHostAcceptBuddyWanted(
+                    buddyWanted, Game.Player.WantedLevel, curMax, hostInCutscene, DateTime.UtcNow < _wantedClearSuppressUntil, out int targetWanted))
                 {
-                    Game.Player.WantedLevel = clamped;
+                    Game.Player.WantedLevel = targetWanted;
                     Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
                 }
             });
