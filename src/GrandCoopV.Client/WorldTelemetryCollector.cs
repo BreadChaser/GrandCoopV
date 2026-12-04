@@ -640,7 +640,7 @@ namespace GrandCoopV.Client
                         if (!drv.IsVisible || Function.Call<int>(Hash.GET_ENTITY_ALPHA, drv.Handle) < 200)
                             drvInvis++;
                     }
-                    else if (v.Velocity.LengthSquared() > 12.25f) // > 3.5 m/s moving with no driver
+                    else if (v.ClassType != VehicleClass.Trains && v.Velocity.LengthSquared() > 12.25f) // > 3.5 m/s moving with no driver
                     {
                         drvMiss++;
                     }

@@ -67,6 +67,7 @@ namespace GrandCoopV.Client
         private readonly RoleSessionController _roleSession = new RoleSessionController();
         private readonly PartnerSessionController _partnerSession = new PartnerSessionController();
         private readonly RemoteWeaponAttachmentSync _weaponCompSync = new RemoteWeaponAttachmentSync();
+        private readonly VehicleCosmeticSync _vehCosmetics = new VehicleCosmeticSync();
         private DoorSyncController _doorSync;
         private WorldStateSyncController _worldState;
         private MissionPropSyncController _missionProps;

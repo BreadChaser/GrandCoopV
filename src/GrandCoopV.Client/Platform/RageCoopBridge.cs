@@ -439,6 +439,13 @@ namespace GrandCoopV.Client
             return -1;
         }
 
+        public static SyncedVehicle LookupSyncedVehicle(Vehicle v)
+        {
+            if (v == null || !v.Exists() || GetVehicleByHandle == null) return null;
+            try { return GetVehicleByHandle.Invoke(null, new object[] { v.Handle }) as SyncedVehicle; }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.LookupSyncedVehicle", ex); return null; }
+        }
+
         public static void ReadEntityPoolSummary(out int pedTot, out int pedLoc, out int pedRem, out int vehTot, out int vehLoc, out int vehRem)
         {
             pedTot = pedLoc = pedRem = vehTot = vehLoc = vehRem = 0;
