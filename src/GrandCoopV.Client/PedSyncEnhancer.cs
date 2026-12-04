@@ -134,26 +134,6 @@ namespace GrandCoopV.Client
             st.UpdatedAt = DateTime.UtcNow;
         }
 
-        private int GetSyncedVehicleId(int vehHandle)
-        {
-            if (vehHandle == 0 || _vehsByIdField == null) return 0;
-            try
-            {
-                Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
-                if (dv == null) return 0;
-                foreach (KeyValuePair<int, SyncedVehicle> kv in dv)
-                {
-                    SyncedVehicle sv = kv.Value;
-                    if (sv != null && sv.MainVehicle != null && sv.MainVehicle.Exists() && sv.MainVehicle.Handle == vehHandle)
-                    {
-                        return kv.Key;
-                    }
-                }
-            }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.GetSyncedVehicleId", coopEx); }
-            return 0;
-        }
-
         private void TickBikeSeatAndPedAnimStabilizer()
         {
             DateTime now = DateTime.UtcNow;
@@ -197,7 +177,7 @@ namespace GrandCoopV.Client
                     Vehicle v = me.CurrentVehicle;
                     if (v != null && v.Exists() && (v.Model.IsBicycle || v.Model.IsBike || v.ClassType == VehicleClass.Cycles || v.ClassType == VehicleClass.Motorcycles))
                     {
-                        vehSyncId = GetSyncedVehicleId(v.Handle);
+                        vehSyncId = _radioHud.GetVehicleSyncIdForRadio(v);
                         if (vehSyncId != 0)
                         {
                             onBike = true;

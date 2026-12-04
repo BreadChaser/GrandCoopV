@@ -103,6 +103,7 @@ namespace GrandCoopV.Client
         private int _lastVehHandle = 0;
         private readonly MeleeSwingSync _meleeSync = new MeleeSwingSync();
         private readonly ScreenEffectAndParticipantSync _fxAndParticipant = new ScreenEffectAndParticipantSync();
+        private readonly CompanionProtagonistSync _companions = new CompanionProtagonistSync();
         private int _delPedsCount = 0;
         private int _delVehsCount = 0;
 
@@ -622,6 +623,7 @@ namespace GrandCoopV.Client
             ClearSyncedBlips();
             _doorSync.ClearSyncedDoors();
             _fxAndParticipant.Clear(me, allowClearInvincible: !_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied);
+            _companions.Clear();
 
             // Reset Host broadcast caches so new Host immediately pushes world state & outfit
             _worldState.ResetHostWorldStateScanCache();
@@ -668,6 +670,7 @@ namespace GrandCoopV.Client
             _radioHud.ResetFullVehiclePrompt();
             _outfitSync.ResetHostOutfitCache();
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: !_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied);
+            _companions.Clear();
             _cleanWorldEnabled = true;
 
             // CRITICAL FIX: Override RAGECOOP's 30/2=15 ped and 20/2=10 vehicle caps on Buddy!

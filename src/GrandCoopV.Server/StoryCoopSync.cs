@@ -543,6 +543,7 @@ namespace GrandCoopV.Server
                 Directory.CreateDirectory(snapDir);
                 if (!hasImage && totalChunks == 0 && string.Equals(rawTag, "world_telem", StringComparison.OrdinalIgnoreCase))
                 {
+                    ProfileStorage.WriteTextAtomically(Path.Combine(snapDir, $"world_telem_{role}_{safeUser}.txt"), stateText);
                     HandleWorldTelemetry(snapDir, role, stateText);
                     return;
                 }
@@ -648,7 +649,8 @@ namespace GrandCoopV.Server
         private void EnforceSnapshotRetention(string snapDir)
         {
             var files = new DirectoryInfo(snapDir).GetFiles()
-                .Where(f => !f.Name.StartsWith("world-diff-", StringComparison.OrdinalIgnoreCase))
+                .Where(f => !f.Name.StartsWith("world-diff-", StringComparison.OrdinalIgnoreCase) &&
+                            !f.Name.StartsWith("world_telem_", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToArray();
             for (int i = MaxStoredSnapshotFiles; i < files.Length; i++)

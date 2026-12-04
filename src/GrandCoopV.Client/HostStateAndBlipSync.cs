@@ -317,6 +317,7 @@ namespace GrandCoopV.Client
                 Ped p = peds[i];
                 if (p == null || !p.Exists() || p.IsDead || p == me) continue;
                 if (remotePlayerHandles.Contains(p.Handle)) continue;
+                if (_companions.IsManagedHandle(p.Handle)) continue;
 
                 int pGroup = p.RelationshipGroup.Hash;
                 if (pGroup == buddyGroupHash || pGroup == _syncPedGroupHash || pGroup == copGroup || pGroup == armyGroup) continue;
@@ -394,6 +395,7 @@ namespace GrandCoopV.Client
                 Ped p = peds[i];
                 if (p == null || !p.Exists() || p.IsDead || p == me) continue;
                 if (remotePlayerHandles.Contains(p.Handle)) continue;
+                if (_companions.IsManagedHandle(p.Handle)) continue;
 
                 int pGroup = p.RelationshipGroup.Hash;
                 if (pGroup == buddyGroupHash || pGroup == _syncPedGroupHash || pGroup == copGroup || pGroup == armyGroup || pGroup == myGroup) continue;
@@ -429,6 +431,7 @@ namespace GrandCoopV.Client
                 Ped p = peds[i];
                 if (p == null || !p.Exists() || p == me) continue;
                 if (remotePlayerHandles.Contains(p.Handle)) continue;
+                if (_companions.IsManagedHandle(p.Handle)) continue;
 
                 bool isSyncedFromHost = IsRemoteSyncedPed(p.Handle) || p.RelationshipGroup.Hash == _syncPedGroupHash;
                 if (isSyncedFromHost)
@@ -862,13 +865,20 @@ namespace GrandCoopV.Client
             if (!_running || !MeleeSwingMessage.TryDecode(e?.Args, out MeleeSwingMessage msg)) return;
             int senderId = msg.SenderId;
             bool heavy = msg.Heavy;
+            bool isCompanion = CompanionProtagonistCore.IsPacket(msg.Dict);
             bool isMetaFxOrAct = ScreenEffectCatalog.IsEffectPacket(msg.Dict) || CoopParticipantPolicy.IsActivityPacket(msg.Dict);
-            bool isNonMelee = isMetaFxOrAct || ScriptedAnimCatalog.IsNonMeleePacket(msg.Dict);
+            bool isNonMelee = isCompanion || isMetaFxOrAct || ScriptedAnimCatalog.IsNonMeleePacket(msg.Dict);
             bool kick = !isNonMelee && msg.Clip.Contains("kick");
 
             API.QueueAction(() =>
             {
                 if (!_running) return;
+                if (isCompanion)
+                {
+                    bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);
+                    _companions.HandleRelayPacket(msg.Dict, msg.Clip, fromHost);
+                    return;
+                }
                 if (isMetaFxOrAct)
                 {
                     bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);
