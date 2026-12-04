@@ -10,7 +10,8 @@ namespace GrandCoopV.Core
         Scenario = 1,
         ScriptedAnim = 2,
         Behavior = 3,
-        VehicleSeat = 4
+        VehicleSeat = 4,
+        StoryAnim = 5
     }
 
     public enum NpcBehaviorCode
@@ -26,18 +27,21 @@ namespace GrandCoopV.Core
         public NpcAnimKind Kind { get; }
         public int IndexA { get; }
         public int IndexB { get; }
+        public int PhasePct { get; }
 
-        public NpcAnimState(int pedSyncId, NpcAnimKind kind, int indexA, int indexB)
+        public NpcAnimState(int pedSyncId, NpcAnimKind kind, int indexA, int indexB, int phasePct = 0)
         {
             PedSyncId = pedSyncId;
             Kind = kind;
             IndexA = indexA;
             IndexB = indexB;
+            PhasePct = phasePct < 0 ? 0 : (phasePct > 100 ? 100 : phasePct);
         }
 
         public static NpcAnimState Clear(int pedSyncId) => new NpcAnimState(pedSyncId, NpcAnimKind.None, 0, 0);
         public static NpcAnimState Scenario(int pedSyncId, int scenIndex) => new NpcAnimState(pedSyncId, NpcAnimKind.Scenario, scenIndex, 0);
         public static NpcAnimState Scripted(int pedSyncId, int groupIndex, int clipIndex) => new NpcAnimState(pedSyncId, NpcAnimKind.ScriptedAnim, groupIndex, clipIndex);
+        public static NpcAnimState Story(int pedSyncId, int dictIndex, int clipIndex, int phasePct) => new NpcAnimState(pedSyncId, NpcAnimKind.StoryAnim, dictIndex, clipIndex, phasePct);
         public static NpcAnimState Behavior(int pedSyncId, NpcBehaviorCode code) => new NpcAnimState(pedSyncId, NpcAnimKind.Behavior, (int)code, 0);
         public static NpcAnimState Seat(int pedSyncId, int vehSyncId, int seatIndex) => new NpcAnimState(pedSyncId, NpcAnimKind.VehicleSeat, vehSyncId, seatIndex);
 
@@ -64,14 +68,15 @@ namespace GrandCoopV.Core
     public static class NpcAnimCatalog
     {
         public const string PacketDict = "__na__";
-        public const double HostScanIntervalMs = 350.0;
-        public const double HostHeartbeatIntervalMs = 8000.0;
+        public const double HostScanIntervalMs = 250.0;
+        public const double HostHeartbeatIntervalMs = 6000.0;
+        public const double HostStoryPhaseHeartbeatMs = 3500.0;
         public const double PartnerReapplyScenarioMs = 700.0;
         public const double PartnerReapplyAnimMs = 450.0;
         public const double PartnerStaleExpiryMs = 15000.0;
-        public const float HostScanRadius = 60.0f;
-        public const int MaxHostScannedNpcs = 18;
-        public const int MaxPacketsPerScan = 6;
+        public const float HostScanRadius = 70.0f;
+        public const int MaxHostScannedNpcs = 24;
+        public const int MaxPacketsPerScan = 8;
         public const int MaxPartnerTrackedNpcs = 48;
 
         private const int FlagLoop = 1;
@@ -276,6 +281,8 @@ namespace GrandCoopV.Core
                     return string.Format(CultureInfo.InvariantCulture, "{0}|B,{1},{2}", PacketDict, state.PedSyncId, state.IndexA);
                 case NpcAnimKind.VehicleSeat:
                     return string.Format(CultureInfo.InvariantCulture, "{0}|V,{1},{2},{3}", PacketDict, state.PedSyncId, state.IndexA, state.IndexB);
+                case NpcAnimKind.StoryAnim:
+                    return string.Format(CultureInfo.InvariantCulture, "{0}|D,{1},{2},{3},{4}", PacketDict, state.PedSyncId, state.IndexA, state.IndexB, state.PhasePct);
                 default:
                     return string.Format(CultureInfo.InvariantCulture, "{0}|0,{1}", PacketDict, state.PedSyncId);
             }
@@ -287,7 +294,7 @@ namespace GrandCoopV.Core
             if (!IsPacket(dict) || string.IsNullOrEmpty(clip)) return false;
 
             string[] parts = clip.Split(',');
-            if (parts.Length < 2 || parts.Length > 4) return false;
+            if (parts.Length < 2 || parts.Length > 5) return false;
             if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int pedSyncId) || pedSyncId == 0)
                 return false;
 
@@ -311,6 +318,15 @@ namespace GrandCoopV.Core
                 cIdx >= 0 && cIdx < AllAnimGroups[gIdx].Clips.Length)
             {
                 state = NpcAnimState.Scripted(pedSyncId, gIdx, cIdx);
+                return true;
+            }
+            if (tag == "D" && parts.Length == 5 &&
+                int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dIdx) &&
+                int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dcIdx) &&
+                int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out int phasePct) &&
+                StoryAnimIndex.TryGet(dIdx, dcIdx, out _, out _))
+            {
+                state = NpcAnimState.Story(pedSyncId, dIdx, dcIdx, phasePct);
                 return true;
             }
             if (tag == "B" && parts.Length == 3 &&

@@ -345,7 +345,7 @@ namespace GrandCoopV.Client
             if (e.KeyCode == Keys.F10 && !e.Shift && !e.Control && !e.Alt)
             {
                 if (_menuPool != null) _menuPool.HideAll();
-                _bugReport.OpenPrompt();
+                _bugReport.OpenPrompt(BuildSyncStateSnapshotDump, waitForMenuClear: false);
                 return;
             }
 #endif

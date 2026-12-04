@@ -27,11 +27,18 @@ namespace GrandCoopV.Client
             public bool AppliedOnce;
         }
 
+        private const int MissionDictSweepBatch = 380;
+        private const int AmbientDictSweepBatch = 360;
+
         private readonly Dictionary<int, HostTrackedNpc> _hostTracked = new Dictionary<int, HostTrackedNpc>();
         private readonly Dictionary<int, PartnerTrackedNpc> _partnerActive = new Dictionary<int, PartnerTrackedNpc>();
         private readonly Dictionary<int, DateTime> _partnerLastWalkTaskAt = new Dictionary<int, DateTime>();
         private readonly HashSet<int> _partnerPendingClear = new HashSet<int>();
         private readonly List<int> _loadedGroupIndices = new List<int>(8);
+        private readonly List<int> _loadedStoryDicts = new List<int>(24);
+        private readonly HashSet<int> _loadedStoryDictSet = new HashSet<int>();
+        private int _missionSweepCursor = 0;
+        private int _ambientSweepCursor = 0;
         private DateTime _lastHostScan = DateTime.MinValue;
 
         public void Clear()
@@ -41,6 +48,10 @@ namespace GrandCoopV.Client
             _partnerLastWalkTaskAt.Clear();
             _partnerPendingClear.Clear();
             _loadedGroupIndices.Clear();
+            _loadedStoryDicts.Clear();
+            _loadedStoryDictSet.Clear();
+            _missionSweepCursor = 0;
+            _ambientSweepCursor = 0;
             _lastHostScan = DateTime.MinValue;
         }
 
@@ -54,6 +65,7 @@ namespace GrandCoopV.Client
             if (dp == null || dp.Count == 0) return;
 
             RefreshLoadedAnimGroups();
+            RefreshLoadedStoryDicts();
             Vector3 myPos = me.Position;
             float maxDistSq = NpcAnimCatalog.HostScanRadius * NpcAnimCatalog.HostScanRadius;
 
@@ -81,8 +93,8 @@ namespace GrandCoopV.Client
                 if (p == null || !p.Exists()) continue;
                 seenIds.Add(sp.ID);
 
-                NpcAnimState detected = DetectHostNpcState(sp.ID, p);
                 bool hasPrev = _hostTracked.TryGetValue(sp.ID, out HostTrackedNpc prev);
+                NpcAnimState detected = DetectHostNpcState(sp.ID, p, hasPrev ? prev : null);
 
                 if (detected.Kind == NpcAnimKind.None)
                 {
@@ -96,7 +108,10 @@ namespace GrandCoopV.Client
                 }
 
                 bool changed = !hasPrev || !prev.State.Equals(detected);
-                bool heartbeat = hasPrev && (now - prev.LastSentAt).TotalMilliseconds >= NpcAnimCatalog.HostHeartbeatIntervalMs;
+                double hbMs = detected.Kind == NpcAnimKind.StoryAnim
+                    ? NpcAnimCatalog.HostStoryPhaseHeartbeatMs
+                    : NpcAnimCatalog.HostHeartbeatIntervalMs;
+                bool heartbeat = hasPrev && (now - prev.LastSentAt).TotalMilliseconds >= hbMs;
                 if ((changed || heartbeat) && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
                 {
                     _hostTracked[sp.ID] = new HostTrackedNpc { State = detected, LastSentAt = now };
@@ -210,7 +225,8 @@ namespace GrandCoopV.Client
                 return;
             }
 
-            bool syncMovingFast = ReadSyncVelSq(sp) > 2.25f;
+            float maxVelSq = entry.State.Kind == NpcAnimKind.StoryAnim ? 9.0f : 2.25f;
+            bool syncMovingFast = ReadSyncVelSq(sp) > maxVelSq;
             bool shouldRelease = expired || p.IsDead || syncHp <= 0 || p.IsInVehicle() || p.IsRagdoll || syncMovingFast;
             if (shouldRelease)
             {
@@ -229,7 +245,8 @@ namespace GrandCoopV.Client
             }
 
             RemotePedAnimStabilizer.HoldBypass(sp);
-            SyncAnchoredPose(sp, p);
+            bool tightAnchor = entry.State.Kind == NpcAnimKind.StoryAnim || entry.State.Kind == NpcAnimKind.ScriptedAnim;
+            SyncAnchoredPose(sp, p, tightAnchor);
 
             bool handleChanged = entry.AppliedHandle != p.Handle;
             if (handleChanged)
@@ -242,18 +259,26 @@ namespace GrandCoopV.Client
             {
                 ApplyScenarioOnPartner(p, entry, now);
             }
+            else if (entry.State.Kind == NpcAnimKind.StoryAnim)
+            {
+                if (StoryAnimIndex.TryGet(entry.State.IndexA, entry.State.IndexB, out string sDict, out string sClip))
+                {
+                    int flags = StoryAnimIndex.SelectPlayFlags(sClip);
+                    ApplyScriptedAnimOnPartner(p, entry, sDict, sClip, flags, entry.State.PhasePct, now);
+                }
+            }
             else if (entry.State.Kind == NpcAnimKind.ScriptedAnim)
             {
                 ScriptedAnimGroup g = NpcAnimCatalog.AllAnimGroups[entry.State.IndexA];
                 string clip = g.Clips[entry.State.IndexB];
-                ApplyScriptedAnimOnPartner(p, entry, g.Dict, clip, g.PlayFlags, now);
+                ApplyScriptedAnimOnPartner(p, entry, g.Dict, clip, g.PlayFlags, 0, now);
             }
             else if (entry.State.Kind == NpcAnimKind.Behavior && entry.State.IndexA == (int)NpcBehaviorCode.Cower)
             {
                 string dict = p.Gender == Gender.Female
                     ? "amb@code_human_cower@female@base"
                     : "amb@code_human_cower@male@base";
-                ApplyScriptedAnimOnPartner(p, entry, dict, "base", 1, now);
+                ApplyScriptedAnimOnPartner(p, entry, dict, "base", 1, 0, now);
             }
         }
 
@@ -275,7 +300,7 @@ namespace GrandCoopV.Client
         }
 
         private static void ApplyScriptedAnimOnPartner(
-            Ped p, PartnerTrackedNpc entry, string dict, string clip, int playFlags, DateTime now)
+            Ped p, PartnerTrackedNpc entry, string dict, string clip, int playFlags, int phasePct, DateTime now)
         {
             if (entry.AppliedOnce && (now - entry.LastAppliedAt).TotalMilliseconds < NpcAnimCatalog.PartnerReapplyAnimMs)
                 return;
@@ -286,12 +311,26 @@ namespace GrandCoopV.Client
             }
             if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, p.Handle, dict, clip, 3))
             {
+                if (phasePct > 2 && phasePct < 98)
+                {
+                    float targetPhase = phasePct / 100f;
+                    float curPhase = Function.Call<float>(Hash.GET_ENTITY_ANIM_CURRENT_TIME, p.Handle, dict, clip);
+                    if (Math.Abs(curPhase - targetPhase) > 0.22f)
+                    {
+                        Function.Call(Hash.SET_ENTITY_ANIM_CURRENT_TIME, p.Handle, dict, clip, targetPhase);
+                    }
+                }
                 entry.AppliedOnce = true;
                 entry.LastAppliedAt = now;
                 return;
             }
 
-            Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, dict, clip, 4.0f, -4.0f, -1, playFlags, 0f, false, false, false);
+            float startPhase = (phasePct > 2 && phasePct < 98) ? (phasePct / 100f) : 0f;
+            Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, dict, clip, 4.0f, -4.0f, -1, playFlags, startPhase, false, false, false);
+            if (startPhase > 0.02f)
+            {
+                Function.Call(Hash.SET_ENTITY_ANIM_CURRENT_TIME, p.Handle, dict, clip, startPhase);
+            }
             entry.AppliedOnce = true;
             entry.LastAppliedAt = now;
         }
@@ -302,10 +341,7 @@ namespace GrandCoopV.Client
             {
                 if (p != null && p.Exists() && !p.IsDead && !p.IsInVehicle())
                 {
-                    if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, p.Handle))
-                    {
-                        p.Task.ClearAll();
-                    }
+                    p.Task.ClearAll();
                     if (Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, p.Handle))
                     {
                         Function.Call(Hash.SET_PED_STEALTH_MOVEMENT, p.Handle, false, 0);
@@ -392,14 +428,15 @@ namespace GrandCoopV.Client
             catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.StabilizeSlidingRemoteNpc", ex); }
         }
 
-        private NpcAnimState DetectHostNpcState(int pedSyncId, Ped p)
+        private NpcAnimState DetectHostNpcState(int pedSyncId, Ped p, HostTrackedNpc prev)
         {
             if (p.IsDead || p.IsRagdoll) return NpcAnimState.Clear(pedSyncId);
 
             int h = p.Handle;
+            bool isMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, h);
             if (p.IsInVehicle())
             {
-                if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, h))
+                if (isMission)
                 {
                     SyncedVehicle sv = RageCoopBridge.LookupSyncedVehicle(p.CurrentVehicle);
                     int seat = (int)p.SeatIndex;
@@ -408,6 +445,20 @@ namespace GrandCoopV.Client
                 }
                 return NpcAnimState.Clear(pedSyncId);
             }
+
+            // O(1) fast path: keep tracking an active StoryAnim without rescanning loaded dicts.
+            if (prev != null && prev.State.Kind == NpcAnimKind.StoryAnim &&
+                StoryAnimIndex.TryGet(prev.State.IndexA, prev.State.IndexB, out string prevDict, out string prevClip) &&
+                Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, h, prevDict, prevClip, 3))
+            {
+                float phase = Function.Call<float>(Hash.GET_ENTITY_ANIM_CURRENT_TIME, h, prevDict, prevClip);
+                return NpcAnimState.Story(pedSyncId, prev.State.IndexA, prev.State.IndexB, StoryAnimIndex.QuantizePhase(phase));
+            }
+
+            // For mission peds, check universal Story Mode scripted/synchronized scenes BEFORE generic scenarios.
+            if (isMission && TryDetectLoadedStoryAnim(pedSyncId, h, out NpcAnimState missionStory))
+                return missionStory;
+
             if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, h))
             {
                 string[] scens = NpcAnimCatalog.AllScenarios;
@@ -417,6 +468,9 @@ namespace GrandCoopV.Client
                         return NpcAnimState.Scenario(pedSyncId, i);
                 }
             }
+
+            if (!isMission && TryDetectLoadedStoryAnim(pedSyncId, h, out NpcAnimState ambientStory))
+                return ambientStory;
 
             if (_loadedGroupIndices.Count > 0)
             {
@@ -444,6 +498,82 @@ namespace GrandCoopV.Client
             return NpcAnimState.Clear(pedSyncId);
         }
 
+        private bool TryDetectLoadedStoryAnim(int pedSyncId, int pedHandle, out NpcAnimState state)
+        {
+            state = default;
+            if (_loadedStoryDicts.Count == 0) return false;
+            StoryAnimDictEntry[] all = StoryAnimIndex.Dicts;
+            for (int i = 0; i < _loadedStoryDicts.Count; i++)
+            {
+                int dictIdx = _loadedStoryDicts[i];
+                if (dictIdx < 0 || dictIdx >= all.Length) continue;
+                StoryAnimDictEntry entry = all[dictIdx];
+                string[] clips = entry.Clips;
+                for (int c = 0; c < clips.Length; c++)
+                {
+                    if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, pedHandle, entry.Dict, clips[c], 3))
+                    {
+                        float phase = Function.Call<float>(Hash.GET_ENTITY_ANIM_CURRENT_TIME, pedHandle, entry.Dict, clips[c]);
+                        state = NpcAnimState.Story(pedSyncId, dictIdx, c, StoryAnimIndex.QuantizePhase(phase));
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void RefreshLoadedStoryDicts()
+        {
+            StoryAnimDictEntry[] all = StoryAnimIndex.Dicts;
+            int total = all.Length;
+            if (total == 0) return;
+            int missionCount = StoryAnimIndex.MissionPriorityCount;
+
+            // 1. Re-verify currently loaded dicts and prune any that GTA V streamed out.
+            for (int i = _loadedStoryDicts.Count - 1; i >= 0; i--)
+            {
+                int idx = _loadedStoryDicts[i];
+                if (idx < 0 || idx >= total || !Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, all[idx].Dict))
+                {
+                    _loadedStoryDicts.RemoveAt(i);
+                    _loadedStoryDictSet.Remove(idx);
+                }
+            }
+
+            // 2. Sweep miss*/rcm* mission dicts rapidly (~0.5s full cycle).
+            if (missionCount > 0)
+            {
+                int batch = Math.Min(MissionDictSweepBatch, missionCount);
+                for (int i = 0; i < batch; i++)
+                {
+                    int idx = _missionSweepCursor;
+                    _missionSweepCursor = (_missionSweepCursor + 1) % missionCount;
+                    if (!_loadedStoryDictSet.Contains(idx) && Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, all[idx].Dict))
+                    {
+                        _loadedStoryDictSet.Add(idx);
+                        _loadedStoryDicts.Insert(0, idx);
+                    }
+                }
+            }
+
+            // 3. Sweep remaining Story Mode world/timetable/ambient dicts (~2.3s full cycle).
+            int ambientCount = total - missionCount;
+            if (ambientCount > 0)
+            {
+                int batch = Math.Min(AmbientDictSweepBatch, ambientCount);
+                for (int i = 0; i < batch; i++)
+                {
+                    int idx = missionCount + _ambientSweepCursor;
+                    _ambientSweepCursor = (_ambientSweepCursor + 1) % ambientCount;
+                    if (!_loadedStoryDictSet.Contains(idx) && Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, all[idx].Dict))
+                    {
+                        _loadedStoryDictSet.Add(idx);
+                        _loadedStoryDicts.Add(idx);
+                    }
+                }
+            }
+        }
+
         private void RefreshLoadedAnimGroups()
         {
             _loadedGroupIndices.Clear();
@@ -457,16 +587,25 @@ namespace GrandCoopV.Client
             }
         }
 
-        private static void SyncAnchoredPose(SyncedPed sp, Ped p)
+        private static void SyncAnchoredPose(SyncedPed sp, Ped p, bool tight)
         {
             if (RageCoopBridge.SvPosProp != null)
             {
                 try
                 {
                     Vector3 syncPos = (Vector3)RageCoopBridge.SvPosProp.GetValue(sp, null);
-                    if (syncPos.LengthSquared() > 1f && p.Position.DistanceTo(syncPos) > 1.8f)
+                    if (syncPos.LengthSquared() > 1f)
                     {
-                        p.PositionNoOffset = syncPos;
+                        float dist = p.Position.DistanceTo(syncPos);
+                        if (tight)
+                        {
+                            if (dist >= 3.0f) p.PositionNoOffset = syncPos;
+                            else if (dist > 0.15f) p.PositionNoOffset = Vector3.Lerp(p.Position, syncPos, 0.35f);
+                        }
+                        else if (dist > 1.8f)
+                        {
+                            p.PositionNoOffset = syncPos;
+                        }
                     }
                 }
                 catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.SyncAnchoredPos", ex); }

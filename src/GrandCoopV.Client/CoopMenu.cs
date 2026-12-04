@@ -226,7 +226,7 @@ namespace GrandCoopV.Client
             itemBugReport.Activated += (s, e) => RunMenuAction(() =>
             {
                 if (_menuPool != null) _menuPool.HideAll();
-                _bugReport.OpenPrompt();
+                _bugReport.OpenPrompt(BuildSyncStateSnapshotDump, waitForMenuClear: true);
             });
             _recoveryMenu.Add(itemBugReport);
 
