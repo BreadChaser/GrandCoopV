@@ -185,14 +185,13 @@ namespace GrandCoopV.Client
 #if GRANDCOOP_DEVTOOLS
             if (_roleKnown)
             {
+                Ped tm = Game.Player.Character;
+                Vector3 tmPos = (tm != null && tm.Exists()) ? tm.Position : Vector3.Zero;
                 _worldTelemetry.Tick(now, new WorldTelemetryCollector.Context(
-                    _isHost, _buddyPlayingCutscene,
-                    _isHost ? _hostCutsceneSentName : _activeCutsceneName,
-                    _lastSyncedDialogueTag,
-                    _missionProps.HostPropCount, _missionProps.MirrorCount,
-                    _lastHostHasObj, _lastHostObjPos,
-                    GetRemotePlayerPed, IsRemoteSyncedVehicle,
-                    _radioHud.GetVehicleSyncIdForRadio, _missionProps.IsManagedHandle));
+                    _isHost, _buddyPlayingCutscene, _isHost ? _hostCutsceneSentName : _activeCutsceneName, _lastSyncedDialogueTag,
+                    _missionProps.HostPropCount, _missionProps.MirrorCount, _lastHostHasObj, _lastHostObjPos,
+                    GetRemotePlayerPed, IsRemoteSyncedVehicle, _radioHud.GetVehicleSyncIdForRadio, _missionProps.IsManagedHandle,
+                    _suppressingLocalWorld, _pendingCutscene, _pendingCutsceneUsedMask, _companions.FormatTelemetrySummary(_isHost, tmPos), _lastSeenHostPos));
             }
 #endif
         }

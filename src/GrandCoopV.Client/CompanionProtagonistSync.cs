@@ -55,6 +55,38 @@ namespace GrandCoopV.Client
             return false;
         }
 
+        public string FormatTelemetrySummary(bool isHost, Vector3 origin)
+        {
+            var sb = new System.Text.StringBuilder(64);
+            string[] names = { "M", "F", "T" };
+            for (int i = 0; i < CompanionProtagonistCore.SlotCount; i++)
+            {
+                if (isHost)
+                {
+                    if (!_hostHasSent[i] || !_hostLastSent[i].Present) continue;
+                    CompanionPedState st = _hostLastSent[i];
+                    if (sb.Length > 0) sb.Append(',');
+                    float d = origin.DistanceTo(new Vector3(st.X, st.Y, st.Z));
+                    sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                        "{0}:v{1}@{2}:{3:F0}m", names[i], st.VehSyncId, st.SeatIndex, d);
+                }
+                else
+                {
+                    MirrorSlot m = _mirrors[i];
+                    if (m == null || !m.State.Present) continue;
+                    if (sb.Length > 0) sb.Append(',');
+                    Ped ent = m.Entity;
+                    bool ok = ent != null && ent.Exists();
+                    int vis = ok && ent.IsVisible && Function.Call<int>(Hash.GET_ENTITY_ALPHA, ent.Handle) >= 200 ? 1 : 0;
+                    int iv = ok && ent.IsInVehicle() ? 1 : 0;
+                    float d = ok ? origin.DistanceTo(ent.Position) : -1f;
+                    sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                        "{0}:e{1}v{2}i{3}:vs{4}@{5}:{6:F0}m", names[i], ok ? 1 : 0, vis, iv, m.State.VehSyncId, m.State.SeatIndex, d);
+                }
+            }
+            return sb.ToString();
+        }
+
         public void Clear()
         {
             for (int i = 0; i < _mirrors.Length; i++)
