@@ -97,6 +97,7 @@ namespace GrandCoopV.Client
                 var full = new StringBuilder(6144);
                 full.Append(snap.Serialize());
                 AppendSelfAndPeerDetails(full, me, peerPed);
+                AppendCompanionOutfits(full, me, peerPed);
                 AppendFxCamEnvAndBlips(full, me);
                 AppendDetailedVehicles(full, me, in ctx);
                 AppendDetailedPeds(full, me, in ctx);
@@ -104,6 +105,7 @@ namespace GrandCoopV.Client
 
                 string payload = full.Length > MaxPayloadChars ? full.ToString(0, MaxPayloadChars) : full.ToString();
                 API.SendCustomEvent(CoopEvents.SnapshotChunk, "world_telem", 0, 0, string.Empty, payload, false);
+                API.SendCustomEvent(CoopEvents.SnapshotChunk, "world_telem_raw", 0, 0, string.Empty, payload, false);
             }
             catch (Exception ex)
             {
@@ -601,22 +603,60 @@ namespace GrandCoopV.Client
             }
         }
 
+        private static void AppendCompanionOutfits(StringBuilder sb, Ped me, Ped peer)
+        {
+            Ped[] peds = World.GetNearbyPeds(me.Position, 160f);
+            if (peds == null || peds.Length == 0) return;
+
+            int peerHandle = (peer != null && peer.Exists()) ? peer.Handle : 0;
+            bool wroteHeader = false;
+            for (int i = 0; i < peds.Length; i++)
+            {
+                Ped p = peds[i];
+                if (p == null || !p.Exists() || p.Handle == me.Handle || p.Handle == peerHandle) continue;
+                int slot = CompanionProtagonistCore.ModelHashToSlot(p.Model.Hash);
+                if (slot < 0) continue;
+                if (!wroteHeader)
+                {
+                    sb.Append("\nCOMP_OUT");
+                    wroteHeader = true;
+                }
+                sb.AppendFormat(CultureInfo.InvariantCulture,
+                    "|{0:X}:v{1}:a{2}:iv{3}:{4}",
+                    p.Model.Hash,
+                    p.IsVisible ? 1 : 0,
+                    Function.Call<int>(Hash.GET_ENTITY_ALPHA, p.Handle),
+                    p.IsInVehicle() ? 1 : 0,
+                    ReadOutfitSignature(p.Handle));
+            }
+        }
+
         private static string ReadOutfitSignature(int pedHandle)
         {
-            var sb = new StringBuilder(96);
+            var sb = new StringBuilder(128);
             for (int c = 0; c < 12; c++)
             {
                 if (c > 0) sb.Append(',');
                 int d = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, pedHandle, c);
                 int t = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, pedHandle, c);
+                int pal = Function.Call<int>(Hash.GET_PED_PALETTE_VARIATION, pedHandle, c);
                 sb.Append(d).Append(':').Append(t);
+                if (pal != 0) sb.Append(':').Append(pal);
             }
             sb.Append(';');
             for (int p = 0; p < 8; p++)
             {
                 if (p > 0) sb.Append(',');
                 int pd = Function.Call<int>(Hash.GET_PED_PROP_INDEX, pedHandle, p);
-                sb.Append(pd);
+                if (pd >= 0)
+                {
+                    int pt = Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, pedHandle, p);
+                    sb.Append(pd).Append(':').Append(pt);
+                }
+                else
+                {
+                    sb.Append(pd);
+                }
             }
             return sb.ToString();
         }
