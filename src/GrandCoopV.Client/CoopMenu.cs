@@ -633,7 +633,7 @@ namespace GrandCoopV.Client
                     HandleWingmanReadyCmd(args);
                     return;
                 case "TAKE_DRIVER_SEAT":
-                    HandleTakeDriverSeat();
+                    HandleTakeDriverSeat(args);
                     return;
                 case "HOST_CONTROL_REGROUP":
                     HandleHostControlRegroupCmd(me, args);

@@ -664,52 +664,19 @@ namespace GrandCoopV.Client
             }
         }
 
-        // Swap Driver/Passenger seats (ONLY when a free seat exists so we NEVER kick out a mission NPC!)
+        // Two-way Driver/Passenger seat swap (works in 2-seaters & multi-seaters, initiated by either player,
+        // while never displacing mission NPC drivers or passengers).
         private void SwapDriverPassengerSeats()
         {
-            Ped me = Game.Player.Character;
-            if (me == null || !me.Exists() || !me.IsInVehicle())
-            {
-                Notification.PostTicker("~y~Co-op:~w~ Get in a vehicle first to swap seats!", false);
-                return;
-            }
-
-            Vehicle v = me.CurrentVehicle;
-            if (v == null || !v.Exists()) return;
-
-            if (v.Driver == me)
-            {
-                VehicleSeat freeSeat;
-                if (!TryFindFreePassengerSeat(v, out freeSeat))
-                {
-                    Notification.PostTicker("~y~Co-op:~w~ No free passenger seat (NPC is riding shotgun). Use ~g~F8~w~ for a Wingman car!", false);
-                    return;
-                }
-                me.SetIntoVehicle(v, freeSeat);
-                API.SendCustomEvent(EVT_COOP_CMD, "TAKE_DRIVER_SEAT", API.LocalPlayerID);
-                Notification.PostTicker("~g~Co-op:~w~ Moved to passenger seat — your buddy can drive!", false);
-            }
-            else if (v.IsSeatFree(VehicleSeat.Driver))
-            {
-                me.SetIntoVehicle(v, VehicleSeat.Driver);
-                Notification.PostTicker("~g~Co-op:~w~ Moved into driver's seat!", false);
-            }
-            else
-            {
-                Notification.PostTicker("~y~Co-op:~w~ Driver's seat is occupied — ask driver to swap first!", false);
-            }
+            VehicleSeatSwapper.InitiateLocalSwap(
+                GetRemotePlayerPed,
+                _radioHud.GetVehicleSyncIdForRadio,
+                (vehSyncId, targetSeatForPeer) => API.SendCustomEvent(EVT_COOP_CMD, "TAKE_DRIVER_SEAT", API.LocalPlayerID, vehSyncId, targetSeatForPeer));
         }
 
-        private void HandleTakeDriverSeat()
+        private void HandleTakeDriverSeat(object[] args)
         {
-            Ped me = Game.Player.Character;
-            if (me == null || !me.Exists()) return;
-            if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists() &&
-                me.CurrentVehicle.IsSeatFree(VehicleSeat.Driver))
-            {
-                me.SetIntoVehicle(me.CurrentVehicle, VehicleSeat.Driver);
-                Notification.PostTicker("~g~Co-op:~w~ You're driving the mission vehicle now!", false);
-            }
+            VehicleSeatSwapper.HandleIncomingSwapCommand(args, GetRemotePlayerPed, _radioHud.GetVehicleSyncIdForRadio);
         }
 
     }

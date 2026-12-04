@@ -1,0 +1,80 @@
+namespace GrandCoopV.Core
+{
+    public enum SeatSwapAction
+    {
+        None = 0,
+        MoveLocalToFreeSeat = 1,
+        AtomicSwapWithBuddy = 2,
+        BlockedByNpcDriver = 3,
+        BlockedNoPassengerSeat = 4
+    }
+
+    public readonly struct SeatSwapPlan
+    {
+        public SeatSwapAction Action { get; }
+        public int LocalTargetSeat { get; }
+        public int RemoteTargetSeat { get; }
+
+        public SeatSwapPlan(SeatSwapAction action, int localTargetSeat, int remoteTargetSeat)
+        {
+            Action = action;
+            LocalTargetSeat = localTargetSeat;
+            RemoteTargetSeat = remoteTargetSeat;
+        }
+    }
+
+    /// <summary>
+    /// Pure two-way vehicle seat-swap planner supporting both 2-seater (full cabin) and
+    /// multi-seat vehicles, initiated by either Driver or Passenger, while never displacing NPCs.
+    /// </summary>
+    public static class SeatSwapPolicy
+    {
+        public const int DriverSeat = -1;
+        public const int NoSeat = -2;
+
+        public static SeatSwapPlan PlanLocalInitiatedSwap(
+            int mySeat,
+            bool driverSeatFree,
+            bool driverIsRemotePlayer,
+            int remoteBuddyPassengerSeat,
+            int firstFreePassengerSeat)
+        {
+            if (mySeat == DriverSeat)
+            {
+                if (remoteBuddyPassengerSeat >= 0)
+                    return new SeatSwapPlan(SeatSwapAction.AtomicSwapWithBuddy, remoteBuddyPassengerSeat, DriverSeat);
+
+                if (firstFreePassengerSeat >= 0)
+                    return new SeatSwapPlan(SeatSwapAction.MoveLocalToFreeSeat, firstFreePassengerSeat, DriverSeat);
+
+                return new SeatSwapPlan(SeatSwapAction.BlockedNoPassengerSeat, NoSeat, NoSeat);
+            }
+
+            if (mySeat >= 0)
+            {
+                if (driverSeatFree)
+                    return new SeatSwapPlan(SeatSwapAction.MoveLocalToFreeSeat, DriverSeat, NoSeat);
+
+                if (driverIsRemotePlayer)
+                    return new SeatSwapPlan(SeatSwapAction.AtomicSwapWithBuddy, DriverSeat, mySeat);
+
+                return new SeatSwapPlan(SeatSwapAction.BlockedByNpcDriver, NoSeat, NoSeat);
+            }
+
+            return new SeatSwapPlan(SeatSwapAction.None, NoSeat, NoSeat);
+        }
+
+        public static bool CanAcceptIncomingSwap(
+            int mySeat,
+            int targetSeat,
+            int passengerCapacity,
+            bool targetSeatIsFree,
+            bool targetSeatOccupiedBySender)
+        {
+            if (mySeat < DriverSeat) return false;
+            if (targetSeat < DriverSeat || targetSeat >= passengerCapacity) return false;
+            if (targetSeat == mySeat) return false;
+            return targetSeatIsFree || targetSeatOccupiedBySender;
+        }
+    }
+}
