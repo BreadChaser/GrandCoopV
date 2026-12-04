@@ -29,6 +29,7 @@ namespace GrandCoopV.Client
 
         private readonly Dictionary<int, HostTrackedNpc> _hostTracked = new Dictionary<int, HostTrackedNpc>();
         private readonly Dictionary<int, PartnerTrackedNpc> _partnerActive = new Dictionary<int, PartnerTrackedNpc>();
+        private readonly Dictionary<int, DateTime> _partnerLastWalkTaskAt = new Dictionary<int, DateTime>();
         private readonly HashSet<int> _partnerPendingClear = new HashSet<int>();
         private readonly List<int> _loadedGroupIndices = new List<int>(8);
         private DateTime _lastHostScan = DateTime.MinValue;
@@ -37,6 +38,7 @@ namespace GrandCoopV.Client
         {
             _hostTracked.Clear();
             _partnerActive.Clear();
+            _partnerLastWalkTaskAt.Clear();
             _partnerPendingClear.Clear();
             _loadedGroupIndices.Clear();
             _lastHostScan = DateTime.MinValue;
@@ -182,15 +184,32 @@ namespace GrandCoopV.Client
                 {
                     ApplyPartnerTrackedNpc(sp, p, entry, now);
                 }
+                else
+                {
+                    StabilizeSlidingRemoteNpc(sp, p, now);
+                }
             }
 
             if (_partnerPendingClear.Count > 64) _partnerPendingClear.Clear();
+            if (_partnerLastWalkTaskAt.Count > 96) _partnerLastWalkTaskAt.Clear();
         }
 
         private void ApplyPartnerTrackedNpc(SyncedPed sp, Ped p, PartnerTrackedNpc entry, DateTime now)
         {
             bool expired = (now - entry.ReceivedAt).TotalMilliseconds >= NpcAnimCatalog.PartnerStaleExpiryMs;
             int syncHp = ReadSyncHealth(sp, p);
+
+            if (entry.State.Kind == NpcAnimKind.VehicleSeat)
+            {
+                if (expired || p.IsDead || syncHp <= 0)
+                {
+                    _partnerActive.Remove(sp.ID);
+                    return;
+                }
+                ApplyVehicleSeatOnPartner(sp, p, entry.State.IndexA, entry.State.IndexB);
+                return;
+            }
+
             bool syncMovingFast = ReadSyncVelSq(sp) > 2.25f;
             bool shouldRelease = expired || p.IsDead || syncHp <= 0 || p.IsInVehicle() || p.IsRagdoll || syncMovingFast;
             if (shouldRelease)
@@ -302,7 +321,8 @@ namespace GrandCoopV.Client
             if (p.IsDead || p.IsInVehicle() || RageCoopBridge.SpCurrentVehProp == null) return;
             try
             {
-                Vehicle targetVeh = RageCoopBridge.SpCurrentVehProp.GetValue(sp, null) as Vehicle;
+                SyncedVehicle targetSv = RageCoopBridge.SpCurrentVehProp.GetValue(sp, null) as SyncedVehicle;
+                Vehicle targetVeh = targetSv?.MainVehicle;
                 if (targetVeh == null || !targetVeh.Exists()) return;
                 int seat = -1;
                 if (RageCoopBridge.SpSeatProp != null)
@@ -321,11 +341,73 @@ namespace GrandCoopV.Client
             catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.TryRecoverUnseatedRemoteDriver", ex); }
         }
 
+        private static void ApplyVehicleSeatOnPartner(SyncedPed sp, Ped p, int vehSyncId, int seat)
+        {
+            if (vehSyncId == 0 || RageCoopBridge.VehsByIdField == null) return;
+            try
+            {
+                Dictionary<int, SyncedVehicle> dv = RageCoopBridge.VehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                if (dv == null || !dv.TryGetValue(vehSyncId, out SyncedVehicle targetSv) || targetSv == null) return;
+                Vehicle targetVeh = targetSv.MainVehicle;
+                if (targetVeh == null || !targetVeh.Exists()) return;
+
+                if (p.IsInVehicle() && p.CurrentVehicle != null && p.CurrentVehicle.Handle == targetVeh.Handle)
+                    return;
+
+                if (RageCoopBridge.SpCurrentVehProp != null) RageCoopBridge.SpCurrentVehProp.SetValue(sp, targetSv, null);
+                if (RageCoopBridge.SpSeatProp != null) RageCoopBridge.SpSeatProp.SetValue(sp, (VehicleSeat)seat, null);
+                if (Function.Call<bool>(Hash.IS_VEHICLE_SEAT_FREE, targetVeh.Handle, seat, false))
+                {
+                    Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, targetVeh.Handle, seat);
+                    Function.Call(Hash.RESET_ENTITY_ALPHA, p.Handle);
+                    Function.Call(Hash.SET_ENTITY_VISIBLE, p.Handle, true, false);
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.ApplyVehicleSeatOnPartner", ex); }
+        }
+
+        private void StabilizeSlidingRemoteNpc(SyncedPed sp, Ped p, DateTime now)
+        {
+            if (p.IsDead || p.IsRagdoll || p.IsInVehicle() || p.IsWalking || p.IsRunning || p.IsSprinting) return;
+            Vector3 vel = p.Velocity;
+            float horizSpd = (float)Math.Sqrt(vel.X * vel.X + vel.Y * vel.Y);
+            if (horizSpd < 0.55f || horizSpd > 8.0f) return;
+            if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, p.Handle)) return;
+
+            float blend = Math.Min(2.2f, Math.Max(1.0f, horizSpd / 1.4f));
+            Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, p.Handle, blend);
+
+            if (_partnerLastWalkTaskAt.TryGetValue(sp.ID, out DateTime lastAt) && (now - lastAt).TotalMilliseconds < 450.0)
+                return;
+            if (RageCoopBridge.SvPosProp == null) return;
+
+            try
+            {
+                Vector3 syncPos = (Vector3)RageCoopBridge.SvPosProp.GetValue(sp, null);
+                if (syncPos.LengthSquared() <= 1f) return;
+                Vector3 target = syncPos + new Vector3(vel.X * 0.5f, vel.Y * 0.5f, 0f);
+                Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, p.Handle, target.X, target.Y, target.Z, blend, 700, p.Heading, 0.0f);
+                _partnerLastWalkTaskAt[sp.ID] = now;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.StabilizeSlidingRemoteNpc", ex); }
+        }
+
         private NpcAnimState DetectHostNpcState(int pedSyncId, Ped p)
         {
-            if (p.IsDead || p.IsRagdoll || p.IsInVehicle()) return NpcAnimState.Clear(pedSyncId);
+            if (p.IsDead || p.IsRagdoll) return NpcAnimState.Clear(pedSyncId);
 
             int h = p.Handle;
+            if (p.IsInVehicle())
+            {
+                if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, h))
+                {
+                    SyncedVehicle sv = RageCoopBridge.LookupSyncedVehicle(p.CurrentVehicle);
+                    int seat = (int)p.SeatIndex;
+                    if (sv != null && sv.ID != 0 && seat >= -1 && seat <= 14)
+                        return NpcAnimState.Seat(pedSyncId, sv.ID, seat);
+                }
+                return NpcAnimState.Clear(pedSyncId);
+            }
             if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, h))
             {
                 string[] scens = NpcAnimCatalog.AllScenarios;

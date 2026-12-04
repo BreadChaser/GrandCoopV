@@ -9,7 +9,8 @@ namespace GrandCoopV.Core
         None = 0,
         Scenario = 1,
         ScriptedAnim = 2,
-        Behavior = 3
+        Behavior = 3,
+        VehicleSeat = 4
     }
 
     public enum NpcBehaviorCode
@@ -38,6 +39,7 @@ namespace GrandCoopV.Core
         public static NpcAnimState Scenario(int pedSyncId, int scenIndex) => new NpcAnimState(pedSyncId, NpcAnimKind.Scenario, scenIndex, 0);
         public static NpcAnimState Scripted(int pedSyncId, int groupIndex, int clipIndex) => new NpcAnimState(pedSyncId, NpcAnimKind.ScriptedAnim, groupIndex, clipIndex);
         public static NpcAnimState Behavior(int pedSyncId, NpcBehaviorCode code) => new NpcAnimState(pedSyncId, NpcAnimKind.Behavior, (int)code, 0);
+        public static NpcAnimState Seat(int pedSyncId, int vehSyncId, int seatIndex) => new NpcAnimState(pedSyncId, NpcAnimKind.VehicleSeat, vehSyncId, seatIndex);
 
         public bool Equals(NpcAnimState other)
             => PedSyncId == other.PedSyncId && Kind == other.Kind && IndexA == other.IndexA && IndexB == other.IndexB;
@@ -146,8 +148,27 @@ namespace GrandCoopV.Core
             {
                 "pap_3_rcm-0", "pap_3_rcm_base", "idle_a", "idle_b", "base"
             }, FlagLoop),
+            new ScriptedAnimGroup("rcmpaparazzo_3big_1", new[]
+            {
+                "base", "idle_a", "idle_b", "action", "cuff_cop", "cuff_poppy", "arrest_cop", "arrest_poppy"
+            }, FlagLoop),
+            new ScriptedAnimGroup("rcmpaparazzo_3a", new[]
+            {
+                "base", "idle_a", "idle_b", "cuff_cop", "cuff_poppy", "walk_cuffed"
+            }, FlagLoop),
+            new ScriptedAnimGroup("rcmpaparazzo_3b", new[]
+            {
+                "base", "idle_a", "idle_b"
+            }, FlagLoop),
+            new ScriptedAnimGroup("rcmpaparazzo1ig_1_loop", new[]
+            {
+                "pap_1_ig_1_loop_beverly", "idle_a", "base"
+            }, FlagLoop),
 
-            // Hostages, hands up, arrest, cowering
+            // Hostages, hands up, arrest, handcuffs, cowering
+            new ScriptedAnimGroup("mp_arrest_paired", new[] { "cop_p2_back_right", "crook_p2_back_right", "cop_p2_back_left", "crook_p2_back_left" }, FlagHoldLast),
+            new ScriptedAnimGroup("anim@move_m@prisoner_cuffed", new[] { "idle", "walk", "run" }, FlagLoop),
+            new ScriptedAnimGroup("anim@move_f@prisoner_cuffed", new[] { "idle", "walk", "run" }, FlagLoop),
             new ScriptedAnimGroup("random@mugging3", new[] { "handsup_standing_base", "handsup_standing_enter", "handsup_standing_exit" }, FlagLoop),
             new ScriptedAnimGroup("missminuteman_1ig_2", new[] { "handsup_base", "handsup_enter" }, FlagLoop),
             new ScriptedAnimGroup("random@arrests", new[] { "idle_2_hands_up", "kneeling_arrest_idle", "kneeling_arrest_get_up" }, FlagHoldLast),
@@ -253,6 +274,8 @@ namespace GrandCoopV.Core
                     return string.Format(CultureInfo.InvariantCulture, "{0}|A,{1},{2},{3}", PacketDict, state.PedSyncId, state.IndexA, state.IndexB);
                 case NpcAnimKind.Behavior:
                     return string.Format(CultureInfo.InvariantCulture, "{0}|B,{1},{2}", PacketDict, state.PedSyncId, state.IndexA);
+                case NpcAnimKind.VehicleSeat:
+                    return string.Format(CultureInfo.InvariantCulture, "{0}|V,{1},{2},{3}", PacketDict, state.PedSyncId, state.IndexA, state.IndexB);
                 default:
                     return string.Format(CultureInfo.InvariantCulture, "{0}|0,{1}", PacketDict, state.PedSyncId);
             }
@@ -295,6 +318,15 @@ namespace GrandCoopV.Core
                 (behCode == (int)NpcBehaviorCode.Cower || behCode == (int)NpcBehaviorCode.Stealth))
             {
                 state = NpcAnimState.Behavior(pedSyncId, (NpcBehaviorCode)behCode);
+                return true;
+            }
+            if (tag == "V" && parts.Length == 4 &&
+                int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int vehSyncId) &&
+                vehSyncId != 0 &&
+                int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int seatIdx) &&
+                seatIdx >= -1 && seatIdx <= 14)
+            {
+                state = NpcAnimState.Seat(pedSyncId, vehSyncId, seatIdx);
                 return true;
             }
             return false;
