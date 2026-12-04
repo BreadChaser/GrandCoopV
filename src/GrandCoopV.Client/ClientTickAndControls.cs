@@ -74,19 +74,11 @@ namespace GrandCoopV.Client
                 bool hasHostPos = _lastSeenHostPos.LengthSquared() > 1f;
                 float hostDist = (bMe != null && bMe.Exists() && hasHostPos) ? bMe.Position.DistanceTo(_lastSeenHostPos) : 0f;
                 bool suppressNow = CleanWorldPolicy.ShouldSuppressLocalWorld(_cleanWorldEnabled, hasHostPos, hostDist, _lastHostInMission, _suppressingLocalWorld);
-                if (suppressNow != _suppressingLocalWorld)
+                if (!_cleanWorldInitialized || suppressNow != _suppressingLocalWorld)
                 {
+                    _cleanWorldInitialized = true;
                     _suppressingLocalWorld = suppressNow;
-                    RageCoopBridge.SetDisableTraffic(suppressNow);
-                    if (!suppressNow)
-                    {
-                        // Use balanced population budget (2) instead of max (3) so far-roam traffic stays lightweight
-                        Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 2);
-                        Function.Call(Hash.SET_PED_POPULATION_BUDGET, 2);
-                        Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
-                        Function.Call(Hash.SET_RANDOM_BOATS, true);
-                        Function.Call(Hash.SET_RANDOM_TRAINS, true);
-                    }
+                    RageCoopBridge.ApplyPartnerTrafficSuppression(suppressNow);
                 }
                 if (_suppressingLocalWorld)
                 {

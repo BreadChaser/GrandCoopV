@@ -70,6 +70,7 @@ namespace GrandCoopV.Client
         private static PropertyInfo _settingsDisableTrafficProp;
         private static PropertyInfo _settingsPassengerKeyProp;
         private static PropertyInfo _settingsMenuKeyProp;
+        private static MethodInfo _worldThreadTrafficMethod;
         private static bool _typingHotkeysSuppressed;
         private static Keys _savedPassengerKey = Keys.None;
         private static Keys _savedMenuKey = Keys.None;
@@ -137,6 +138,12 @@ namespace GrandCoopV.Client
                 {
                     NetSendVehicleMethod = netType.GetMethod("SendVehicle", statFlags, null, new Type[] { typeof(SyncedVehicle), typeof(bool) }, null);
                     NetSendPedMethod = netType.GetMethod("SendPed", statFlags, null, new Type[] { typeof(SyncedPed), typeof(bool) }, null);
+                }
+
+                Type worldThreadType = asm.GetType("RageCoop.Client.WorldThread");
+                if (worldThreadType != null)
+                {
+                    _worldThreadTrafficMethod = worldThreadType.GetMethod("Traffic", statFlags, null, new Type[] { typeof(bool) }, null);
                 }
 
                 Type seType = typeof(SyncedEntity);
@@ -380,10 +387,41 @@ namespace GrandCoopV.Client
                 {
                     _settingsDisableTrafficProp.SetValue(settings, disable, null);
                 }
+                // WorldThread.OnTick gates traffic on its private _trafficEnabled field, not Main.Settings.DisableTraffic.
+                // Invoke WorldThread.Traffic(true) when resuming traffic so RAGECOOP clears its scenario-blocking area
+                // and restores vehicle generators, but never invoke Traffic(false) because upstream ChangeTraffic(false)
+                // deletes nearby player vehicles and shop clerks.
+                if (!disable && _worldThreadTrafficMethod != null)
+                {
+                    _worldThreadTrafficMethod.Invoke(null, new object[] { true });
+                }
             }
             catch (Exception ex)
             {
                 CoopLog.WarnThrottled("RageCoopBridge.SetDisableTraffic", ex);
+            }
+        }
+
+        public static void ApplyPartnerTrafficSuppression(bool suppressNow)
+        {
+            SetDisableTraffic(suppressNow);
+            if (!suppressNow)
+            {
+                // Use balanced population budget (2) so far-roam traffic stays lightweight, restore far-draw vehicles
+                // (omitted by upstream WorldThread.ChangeTraffic(true)), and keep random cops Host-authoritative.
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_CREATE_RANDOM_COPS, false);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_VEHICLE_POPULATION_BUDGET, 2);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_PED_POPULATION_BUDGET, 2);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_FAR_DRAW_VEHICLES, true);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_RANDOM_BOATS, true);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_RANDOM_TRAINS, true);
+            }
+            else
+            {
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_ALL_LOW_PRIORITY_VEHICLE_GENERATORS_ACTIVE, false);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_DISTANT_CARS_ENABLED, false);
+                GTA.Native.Function.Call(GTA.Native.Hash.SET_NUMBER_OF_PARKED_VEHICLES, 0);
             }
         }
 

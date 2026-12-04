@@ -310,7 +310,7 @@ namespace GrandCoopV.Client
                 _outfitSync.ApplyHostOutfitToCutsceneProtagonist();
             }
 
-            if (Function.Call<bool>(Hash.HAS_CUTSCENE_LOADED))
+            if (Function.Call<bool>(Hash.HAS_THIS_CUTSCENE_LOADED, _pendingCutscene))
             {
                 string played = _pendingCutscene;
                 _pendingCutscene = "";
@@ -328,7 +328,7 @@ namespace GrandCoopV.Client
                 _outfitSync.RegisterCutsceneVehiclesAndKeepVisible();
 
                 Function.Call(Hash.START_CUTSCENE, 0);
-                SendTelemetry("CS_STARTED name=" + played);
+                SendDiag("CS_STARTED", played + " sec=" + Function.Call<int>(Hash.GET_CUTSCENE_SECTION_PLAYING), 0.5);
                 return;
             }
 
@@ -338,11 +338,11 @@ namespace GrandCoopV.Client
                 _pendingCutsceneUsedMask = false;
                 _pendingCutscenePlainRetry = true;
                 Function.Call(Hash.REMOVE_CUTSCENE);
-                SendTelemetry("CS_MASK_FALLBACK name=" + _pendingCutscene);
+                SendDiag("CS_MASK_FALLBACK", _pendingCutscene, 0.5);
                 return;
             }
 
-            if (pendingSecs > 6.0)
+            if (pendingSecs > 10.0)
             {
                 SendTelemetry("CS_TIMEOUT name=" + _pendingCutscene);
                 _pendingCutscene = "";

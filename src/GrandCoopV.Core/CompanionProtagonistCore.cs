@@ -76,7 +76,7 @@ namespace GrandCoopV.Core
         public const double HostScanIntervalMs = 120.0;
         public const double HeartbeatIntervalMs = 1200.0;
         public const double StaleMirrorMs = 4500.0;
-        public const float ScanRadius = 220f;
+        public const float ScanRadius = 800f;
         private const float MoveEpsilonSq = 0.25f * 0.25f;
         private const float HeadingEpsilon = 6.0f;
 
