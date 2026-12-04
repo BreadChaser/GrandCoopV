@@ -171,6 +171,7 @@ namespace GrandCoopV.Client
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: true);
             _companions.Clear();
             _vehCosmetics.Clear();
+            _vehDoorStabilizer.Clear();
             _npcAnims.Clear();
             _missionProps?.Clear();
             _explosions?.Clear();
@@ -241,6 +242,8 @@ namespace GrandCoopV.Client
             ulong ticked = GetRageCoopTicked();
             DateTime now = DateTime.UtcNow;
             if (meValid) _vehCosmetics.TickLocal(me, now, RageCoopBridge.LookupSyncedVehicle, p => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, p, 0));
+            bool tickDoors = meValid && _vehDoorStabilizer.ShouldTick(now);
+            bool myVehDoorsTicked = false;
 
             List<SyncedVehicle> snapshot;
             try { snapshot = new List<SyncedVehicle>(dv.Values); }
@@ -257,6 +260,12 @@ namespace GrandCoopV.Client
                 Vehicle v = sv.MainVehicle;
                 if (v == null || !v.Exists()) continue;
 
+                if (tickDoors)
+                {
+                    _vehDoorStabilizer.TickVehicle(v, !sv.IsLocal, me, myPos, now);
+                    if (myCurVehHandle != 0 && v.Handle == myCurVehHandle) myVehDoorsTicked = true;
+                }
+
                 if (sv.IsLocal)
                 {
                     if (!_isHost) HandlePartnerLocalSyncedVehicle(sv, v, me, myCurVehHandle);
@@ -271,6 +280,13 @@ namespace GrandCoopV.Client
 
                 remoteVehs.Add(v);
                 StabilizeSingleRemoteVehicle(sv, v, meValid, myPos, myCurVehHandle, remotePlayerHandles, ticked, now);
+            }
+
+            if (tickDoors)
+            {
+                if (myCurVeh != null && !myVehDoorsTicked)
+                    _vehDoorStabilizer.TickVehicle(myCurVeh, false, me, myPos, now);
+                _vehDoorStabilizer.PruneStale(now);
             }
 
             RemoteVehicleCollisionShield.Apply(

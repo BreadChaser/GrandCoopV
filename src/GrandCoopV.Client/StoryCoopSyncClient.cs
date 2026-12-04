@@ -36,38 +36,13 @@ namespace GrandCoopV.Client
         private const int EVT_HOST_SWAP = CoopEvents.HostSwap;
         private const int EVT_CLIENT_HOTRELOAD = CoopEvents.ClientHotReload;
 
-        private static readonly string[] SpTriggerScripts = new string[]
-        {
-            "mission_triggerer_a",
-            "mission_triggerer_b",
-            "mission_triggerer_c",
-            "mission_triggerer_d",
-            "randomchar_controller",
-            "re_controller",
-            "respawn_controller",
-            "vehicle_gen_controller",
-            "family_scene_m",
-            "family_scene_f",
-            "family_scene_t",
-            "controller_taxi",
-            "controller_towing",
-            "controller_trafficking"
-        };
-
-        private static readonly int[] MissionBlipSprites = new int[]
-        {
-            1,   // Standard dot (objective / enemy / ally)
-            225, // Mission car
-            226, // Mission bike
-            422, // Mission helicopter
-            423, // Mission plane
-            427  // Mission boat
-        };
+        private static readonly int[] MissionBlipSprites = new int[] { 1, 225, 226, 422, 423, 427 };
 
         private readonly RoleSessionController _roleSession = new RoleSessionController();
         private readonly PartnerSessionController _partnerSession = new PartnerSessionController();
         private readonly RemoteWeaponAttachmentSync _weaponCompSync = new RemoteWeaponAttachmentSync();
         private readonly VehicleCosmeticSync _vehCosmetics = new VehicleCosmeticSync();
+        private readonly VehicleDoorStabilizer _vehDoorStabilizer = new VehicleDoorStabilizer();
         private readonly NpcAnimationSync _npcAnims = new NpcAnimationSync();
         private DoorSyncController _doorSync;
         private WorldStateSyncController _worldState;
@@ -705,9 +680,10 @@ namespace GrandCoopV.Client
         private void SuppressLocalMissionTriggers()
         {
             if (_isHost || Game.IsMissionActive) return;
-            for (int i = 0; i < SpTriggerScripts.Length; i++)
+            string[] scripts = WantedSyncPolicy.PartnerSuppressedSpScripts;
+            for (int i = 0; i < scripts.Length; i++)
             {
-                Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, SpTriggerScripts[i]);
+                Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, scripts[i]);
             }
         }
 
