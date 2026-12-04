@@ -1,0 +1,95 @@
+using GrandCoopV.Core;
+using Xunit;
+
+namespace GrandCoopV.Tests
+{
+    public sealed class SeatSwapPolicyTests
+    {
+        [Fact]
+        public void DriverInFullTwoSeaterWithBuddy_SwapsAtomicallyIntoBuddySeat()
+        {
+            SeatSwapPlan plan = SeatSwapPolicy.PlanLocalInitiatedSwap(
+                mySeat: SeatSwapPolicy.DriverSeat,
+                driverSeatFree: false,
+                driverIsRemotePlayer: false,
+                remoteBuddyPassengerSeat: 0,
+                firstFreePassengerSeat: SeatSwapPolicy.NoSeat);
+
+            Assert.Equal(SeatSwapAction.AtomicSwapWithBuddy, plan.Action);
+            Assert.Equal(0, plan.LocalTargetSeat);
+            Assert.Equal(SeatSwapPolicy.DriverSeat, plan.RemoteTargetSeat);
+        }
+
+        [Fact]
+        public void PassengerWithBuddyDrivingTwoSeater_SwapsAtomicallyIntoDriverSeat()
+        {
+            SeatSwapPlan plan = SeatSwapPolicy.PlanLocalInitiatedSwap(
+                mySeat: 0,
+                driverSeatFree: false,
+                driverIsRemotePlayer: true,
+                remoteBuddyPassengerSeat: SeatSwapPolicy.NoSeat,
+                firstFreePassengerSeat: SeatSwapPolicy.NoSeat);
+
+            Assert.Equal(SeatSwapAction.AtomicSwapWithBuddy, plan.Action);
+            Assert.Equal(SeatSwapPolicy.DriverSeat, plan.LocalTargetSeat);
+            Assert.Equal(0, plan.RemoteTargetSeat);
+        }
+
+        [Fact]
+        public void PassengerWithNpcDriver_IsBlockedAndNeverDisplacesNpc()
+        {
+            SeatSwapPlan plan = SeatSwapPolicy.PlanLocalInitiatedSwap(
+                mySeat: 0,
+                driverSeatFree: false,
+                driverIsRemotePlayer: false,
+                remoteBuddyPassengerSeat: SeatSwapPolicy.NoSeat,
+                firstFreePassengerSeat: 1);
+
+            Assert.Equal(SeatSwapAction.BlockedByNpcDriver, plan.Action);
+        }
+
+        [Fact]
+        public void SoloMovesIntoFreeSeat_WorkInBothDirections()
+        {
+            SeatSwapPlan toPass = SeatSwapPolicy.PlanLocalInitiatedSwap(
+                mySeat: SeatSwapPolicy.DriverSeat,
+                driverSeatFree: false,
+                driverIsRemotePlayer: false,
+                remoteBuddyPassengerSeat: SeatSwapPolicy.NoSeat,
+                firstFreePassengerSeat: 0);
+            Assert.Equal(SeatSwapAction.MoveLocalToFreeSeat, toPass.Action);
+            Assert.Equal(0, toPass.LocalTargetSeat);
+
+            SeatSwapPlan toDrv = SeatSwapPolicy.PlanLocalInitiatedSwap(
+                mySeat: 0,
+                driverSeatFree: true,
+                driverIsRemotePlayer: false,
+                remoteBuddyPassengerSeat: SeatSwapPolicy.NoSeat,
+                firstFreePassengerSeat: SeatSwapPolicy.NoSeat);
+            Assert.Equal(SeatSwapAction.MoveLocalToFreeSeat, toDrv.Action);
+            Assert.Equal(SeatSwapPolicy.DriverSeat, toDrv.LocalTargetSeat);
+        }
+
+        [Fact]
+        public void IncomingSwapAcceptance_AllowsOccupiedBySenderAndRejectsNpcOrOutOfRange()
+        {
+            Assert.True(SeatSwapPolicy.CanAcceptIncomingSwap(
+                mySeat: 0, targetSeat: -1, passengerCapacity: 1,
+                targetSeatIsFree: false, targetSeatOccupiedBySender: true));
+
+            Assert.True(SeatSwapPolicy.CanAcceptIncomingSwap(
+                mySeat: -1, targetSeat: 0, passengerCapacity: 1,
+                targetSeatIsFree: false, targetSeatOccupiedBySender: true));
+
+            // Occupied by NPC (not free and not sender) -> reject
+            Assert.False(SeatSwapPolicy.CanAcceptIncomingSwap(
+                mySeat: 0, targetSeat: -1, passengerCapacity: 1,
+                targetSeatIsFree: false, targetSeatOccupiedBySender: false));
+
+            // Out of capacity -> reject
+            Assert.False(SeatSwapPolicy.CanAcceptIncomingSwap(
+                mySeat: -1, targetSeat: 2, passengerCapacity: 1,
+                targetSeatIsFree: true, targetSeatOccupiedBySender: false));
+        }
+    }
+}
