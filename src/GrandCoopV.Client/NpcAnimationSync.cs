@@ -1,0 +1,446 @@
+using System;
+using System.Collections.Generic;
+using GTA;
+using GTA.Math;
+using GTA.Native;
+using GrandCoopV.Core;
+using RageCoop.Client;
+
+namespace GrandCoopV.Client
+{
+    // Host -> Partner sync for NPC scenarios, scripted mission/world animations, and fallback
+    // behavior states (cower, stealth), plus unseated remote NPC vehicle-driver recovery.
+    internal sealed class NpcAnimationSync
+    {
+        private sealed class HostTrackedNpc
+        {
+            public NpcAnimState State;
+            public DateTime LastSentAt;
+        }
+
+        private sealed class PartnerTrackedNpc
+        {
+            public NpcAnimState State;
+            public DateTime ReceivedAt;
+            public DateTime LastAppliedAt;
+            public int AppliedHandle;
+            public bool AppliedOnce;
+        }
+
+        private readonly Dictionary<int, HostTrackedNpc> _hostTracked = new Dictionary<int, HostTrackedNpc>();
+        private readonly Dictionary<int, PartnerTrackedNpc> _partnerActive = new Dictionary<int, PartnerTrackedNpc>();
+        private readonly HashSet<int> _partnerPendingClear = new HashSet<int>();
+        private readonly List<int> _loadedGroupIndices = new List<int>(8);
+        private DateTime _lastHostScan = DateTime.MinValue;
+
+        public void Clear()
+        {
+            _hostTracked.Clear();
+            _partnerActive.Clear();
+            _partnerPendingClear.Clear();
+            _loadedGroupIndices.Clear();
+            _lastHostScan = DateTime.MinValue;
+        }
+
+        public void TickHost(Ped me, DateTime now, Action<string> sendRelay)
+        {
+            if (me == null || !me.Exists() || sendRelay == null) return;
+            if ((now - _lastHostScan).TotalMilliseconds < NpcAnimCatalog.HostScanIntervalMs) return;
+            _lastHostScan = now;
+
+            Dictionary<int, SyncedPed> dp = ReadPedsDict();
+            if (dp == null || dp.Count == 0) return;
+
+            RefreshLoadedAnimGroups();
+            Vector3 myPos = me.Position;
+            float maxDistSq = NpcAnimCatalog.HostScanRadius * NpcAnimCatalog.HostScanRadius;
+
+            var candidates = new List<KeyValuePair<float, SyncedPed>>(24);
+            foreach (SyncedPed sp in new List<SyncedPed>(dp.Values))
+            {
+                if (sp == null || !sp.IsLocal || sp.ID == 0 || IsSyncedPlayer(sp)) continue;
+                Ped p = sp.MainPed;
+                if (p == null || !p.Exists() || p.Handle == me.Handle) continue;
+                float dSq = myPos.DistanceToSquared(p.Position);
+                if (dSq > maxDistSq) continue;
+                bool isMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle);
+                float score = dSq - (isMission ? 4000f : 0f);
+                candidates.Add(new KeyValuePair<float, SyncedPed>(score, sp));
+            }
+            candidates.Sort((a, b) => a.Key.CompareTo(b.Key));
+
+            var seenIds = new HashSet<int>();
+            int sentThisTick = 0;
+            int limit = Math.Min(candidates.Count, NpcAnimCatalog.MaxHostScannedNpcs);
+            for (int i = 0; i < limit; i++)
+            {
+                SyncedPed sp = candidates[i].Value;
+                Ped p = sp.MainPed;
+                if (p == null || !p.Exists()) continue;
+                seenIds.Add(sp.ID);
+
+                NpcAnimState detected = DetectHostNpcState(sp.ID, p);
+                bool hasPrev = _hostTracked.TryGetValue(sp.ID, out HostTrackedNpc prev);
+
+                if (detected.Kind == NpcAnimKind.None)
+                {
+                    if (hasPrev && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
+                    {
+                        _hostTracked.Remove(sp.ID);
+                        sendRelay(NpcAnimCatalog.EncodeRelayPayload(NpcAnimState.Clear(sp.ID)));
+                        sentThisTick++;
+                    }
+                    continue;
+                }
+
+                bool changed = !hasPrev || !prev.State.Equals(detected);
+                bool heartbeat = hasPrev && (now - prev.LastSentAt).TotalMilliseconds >= NpcAnimCatalog.HostHeartbeatIntervalMs;
+                if ((changed || heartbeat) && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
+                {
+                    _hostTracked[sp.ID] = new HostTrackedNpc { State = detected, LastSentAt = now };
+                    sendRelay(NpcAnimCatalog.EncodeRelayPayload(detected));
+                    sentThisTick++;
+                }
+            }
+
+            if (_hostTracked.Count > 0)
+            {
+                var gone = new List<int>();
+                foreach (int id in _hostTracked.Keys)
+                {
+                    if (!seenIds.Contains(id)) gone.Add(id);
+                }
+                for (int i = 0; i < gone.Count; i++)
+                {
+                    int id = gone[i];
+                    _hostTracked.Remove(id);
+                    if (dp.ContainsKey(id) && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
+                    {
+                        sendRelay(NpcAnimCatalog.EncodeRelayPayload(NpcAnimState.Clear(id)));
+                        sentThisTick++;
+                    }
+                }
+            }
+        }
+
+        public void HandleRelayPacket(string dict, string clip)
+        {
+            if (!NpcAnimCatalog.TryDecode(dict, clip, out NpcAnimState state)) return;
+            if (state.Kind == NpcAnimKind.None)
+            {
+                _partnerActive.Remove(state.PedSyncId);
+                _partnerPendingClear.Add(state.PedSyncId);
+                return;
+            }
+
+            _partnerPendingClear.Remove(state.PedSyncId);
+            DateTime now = DateTime.UtcNow;
+            if (_partnerActive.TryGetValue(state.PedSyncId, out PartnerTrackedNpc existing))
+            {
+                bool changed = !existing.State.Equals(state);
+                existing.State = state;
+                existing.ReceivedAt = now;
+                if (changed) existing.AppliedOnce = false;
+                return;
+            }
+
+            if (_partnerActive.Count >= NpcAnimCatalog.MaxPartnerTrackedNpcs)
+            {
+                EvictOldestPartnerEntry();
+            }
+
+            _partnerActive[state.PedSyncId] = new PartnerTrackedNpc
+            {
+                State = state,
+                ReceivedAt = now,
+                LastAppliedAt = DateTime.MinValue,
+                AppliedHandle = 0,
+                AppliedOnce = false
+            };
+        }
+
+        public void TickPartner(DateTime now)
+        {
+            Dictionary<int, SyncedPed> dp = ReadPedsDict();
+            if (dp == null || dp.Count == 0) return;
+
+            foreach (SyncedPed sp in new List<SyncedPed>(dp.Values))
+            {
+                if (sp == null || sp.IsLocal || sp.ID == 0 || IsSyncedPlayer(sp)) continue;
+                Ped p = sp.MainPed;
+                if (p == null || !p.Exists()) continue;
+
+                TryRecoverUnseatedRemoteDriver(sp, p);
+
+                if (_partnerPendingClear.Remove(sp.ID))
+                {
+                    ReleaseTrackedNpc(sp, p);
+                    continue;
+                }
+
+                if (_partnerActive.TryGetValue(sp.ID, out PartnerTrackedNpc entry))
+                {
+                    ApplyPartnerTrackedNpc(sp, p, entry, now);
+                }
+            }
+
+            if (_partnerPendingClear.Count > 64) _partnerPendingClear.Clear();
+        }
+
+        private void ApplyPartnerTrackedNpc(SyncedPed sp, Ped p, PartnerTrackedNpc entry, DateTime now)
+        {
+            bool expired = (now - entry.ReceivedAt).TotalMilliseconds >= NpcAnimCatalog.PartnerStaleExpiryMs;
+            int syncHp = ReadSyncHealth(sp, p);
+            bool syncMovingFast = ReadSyncVelSq(sp) > 2.25f;
+            bool shouldRelease = expired || p.IsDead || syncHp <= 0 || p.IsInVehicle() || p.IsRagdoll || syncMovingFast;
+            if (shouldRelease)
+            {
+                _partnerActive.Remove(sp.ID);
+                ReleaseTrackedNpc(sp, p);
+                return;
+            }
+
+            if (entry.State.Kind == NpcAnimKind.Behavior && entry.State.IndexA == (int)NpcBehaviorCode.Stealth)
+            {
+                if (!Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, p.Handle))
+                {
+                    Function.Call(Hash.SET_PED_STEALTH_MOVEMENT, p.Handle, true, 0);
+                }
+                return;
+            }
+
+            RemotePedAnimStabilizer.HoldBypass(sp);
+            SyncAnchoredPose(sp, p);
+
+            bool handleChanged = entry.AppliedHandle != p.Handle;
+            if (handleChanged)
+            {
+                entry.AppliedHandle = p.Handle;
+                entry.AppliedOnce = false;
+            }
+
+            if (entry.State.Kind == NpcAnimKind.Scenario)
+            {
+                ApplyScenarioOnPartner(p, entry, now);
+            }
+            else if (entry.State.Kind == NpcAnimKind.ScriptedAnim)
+            {
+                ScriptedAnimGroup g = NpcAnimCatalog.AllAnimGroups[entry.State.IndexA];
+                string clip = g.Clips[entry.State.IndexB];
+                ApplyScriptedAnimOnPartner(p, entry, g.Dict, clip, g.PlayFlags, now);
+            }
+            else if (entry.State.Kind == NpcAnimKind.Behavior && entry.State.IndexA == (int)NpcBehaviorCode.Cower)
+            {
+                string dict = p.Gender == Gender.Female
+                    ? "amb@code_human_cower@female@base"
+                    : "amb@code_human_cower@male@base";
+                ApplyScriptedAnimOnPartner(p, entry, dict, "base", 1, now);
+            }
+        }
+
+        private static void ApplyScenarioOnPartner(Ped p, PartnerTrackedNpc entry, DateTime now)
+        {
+            string scen = NpcAnimCatalog.AllScenarios[entry.State.IndexA];
+            if (entry.AppliedOnce && (now - entry.LastAppliedAt).TotalMilliseconds < NpcAnimCatalog.PartnerReapplyScenarioMs)
+                return;
+            if (Function.Call<bool>(Hash.IS_PED_USING_SCENARIO, p.Handle, scen))
+            {
+                entry.AppliedOnce = true;
+                entry.LastAppliedAt = now;
+                return;
+            }
+
+            Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, p.Handle, scen, 0, false);
+            entry.AppliedOnce = true;
+            entry.LastAppliedAt = now;
+        }
+
+        private static void ApplyScriptedAnimOnPartner(
+            Ped p, PartnerTrackedNpc entry, string dict, string clip, int playFlags, DateTime now)
+        {
+            if (entry.AppliedOnce && (now - entry.LastAppliedAt).TotalMilliseconds < NpcAnimCatalog.PartnerReapplyAnimMs)
+                return;
+            if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, dict))
+            {
+                Function.Call(Hash.REQUEST_ANIM_DICT, dict);
+                return;
+            }
+            if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, p.Handle, dict, clip, 3))
+            {
+                entry.AppliedOnce = true;
+                entry.LastAppliedAt = now;
+                return;
+            }
+
+            Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, dict, clip, 4.0f, -4.0f, -1, playFlags, 0f, false, false, false);
+            entry.AppliedOnce = true;
+            entry.LastAppliedAt = now;
+        }
+
+        private static void ReleaseTrackedNpc(SyncedPed sp, Ped p)
+        {
+            try
+            {
+                if (p != null && p.Exists() && !p.IsDead && !p.IsInVehicle())
+                {
+                    if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, p.Handle))
+                    {
+                        p.Task.ClearAll();
+                    }
+                    if (Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, p.Handle))
+                    {
+                        Function.Call(Hash.SET_PED_STEALTH_MOVEMENT, p.Handle, false, 0);
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.ReleaseTrackedNpc", ex); }
+            RemotePedAnimStabilizer.ReleaseBypass(sp);
+        }
+
+        private static void TryRecoverUnseatedRemoteDriver(SyncedPed sp, Ped p)
+        {
+            if (p.IsDead || p.IsInVehicle() || RageCoopBridge.SpCurrentVehProp == null) return;
+            try
+            {
+                Vehicle targetVeh = RageCoopBridge.SpCurrentVehProp.GetValue(sp, null) as Vehicle;
+                if (targetVeh == null || !targetVeh.Exists()) return;
+                int seat = -1;
+                if (RageCoopBridge.SpSeatProp != null)
+                {
+                    object seatObj = RageCoopBridge.SpSeatProp.GetValue(sp, null);
+                    if (seatObj != null) seat = Convert.ToInt32(seatObj);
+                }
+                if (seat < -1 || seat > 14) seat = -1;
+                if (Function.Call<bool>(Hash.IS_VEHICLE_SEAT_FREE, targetVeh.Handle, seat, false))
+                {
+                    Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, targetVeh.Handle, seat);
+                    Function.Call(Hash.RESET_ENTITY_ALPHA, p.Handle);
+                    Function.Call(Hash.SET_ENTITY_VISIBLE, p.Handle, true, false);
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.TryRecoverUnseatedRemoteDriver", ex); }
+        }
+
+        private NpcAnimState DetectHostNpcState(int pedSyncId, Ped p)
+        {
+            if (p.IsDead || p.IsRagdoll || p.IsInVehicle()) return NpcAnimState.Clear(pedSyncId);
+
+            int h = p.Handle;
+            if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, h))
+            {
+                string[] scens = NpcAnimCatalog.AllScenarios;
+                for (int i = 0; i < scens.Length; i++)
+                {
+                    if (Function.Call<bool>(Hash.IS_PED_USING_SCENARIO, h, scens[i]))
+                        return NpcAnimState.Scenario(pedSyncId, i);
+                }
+            }
+
+            if (_loadedGroupIndices.Count > 0)
+            {
+                for (int i = 0; i < _loadedGroupIndices.Count; i++)
+                {
+                    int gIdx = _loadedGroupIndices[i];
+                    ScriptedAnimGroup g = NpcAnimCatalog.AllAnimGroups[gIdx];
+                    for (int c = 0; c < g.Clips.Length; c++)
+                    {
+                        if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, h, g.Dict, g.Clips[c], 3))
+                            return NpcAnimState.Scripted(pedSyncId, gIdx, c);
+                    }
+                }
+            }
+
+            if (Function.Call<bool>(Hash.IS_PED_FLEEING, h) && p.Velocity.LengthSquared() < 0.25f)
+            {
+                return NpcAnimState.Behavior(pedSyncId, NpcBehaviorCode.Cower);
+            }
+            if (Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, h))
+            {
+                return NpcAnimState.Behavior(pedSyncId, NpcBehaviorCode.Stealth);
+            }
+
+            return NpcAnimState.Clear(pedSyncId);
+        }
+
+        private void RefreshLoadedAnimGroups()
+        {
+            _loadedGroupIndices.Clear();
+            ScriptedAnimGroup[] groups = NpcAnimCatalog.AllAnimGroups;
+            for (int i = 0; i < groups.Length; i++)
+            {
+                if (Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, groups[i].Dict))
+                {
+                    _loadedGroupIndices.Add(i);
+                }
+            }
+        }
+
+        private static void SyncAnchoredPose(SyncedPed sp, Ped p)
+        {
+            if (RageCoopBridge.SvPosProp != null)
+            {
+                try
+                {
+                    Vector3 syncPos = (Vector3)RageCoopBridge.SvPosProp.GetValue(sp, null);
+                    if (syncPos.LengthSquared() > 1f && p.Position.DistanceTo(syncPos) > 1.8f)
+                    {
+                        p.PositionNoOffset = syncPos;
+                    }
+                }
+                catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.SyncAnchoredPos", ex); }
+            }
+            if (RageCoopBridge.SpHeadingProp != null)
+            {
+                try
+                {
+                    float hdg = Convert.ToSingle(RageCoopBridge.SpHeadingProp.GetValue(sp, null));
+                    p.Heading = PedLocomotionPolicy.LerpHeading(p.Heading, hdg);
+                }
+                catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.SyncAnchoredHdg", ex); }
+            }
+        }
+
+        private static Dictionary<int, SyncedPed> ReadPedsDict()
+        {
+            if (RageCoopBridge.PedsByIdField == null) return null;
+            try { return RageCoopBridge.PedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>; }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.ReadPedsDict", ex); return null; }
+        }
+
+        private static bool IsSyncedPlayer(SyncedPed sp)
+        {
+            if (RageCoopBridge.SpIsPlayerProp == null) return false;
+            try { return (bool)RageCoopBridge.SpIsPlayerProp.GetValue(sp, null); }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.IsSyncedPlayer", ex); return false; }
+        }
+
+        private static int ReadSyncHealth(SyncedPed sp, Ped p)
+        {
+            if (RageCoopBridge.SpHealthProp == null) return p.Health;
+            try { return Convert.ToInt32(RageCoopBridge.SpHealthProp.GetValue(sp, null)); }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.ReadSyncHealth", ex); return p.Health; }
+        }
+
+        private static float ReadSyncVelSq(SyncedPed sp)
+        {
+            if (RageCoopBridge.SvVelProp == null) return 0f;
+            try { return ((Vector3)RageCoopBridge.SvVelProp.GetValue(sp, null)).LengthSquared(); }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.ReadSyncVelSq", ex); return 0f; }
+        }
+
+        private void EvictOldestPartnerEntry()
+        {
+            int oldestId = 0;
+            DateTime oldestAt = DateTime.MaxValue;
+            foreach (KeyValuePair<int, PartnerTrackedNpc> kv in _partnerActive)
+            {
+                if (kv.Value.ReceivedAt < oldestAt)
+                {
+                    oldestAt = kv.Value.ReceivedAt;
+                    oldestId = kv.Key;
+                }
+            }
+            if (oldestId != 0) _partnerActive.Remove(oldestId);
+        }
+    }
+}
