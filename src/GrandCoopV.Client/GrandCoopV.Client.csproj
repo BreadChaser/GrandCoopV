@@ -15,6 +15,7 @@
   <ItemGroup>
     <Compile Include="../GrandCoopV.Protocol/*.cs" Link="Shared/Protocol/%(Filename)%(Extension)" />
     <Compile Include="../GrandCoopV.Core/*.cs" Link="Shared/Core/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../GrandCoopV.Core/Data/StoryAnimIndex.txt.gz" LogicalName="GrandCoopV.Core.StoryAnimIndex.txt.gz" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Drawing" />

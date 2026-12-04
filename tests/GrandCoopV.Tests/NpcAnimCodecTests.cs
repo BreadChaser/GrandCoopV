@@ -66,7 +66,52 @@ namespace GrandCoopV.Tests
             Assert.False(NpcAnimCatalog.TryDecode(NpcAnimCatalog.PacketDict, "B,100,99", out _));
             Assert.False(NpcAnimCatalog.TryDecode(NpcAnimCatalog.PacketDict, "V,100,0,0", out _));
             Assert.False(NpcAnimCatalog.TryDecode(NpcAnimCatalog.PacketDict, "V,100,500,-2", out _));
+            Assert.False(NpcAnimCatalog.TryDecode(NpcAnimCatalog.PacketDict, "D,100,99999,0,50", out _));
+            Assert.False(NpcAnimCatalog.TryDecode(NpcAnimCatalog.PacketDict, "D,100,-1,0,50", out _));
             Assert.False(NpcAnimCatalog.TryDecode(NpcAnimCatalog.PacketDict, "X,100,0", out _));
+        }
+
+        [Fact]
+        public void StoryAnimIndex_LoadsFullStoryCampaignAndRoundTripsStoryAnimPacket()
+        {
+            StoryAnimDictEntry[] dicts = StoryAnimIndex.Dicts;
+            Assert.True(dicts.Length >= 4000, $"Expected >=4000 Story Mode anim dicts, got {dicts.Length}");
+            Assert.True(StoryAnimIndex.MissionPriorityCount >= 700);
+            Assert.True(dicts[0].IsMissionPriority);
+
+            int pap2Idx = -1;
+            int pap2Clip = -1;
+            int pap3Idx = -1;
+            int pap3Clip = -1;
+            for (int i = 0; i < dicts.Length; i++)
+            {
+                if (dicts[i].Dict == "rcmpaparazzo_2")
+                {
+                    pap2Idx = i;
+                    pap2Clip = Array.IndexOf(dicts[i].Clips, "shag_loop_poppy");
+                }
+                else if (dicts[i].Dict == "rcmpaparazzo_3")
+                {
+                    pap3Idx = i;
+                    pap3Clip = Array.IndexOf(dicts[i].Clips, "poppy_arrest_cop");
+                }
+            }
+            Assert.True(pap2Idx >= 0 && pap2Clip >= 0, "rcmpaparazzo_2/shag_loop_poppy must be indexed");
+            Assert.True(pap3Idx >= 0 && pap3Clip >= 0, "rcmpaparazzo_3/poppy_arrest_cop must be indexed");
+
+            var story = NpcAnimState.Story(-777888, pap2Idx, pap2Clip, 64);
+            string wire = NpcAnimCatalog.EncodeRelayPayload(story);
+            Assert.True(wire.Length <= 96);
+            Assert.True(MeleeSwingMessage.TryDecode(new object[] { 1, wire, 0 }, out MeleeSwingMessage msg));
+            Assert.True(NpcAnimCatalog.TryDecode(msg.Dict, msg.Clip, out NpcAnimState decoded));
+            Assert.Equal(story, decoded);
+            Assert.Equal(64, decoded.PhasePct);
+
+            Assert.Equal(StoryAnimIndex.FlagLoop, StoryAnimIndex.SelectPlayFlags("shag_loop_poppy"));
+            Assert.Equal(StoryAnimIndex.FlagHoldLast, StoryAnimIndex.SelectPlayFlags("poppy_arrest_cop"));
+            Assert.Equal(0, StoryAnimIndex.QuantizePhase(-0.2f));
+            Assert.Equal(45, StoryAnimIndex.QuantizePhase(0.452f));
+            Assert.Equal(100, StoryAnimIndex.QuantizePhase(1.5f));
         }
 
         [Fact]

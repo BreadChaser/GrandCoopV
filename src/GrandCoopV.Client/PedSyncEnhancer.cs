@@ -844,13 +844,21 @@ namespace GrandCoopV.Client
             return sb.ToString();
         }
 
-        private void SubmitUserBugReport(string message)
+        private void SubmitUserBugReport(string tag, string message, System.Drawing.Bitmap preCaptured, string preCapturedState)
         {
-            if (!_running || !API.IsOnServer || string.IsNullOrWhiteSpace(message)) return;
-            string tag = "report_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            if (!_running || !API.IsOnServer || string.IsNullOrWhiteSpace(message))
+            {
+                if (preCaptured != null)
+                {
+                    try { preCaptured.Dispose(); } catch (Exception dEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.DisposeUnusedBugSnap", dEx); }
+                }
+                return;
+            }
             SendDiag("BUG_REPORT", "msg=" + message, 0.1);
-            CaptureAndUploadGtaWindowSnapshot(tag, message);
-            Notification.PostTicker("~g~Bug Report Sent:~w~ " + message + " (+ screenshot)", false);
+            string stateText = "user_message=" + message + "\n" + (string.IsNullOrEmpty(preCapturedState) ? BuildSyncStateSnapshotDump(tag) : preCapturedState);
+            _lastSnapshotAt = DateTime.UtcNow;
+            BugReportController.UploadPreCapturedWindow(preCaptured, tag, stateText, EVT_SNAPSHOT_CHUNK, () => _running);
+            Notification.PostTicker("~g~Bug Report Sent:~w~ " + message + " (+ F10 screenshot)", false);
         }
 
         private void CaptureAndUploadGtaWindowSnapshot(string tag, string userMessage = null)

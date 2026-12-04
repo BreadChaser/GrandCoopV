@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../GrandCoopV.Protocol/GrandCoopV.Protocol.csproj" />
+    <EmbeddedResource Include="Data/StoryAnimIndex.txt.gz" LogicalName="GrandCoopV.Core.StoryAnimIndex.txt.gz" />
   </ItemGroup>
 </Project>

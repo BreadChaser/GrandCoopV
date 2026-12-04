@@ -19,7 +19,7 @@ namespace GrandCoopV.Client
     // and sends their message + game screenshot to the server's debug-snapshots folder.
     internal sealed class BugReportController
     {
-        private enum State { Idle, Typing, WaitingClearFrame }
+        private enum State { Idle, WaitingBeforeCapture, Typing }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct SnapRect { public int Left, Top, Right, Bottom; }
@@ -40,38 +40,61 @@ namespace GrandCoopV.Client
         private static extern bool ClientToScreen(IntPtr hWnd, ref SnapPoint lpPoint);
 
         private State _state = State.Idle;
-        private string _pendingMessage = string.Empty;
-        private int _clearFramesRemaining = 0;
+        private int _preCaptureFramesRemaining = 0;
+        private Func<string, string> _pendingStateBuilder = null;
+        private Bitmap _capturedBitmap = null;
+        private string _capturedTag = string.Empty;
+        private string _capturedStateText = string.Empty;
 
         public bool IsOpen => _state != State.Idle;
 
-        public void OpenPrompt()
+        public void OpenPrompt(Func<string, string> buildStateDump, bool waitForMenuClear = false)
         {
             if (_state != State.Idle) return;
             try
             {
                 RageCoopBridge.SetTypingHotkeySuppression(true);
-                GTA.UI.Screen.ShowSubtitle("~b~Bug Report:~w~ Type what went wrong, press ~g~ENTER~w~ to send + screenshot (ESC to cancel).", 6000);
-                Function.Call(Hash.DISPLAY_ONSCREEN_KEYBOARD, 1, "FMMC_MPM_NA", "", "", "", "", "", 180);
-                _state = State.Typing;
+                if (waitForMenuClear)
+                {
+                    _pendingStateBuilder = buildStateDump;
+                    _preCaptureFramesRemaining = 2;
+                    _state = State.WaitingBeforeCapture;
+                    return;
+                }
+                CaptureNowAndOpenKeyboard(buildStateDump);
             }
             catch (Exception ex)
             {
-                _state = State.Idle;
-                RageCoopBridge.SetTypingHotkeySuppression(false);
+                Cleanup();
                 CoopLog.WarnThrottled("BugReportController.OpenPrompt", ex);
             }
+        }
+
+        private void CaptureNowAndOpenKeyboard(Func<string, string> buildStateDump)
+        {
+            DisposeCapturedBitmap();
+            _capturedTag = "report_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            _capturedBitmap = CaptureGtaWindowBitmap(out string captureNote);
+            string baseDump = buildStateDump != null ? (buildStateDump(_capturedTag) ?? string.Empty) : string.Empty;
+            _capturedStateText = baseDump + captureNote;
+
+            GTA.UI.Screen.ShowSubtitle("~b~Bug Report:~w~ Screenshot captured! Type what went wrong, press ~g~ENTER~w~ to send (ESC to cancel).", 6000);
+            Function.Call(Hash.DISPLAY_ONSCREEN_KEYBOARD, 1, "FMMC_MPM_NA", "", "", "", "", "", 180);
+            _state = State.Typing;
         }
 
         public void Cleanup()
         {
             _state = State.Idle;
-            _pendingMessage = string.Empty;
-            _clearFramesRemaining = 0;
+            _preCaptureFramesRemaining = 0;
+            _pendingStateBuilder = null;
+            _capturedTag = string.Empty;
+            _capturedStateText = string.Empty;
+            DisposeCapturedBitmap();
             RageCoopBridge.SetTypingHotkeySuppression(false);
         }
 
-        public void Tick(Action<string> onSubmit)
+        public void Tick(Action<string, string, Bitmap, string> onSubmit)
         {
             if (_state == State.Idle) return;
 
@@ -80,6 +103,24 @@ namespace GrandCoopV.Client
             if (me != null && me.Exists() && !me.IsInVehicle() && (me.IsGettingIntoVehicle || me.VehicleTryingToEnter != null))
             {
                 me.Task.ClearAll();
+            }
+
+            if (_state == State.WaitingBeforeCapture)
+            {
+                _preCaptureFramesRemaining--;
+                if (_preCaptureFramesRemaining > 0) return;
+                Func<string, string> builder = _pendingStateBuilder;
+                _pendingStateBuilder = null;
+                try
+                {
+                    CaptureNowAndOpenKeyboard(builder);
+                }
+                catch (Exception ex)
+                {
+                    Cleanup();
+                    CoopLog.WarnThrottled("BugReportController.DelayedCapture", ex);
+                }
+                return;
             }
 
             if (_state == State.Typing)
@@ -94,34 +135,42 @@ namespace GrandCoopV.Client
                     string clean = SanitizeMessage(raw);
                     if (!string.IsNullOrEmpty(clean))
                     {
-                        _pendingMessage = clean;
-                        _clearFramesRemaining = 4;
-                        _state = State.WaitingClearFrame;
+                        string tag = string.IsNullOrEmpty(_capturedTag)
+                            ? ("report_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture))
+                            : _capturedTag;
+                        Bitmap bmp = _capturedBitmap;
+                        string stateText = _capturedStateText;
+                        _capturedBitmap = null; // ownership transferred to upload callback
+                        _capturedTag = string.Empty;
+                        _capturedStateText = string.Empty;
+                        _state = State.Idle;
+                        RageCoopBridge.SetTypingHotkeySuppression(false);
+                        try
+                        {
+                            onSubmit?.Invoke(tag, clean, bmp, stateText);
+                        }
+                        catch (Exception ex)
+                        {
+                            if (bmp != null)
+                            {
+                                try { bmp.Dispose(); } catch (Exception dEx) { CoopLog.WarnThrottled("BugReportController.DisposeOnSubmitError", dEx); }
+                            }
+                            CoopLog.WarnThrottled("BugReportController.Submit", ex);
+                        }
                         return;
                     }
                 }
-                _state = State.Idle;
-                RageCoopBridge.SetTypingHotkeySuppression(false);
+                Cleanup();
                 Notification.PostTicker("~y~Bug Report:~w~ Cancelled.", false);
-                return;
             }
+        }
 
-            if (_state == State.WaitingClearFrame)
+        private void DisposeCapturedBitmap()
+        {
+            if (_capturedBitmap != null)
             {
-                _clearFramesRemaining--;
-                if (_clearFramesRemaining > 0) return;
-                string msg = _pendingMessage;
-                _pendingMessage = string.Empty;
-                _state = State.Idle;
-                RageCoopBridge.SetTypingHotkeySuppression(false);
-                try
-                {
-                    onSubmit?.Invoke(msg);
-                }
-                catch (Exception ex)
-                {
-                    CoopLog.WarnThrottled("BugReportController.Submit", ex);
-                }
+                try { _capturedBitmap.Dispose(); } catch (Exception dEx) { CoopLog.WarnThrottled("BugReportController.DisposeCaptured", dEx); }
+                _capturedBitmap = null;
             }
         }
 
@@ -140,6 +189,18 @@ namespace GrandCoopV.Client
 
         public static void CaptureAndUploadWindow(string tag, string stateText, int evtSnapshotChunk, Func<bool> isActive)
         {
+            Bitmap captured = CaptureGtaWindowBitmap(out string captureNote);
+            UploadPreCapturedWindow(captured, tag, stateText + captureNote, evtSnapshotChunk, isActive);
+        }
+
+        public static void UploadPreCapturedWindow(Bitmap captured, string tag, string stateText, int evtSnapshotChunk, Func<bool> isActive)
+        {
+            ThreadPool.QueueUserWorkItem(_ => UploadEncodedSnapshot(captured, tag, stateText, evtSnapshotChunk, isActive));
+        }
+
+        private static Bitmap CaptureGtaWindowBitmap(out string captureNote)
+        {
+            captureNote = string.Empty;
             Bitmap captured = null;
             try
             {
@@ -165,20 +226,19 @@ namespace GrandCoopV.Client
                 }
                 else
                 {
-                    stateText += "note=gtav_window_not_focused\n";
+                    captureNote = "note=gtav_window_not_focused\n";
                 }
             }
             catch (Exception ex)
             {
-                stateText += "note=capture_err_" + ex.GetType().Name + "\n";
+                captureNote = "note=capture_err_" + ex.GetType().Name + "\n";
                 if (captured != null)
                 {
                     try { captured.Dispose(); } catch (Exception dEx) { CoopLog.WarnThrottled("BugReportController.DisposeOnError", dEx); }
                     captured = null;
                 }
             }
-
-            ThreadPool.QueueUserWorkItem(_ => UploadEncodedSnapshot(captured, tag, stateText, evtSnapshotChunk, isActive));
+            return captured;
         }
 
         private static void UploadEncodedSnapshot(Bitmap captured, string tag, string stateText, int evtSnapshotChunk, Func<bool> isActive)
