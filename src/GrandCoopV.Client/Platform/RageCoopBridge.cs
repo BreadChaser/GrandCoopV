@@ -71,6 +71,7 @@ namespace GrandCoopV.Client
         private static PropertyInfo _settingsPassengerKeyProp;
         private static PropertyInfo _settingsMenuKeyProp;
         private static MethodInfo _worldThreadTrafficMethod;
+        private static FieldInfo _worldThreadTrafficEnabledField;
         private static bool _typingHotkeysSuppressed;
         private static Keys _savedPassengerKey = Keys.None;
         private static Keys _savedMenuKey = Keys.None;
@@ -144,6 +145,7 @@ namespace GrandCoopV.Client
                 if (worldThreadType != null)
                 {
                     _worldThreadTrafficMethod = worldThreadType.GetMethod("Traffic", statFlags, null, new Type[] { typeof(bool) }, null);
+                    _worldThreadTrafficEnabledField = worldThreadType.GetField("_trafficEnabled", statFlags);
                 }
 
                 Type seType = typeof(SyncedEntity);
@@ -423,6 +425,47 @@ namespace GrandCoopV.Client
                 GTA.Native.Function.Call(GTA.Native.Hash.SET_DISTANT_CARS_ENABLED, false);
                 GTA.Native.Function.Call(GTA.Native.Hash.SET_NUMBER_OF_PARKED_VEHICLES, 0);
             }
+        }
+
+        public static int ReadTrafficEnabledState()
+        {
+            if (_worldThreadTrafficEnabledField == null) return -1;
+            try
+            {
+                object val = _worldThreadTrafficEnabledField.GetValue(null);
+                if (val is bool b) return b ? 1 : 0;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.ReadTrafficEnabledState", ex); }
+            return -1;
+        }
+
+        public static void ReadEntityPoolSummary(out int pedTot, out int pedLoc, out int pedRem, out int vehTot, out int vehLoc, out int vehRem)
+        {
+            pedTot = pedLoc = pedRem = vehTot = vehLoc = vehRem = 0;
+            try
+            {
+                Dictionary<int, SyncedPed> dp = PedsByIdField?.GetValue(null) as Dictionary<int, SyncedPed>;
+                if (dp != null)
+                {
+                    foreach (SyncedPed sp in dp.Values)
+                    {
+                        if (sp == null) continue;
+                        pedTot++;
+                        if (sp.IsLocal) pedLoc++; else pedRem++;
+                    }
+                }
+                Dictionary<int, SyncedVehicle> dv = VehsByIdField?.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                if (dv != null)
+                {
+                    foreach (SyncedVehicle sv in dv.Values)
+                    {
+                        if (sv == null) continue;
+                        vehTot++;
+                        if (sv.IsLocal) vehLoc++; else vehRem++;
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.ReadEntityPoolSummary", ex); }
         }
 
         public static void SetPlayerNameTagsVisible(bool visible, ref bool savedShowNameTag)

@@ -38,12 +38,19 @@ namespace GrandCoopV.Client
             public readonly Func<int, bool> IsRemoteSyncedVehicle;
             public readonly Func<Vehicle, int> GetVehicleSyncId;
             public readonly Func<int, bool> IsManagedMissionProp;
+            public readonly bool SuppressingLocalWorld;
+            public readonly string PendingCutscene;
+            public readonly bool PendingCutsceneUsedMask;
+            public readonly string CompanionSummary;
+            public readonly Vector3 LastSeenHostPos;
 
             public Context(
                 bool isHost, bool buddyPlayingCutscene, string activeCutsceneName, string lastDialogueTag,
                 int hostMissionPropCount, int partnerMissionPropMirrorCount, bool hasHostObjBlip, Vector3 hostObjPos,
                 Func<int, Ped> getRemotePlayerPed, Func<int, bool> isRemoteSyncedVehicle,
-                Func<Vehicle, int> getVehicleSyncId, Func<int, bool> isManagedMissionProp)
+                Func<Vehicle, int> getVehicleSyncId, Func<int, bool> isManagedMissionProp,
+                bool suppressingLocalWorld = false, string pendingCutscene = "", bool pendingCutsceneUsedMask = false,
+                string companionSummary = "", Vector3 lastSeenHostPos = default)
             {
                 IsHost = isHost;
                 BuddyPlayingCutscene = buddyPlayingCutscene;
@@ -57,6 +64,11 @@ namespace GrandCoopV.Client
                 IsRemoteSyncedVehicle = isRemoteSyncedVehicle;
                 GetVehicleSyncId = getVehicleSyncId;
                 IsManagedMissionProp = isManagedMissionProp;
+                SuppressingLocalWorld = suppressingLocalWorld;
+                PendingCutscene = pendingCutscene ?? string.Empty;
+                PendingCutsceneUsedMask = pendingCutsceneUsedMask;
+                CompanionSummary = companionSummary ?? string.Empty;
+                LastSeenHostPos = lastSeenHostPos;
             }
         }
 
@@ -99,6 +111,7 @@ namespace GrandCoopV.Client
                 AppendSelfAndPeerDetails(full, me, peerPed);
                 AppendCompanionOutfits(full, me, peerPed);
                 AppendFxCamEnvAndBlips(full, me);
+                AppendSyncState(full, me, peerPed, in ctx);
                 AppendDetailedVehicles(full, me, in ctx);
                 AppendDetailedPeds(full, me, in ctx);
                 AppendDetailedProps(full, me, in ctx);
@@ -484,13 +497,14 @@ namespace GrandCoopV.Client
                 int occCount = 0;
                 Ped[] occ = v.Occupants;
                 if (occ != null) occCount = occ.Length;
+                int drvVis = drvMod == 0 ? -1 : ((drv != null && drv.Exists() && drv.IsVisible && Function.Call<int>(Hash.GET_ENTITY_ALPHA, drv.Handle) >= 200) ? 1 : 0);
 
                 sb.AppendFormat(CultureInfo.InvariantCulture,
-                    "|{0:X}:{1}:{2}:{3}:{4:F1},{5:F1},{6:F1}:v{7:F1},{8:F1},{9:F1}:s{10:F1}:z{11:F1}:hp{12}/{13:F0}/{14:F0}:c{15},{16}:l{17}:lk{18}:sr{19}:dm{20:X},{21:X},{22:X}:d{23:X}:occ{24}",
+                    "|{0:X}:{1}:{2}:{3}:{4:F1},{5:F1},{6:F1}:v{7:F1},{8:F1},{9:F1}:s{10:F1}:z{11:F1}:hp{12}/{13:F0}/{14:F0}:c{15},{16}:l{17}:lk{18}:sr{19}:dm{20:X},{21:X},{22:X}:d{23:X}:occ{24}:dv{25}",
                     v.Model.Hash, rem ? 1 : 0, mis ? 1 : 0, sid,
                     p.X, p.Y, p.Z, vel.X, vel.Y, vel.Z, vel.Length(), hAbv,
                     v.Health, v.BodyHealth, v.EngineHealth, c1, c2, liv, lockSt, siren ? 1 : 0,
-                    doorMask, winMask, tyreMask, drvMod, occCount);
+                    doorMask, winMask, tyreMask, drvMod, occCount, drvVis);
             }
         }
 
@@ -600,6 +614,83 @@ namespace GrandCoopV.Client
                     h, pr.Model.Hash, mis ? 1 : 0, mir ? 1 : 0,
                     pos.X, pos.Y, pos.Z, rot.X, rot.Y, rot.Z, vel.X, vel.Y, vel.Z,
                     pr.IsPositionFrozen ? 1 : 0, attMod, pr.Health);
+            }
+        }
+
+        private static void AppendSyncState(StringBuilder sb, Ped me, Ped peer, in Context ctx)
+        {
+            RageCoopBridge.ReadEntityPoolSummary(out int pedTot, out int pedLoc, out int pedRem, out int vehTot, out int vehLoc, out int vehRem);
+            int rcTraf = RageCoopBridge.ReadTrafficEnabledState();
+            float hDist = (!ctx.IsHost && ctx.LastSeenHostPos.LengthSquared() > 1f)
+                ? me.Position.DistanceTo(ctx.LastSeenHostPos)
+                : 0f;
+
+            int drvMiss = 0;
+            int drvInvis = 0;
+            Vehicle[] vehs = World.GetNearbyVehicles(me.Position, 130f);
+            if (vehs != null)
+            {
+                for (int i = 0; i < vehs.Length; i++)
+                {
+                    Vehicle v = vehs[i];
+                    if (v == null || !v.Exists()) continue;
+                    Ped drv = v.Driver;
+                    if (drv != null && drv.Exists())
+                    {
+                        if (!drv.IsVisible || Function.Call<int>(Hash.GET_ENTITY_ALPHA, drv.Handle) < 200)
+                            drvInvis++;
+                    }
+                    else if (v.Velocity.LengthSquared() > 12.25f) // > 3.5 m/s moving with no driver
+                    {
+                        drvMiss++;
+                    }
+                }
+            }
+
+            string vehMods = string.Empty;
+            if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
+            {
+                vehMods = ReadVehicleModsSignature(me.CurrentVehicle.Handle);
+            }
+            string sOvl = ReadHeadOverlaySummary(me.Handle);
+            string pOvl = (peer != null && peer.Exists()) ? ReadHeadOverlaySummary(peer.Handle) : string.Empty;
+
+            sb.AppendFormat(CultureInfo.InvariantCulture,
+                "\nSYNC_STATE|cwSup={0}|rcTraf={1}|hDist={2:F0}|pedPool={3}/{4}/{5}|vehPool={6}/{7}/{8}|cp={9}|csPend={10}|csMask={11}|drvMiss={12}|drvInvis={13}|vehMods={14}|ovl={15}:{16}",
+                ctx.SuppressingLocalWorld ? 1 : 0, rcTraf, hDist,
+                pedTot, pedLoc, pedRem, vehTot, vehLoc, vehRem,
+                ctx.CompanionSummary, ctx.PendingCutscene, ctx.PendingCutsceneUsedMask ? 1 : 0,
+                drvMiss, drvInvis, vehMods, sOvl, pOvl);
+        }
+
+        private static string ReadHeadOverlaySummary(int pedHandle)
+        {
+            return string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3}",
+                Function.Call<int>(Hash.GET_PED_HEAD_OVERLAY, pedHandle, 1),
+                Function.Call<int>(Hash.GET_PED_HEAD_OVERLAY, pedHandle, 2),
+                Function.Call<int>(Hash.GET_PED_HEAD_OVERLAY, pedHandle, 4),
+                Function.Call<int>(Hash.GET_PED_HEAD_OVERLAY, pedHandle, 8));
+        }
+
+        private static string ReadVehicleModsSignature(int vehHandle)
+        {
+            var c1 = new OutputArgument();
+            var c2 = new OutputArgument();
+            Function.Call(Hash.GET_VEHICLE_COLOURS, vehHandle, c1, c2);
+            var pearl = new OutputArgument();
+            var wheelCol = new OutputArgument();
+            Function.Call(Hash.GET_VEHICLE_EXTRA_COLOURS, vehHandle, pearl, wheelCol);
+            int tint = Function.Call<int>(Hash.GET_VEHICLE_WINDOW_TINT, vehHandle);
+            int liv = Function.Call<int>(Hash.GET_VEHICLE_LIVERY, vehHandle);
+            unchecked
+            {
+                int mHash = 17;
+                for (int slot = 0; slot < 25; slot++)
+                {
+                    mHash = mHash * 31 + Function.Call<int>(Hash.GET_VEHICLE_MOD, vehHandle, slot);
+                }
+                return string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3},t{4},l{5},m{6:X}",
+                    c1.GetResult<int>(), c2.GetResult<int>(), pearl.GetResult<int>(), wheelCol.GetResult<int>(), tint, liv, mHash);
             }
         }
 
