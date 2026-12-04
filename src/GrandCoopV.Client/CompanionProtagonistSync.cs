@@ -95,7 +95,9 @@ namespace GrandCoopV.Client
             {
                 Vector3 origin = me.Position;
                 int mySlot = CompanionProtagonistCore.ModelHashToSlot(me.Model.Hash);
-                Ped[] peds = World.GetNearbyPeds(origin, CompanionProtagonistCore.ScanRadius);
+                // Scan all loaded peds (bounded by ScanRadius=800m) so convoy companions driving >220m behind Host
+                // (e.g. car_steal_3) stay mirrored in their vehicles instead of being deleted right beside Partner.
+                Ped[] peds = World.GetAllPeds();
                 if (peds != null)
                 {
                     for (int i = 0; i < peds.Length; i++)
@@ -107,6 +109,7 @@ namespace GrandCoopV.Client
                         if (slot < 0 || slot == mySlot) continue;
                         if (!p.IsVisible) continue;
                         float d = origin.DistanceTo(p.Position);
+                        if (d > CompanionProtagonistCore.ScanRadius) continue;
                         if (d < foundDist[slot])
                         {
                             foundDist[slot] = d;
@@ -351,12 +354,26 @@ namespace GrandCoopV.Client
                 }
             }
 
-            if (s.VehSyncId != 0 && resolveSyncedVehicleById != null)
+            var targetPos = new Vector3(s.X, s.Y, s.Z);
+
+            if (s.SeatIndex >= -1)
             {
-                Vehicle v = resolveSyncedVehicleById(s.VehSyncId);
+                Vehicle v = (s.VehSyncId != 0 && resolveSyncedVehicleById != null)
+                    ? resolveSyncedVehicleById(s.VehSyncId)
+                    : null;
+                if (v == null || !v.Exists())
+                {
+                    v = FindNearbyVehicleForCompanion(targetPos, (VehicleSeat)s.SeatIndex, me, isRemotePlayerHandle);
+                }
                 if (v != null && v.Exists())
                 {
                     SeatMirrorInVehicle(p, v, (VehicleSeat)s.SeatIndex, me, isRemotePlayerHandle);
+                    return;
+                }
+                // Keep the companion seated if their current vehicle is still right at the Host target during a brief sync gap.
+                if (p.IsInVehicle() && p.CurrentVehicle != null && p.CurrentVehicle.Exists() &&
+                    p.CurrentVehicle.Position.DistanceTo(targetPos) <= 10.0f)
+                {
                     return;
                 }
             }
@@ -366,7 +383,6 @@ namespace GrandCoopV.Client
                 p.Task.ClearAllImmediately();
             }
 
-            var targetPos = new Vector3(s.X, s.Y, s.Z);
             float dist = p.Position.DistanceTo(targetPos);
             if (dist > 7.5f)
             {
@@ -410,6 +426,36 @@ namespace GrandCoopV.Client
 
             if (p.IsInVehicle(v) && p.SeatIndex == seatToUse) return;
             Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, v.Handle, (int)seatToUse);
+            Function.Call(Hash.RESET_ENTITY_ALPHA, p.Handle);
+            Function.Call(Hash.SET_ENTITY_VISIBLE, p.Handle, true, false);
+            p.IsVisible = true;
+        }
+
+        private static Vehicle FindNearbyVehicleForCompanion(
+            Vector3 targetPos,
+            VehicleSeat desiredSeat,
+            Ped me,
+            Func<int, bool> isRemotePlayerHandle)
+        {
+            Vehicle[] nearby = World.GetNearbyVehicles(targetPos, 5.5f);
+            if (nearby == null || nearby.Length == 0) return null;
+            Vehicle best = null;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < nearby.Length; i++)
+            {
+                Vehicle v = nearby[i];
+                if (v == null || !v.Exists()) continue;
+                if (IsSeatOccupiedByPlayer(v, desiredSeat, me, isRemotePlayerHandle) &&
+                    FindFreeSeatAvoidPlayers(v, me, isRemotePlayerHandle) == VehicleSeat.None)
+                    continue;
+                float d = v.Position.DistanceTo(targetPos);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = v;
+                }
+            }
+            return best;
         }
 
         private static bool IsSeatOccupiedByPlayer(Vehicle v, VehicleSeat seat, Ped me, Func<int, bool> isRemotePlayerHandle)

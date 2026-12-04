@@ -102,6 +102,7 @@ namespace GrandCoopV.Tests
         {
             Assert.True(MissionPropSyncCore.ScanRadius >= 450f);
             Assert.True(MissionPropSyncCore.MirrorLodDistance >= 2500);
+            Assert.True(CompanionProtagonistCore.ScanRadius >= 800f);
         }
     }
 }

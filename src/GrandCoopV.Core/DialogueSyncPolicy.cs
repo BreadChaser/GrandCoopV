@@ -139,11 +139,12 @@ namespace GrandCoopV.Core
             return prevHostSection >= 0 && curHostSection > prevHostSection + 1 && curHostSection <= 30;
         }
 
-        // If a playback-list cutscene request hasn't loaded within 2.2s, fall back to plain REQUEST_CUTSCENE
-        // so Partners never miss a Story Mode cutscene when a section mask fails to stream.
+        // Wait up to 5.5s before falling back to plain REQUEST_CUTSCENE so distant Partners streaming
+        // multi-branch concat cutscenes (e.g. car_1_int_concat|s=13) load the Host's exact POV branch
+        // instead of aborting early into section 0.
         public static bool ShouldFallbackToPlainCutsceneRequest(bool usedPlaybackMask, double elapsedSeconds)
         {
-            return usedPlaybackMask && elapsedSeconds >= 2.2;
+            return usedPlaybackMask && elapsedSeconds >= 5.5;
         }
     }
 }

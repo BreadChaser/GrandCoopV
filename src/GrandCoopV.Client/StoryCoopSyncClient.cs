@@ -196,6 +196,7 @@ namespace GrandCoopV.Client
         private DateTime _buddySpawnProtectUntil = DateTime.MinValue;
         private Vector3 _lastSeenHostPos = Vector3.Zero;
         private bool _suppressingLocalWorld = false;
+        private bool _cleanWorldInitialized = false;
 
         public override void OnStart()
         {
@@ -582,6 +583,7 @@ namespace GrandCoopV.Client
             _partnerSession.ExitPartnerSession(skipRestore: false);
 
             // Restore normal GTA V spawn budgets, police dispatch & death/arrest handling (Buddy -> Host swap or initial Host)
+            _cleanWorldInitialized = false;
             RageCoopBridge.SetDisableTraffic(false);
             Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
             Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
@@ -672,6 +674,7 @@ namespace GrandCoopV.Client
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: !_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied);
             _companions.Clear();
             _cleanWorldEnabled = true;
+            _cleanWorldInitialized = false;
 
             // CRITICAL FIX: Override RAGECOOP's 30/2=15 ped and 20/2=10 vehicle caps on Buddy!
             string limRes = BoostRageCoopEntityLimits(240, 120, roleChanged);
