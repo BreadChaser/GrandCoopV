@@ -170,6 +170,7 @@ namespace GrandCoopV.Client
             _meleeSync.Clear();
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: true);
             _companions.Clear();
+            _vehCosmetics.Clear();
             _missionProps?.Clear();
             _explosions?.Clear();
         }
@@ -238,6 +239,7 @@ namespace GrandCoopV.Client
 
             ulong ticked = GetRageCoopTicked();
             DateTime now = DateTime.UtcNow;
+            if (meValid) _vehCosmetics.TickLocal(me, now, RageCoopBridge.LookupSyncedVehicle, p => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, p, 0));
 
             List<SyncedVehicle> snapshot;
             try { snapshot = new List<SyncedVehicle>(dv.Values); }
@@ -341,7 +343,7 @@ namespace GrandCoopV.Client
                 bool strayNonHostVeh = GrandCoopV.Core.DuplicateVehiclePolicy.ShouldPartnerDropStrayLocalVehicle(
                     new GrandCoopV.Core.PartnerLocalVehicleCheck
                     {
-                        CleanWorldEnabled = _cleanWorldEnabled,
+                        CleanWorldEnabled = _suppressingLocalWorld,
                         PartnerPlayingCutscene = _buddyPlayingCutscene,
                         PartnerInsideVehicle = buddyInThisVeh,
                         IsWingmanVehicle = isWingmanVeh,
@@ -427,6 +429,7 @@ namespace GrandCoopV.Client
 
             ApplyRemoteVehicleAntiFlyingGuard(sv, v, localPlayerInside);
             ApplyRemoteVehicleLightDebounce(sv, v, now);
+            _vehCosmetics.ApplyIfCached(sv.ID, v, now);
         }
 
         private void ApplyRemoteVehicleFalseFireGuard(Vehicle v, bool localPlayerInside)
