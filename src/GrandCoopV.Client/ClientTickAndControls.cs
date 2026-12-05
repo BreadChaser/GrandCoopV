@@ -444,6 +444,7 @@ namespace GrandCoopV.Client
             Vehicle buddyVeh = null;
             string targetName = "buddy";
             bool found = false;
+            bool targetingHost = false;
 
             try
             {
@@ -469,6 +470,7 @@ namespace GrandCoopV.Client
 
                     if (chosen != null)
                     {
+                        targetingHost = chosen.ID == _currentHostPlayerId;
                         if (!string.IsNullOrEmpty(chosen.Username)) targetName = chosen.Username;
                         Ped b = GetRemotePlayerPed(chosen.ID);
                         if (b != null && b.Exists())
@@ -511,6 +513,7 @@ namespace GrandCoopV.Client
                 }
             }
 
+            if (targetingHost && TryRequestWingmanRegroup(buddyVeh, buddyVeh == null && HostRecentlyNeededWingman)) return;
             _worldState.EnsurePartnerInteriorLoaded(dest, me, GetHostRemotePed());
             Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
             if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())

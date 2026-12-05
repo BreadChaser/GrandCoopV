@@ -295,7 +295,7 @@ namespace GrandCoopV.Client
 
             RemoteVehicleCollisionShield.Apply(
                 remoteVehs, _isHost, myCurVeh, myCurVehHandle, myLastVeh, myLastVehHandle,
-                IsRemoteSyncedVehicle, GetVehicleNoColRadius);
+                IsRemoteSyncedVehicle, GetVehicleNoColRadius, _playTogether.Wingman.ProtectsHandle);
 
             if (_vehLightTracks.Count > 120)
             {
@@ -417,7 +417,7 @@ namespace GrandCoopV.Client
             bool raceRide = _playTogether.ProtectVehicle(v, sv.ID);
             bool remotePlayerInside = remotePlayerHandles != null && DoesVehicleContainRemotePlayer(v, remotePlayerHandles);
 
-            if (!_isHost || remotePlayerInside || _activeWingmanSyncIds.Contains(sv.ID))
+            if (!_isHost || remotePlayerInside || _playTogether.Wingman.Protects(0, sv.ID))
             {
                 try
                 {
@@ -435,7 +435,7 @@ namespace GrandCoopV.Client
             if (ticked > 120UL && sv.LastSynced > 0UL && sv.LastSyncedStopWatch != null)
             {
                 long elapsedMs = sv.LastSyncedStopWatch.ElapsedMilliseconds;
-                bool keepAlive = raceRide || localPlayerInside || remotePlayerInside || _activeWingmanSyncIds.Contains(sv.ID) ||
+                bool keepAlive = raceRide || localPlayerInside || remotePlayerInside || _playTogether.Wingman.Protects(0, sv.ID) ||
                                  (meValid && v.Position.DistanceTo(myPos) < 95f && elapsedMs < 6000L);
                 if (keepAlive && elapsedMs < 8000L && ticked > sv.LastSynced && (ticked - sv.LastSynced) > 120UL)
                 {

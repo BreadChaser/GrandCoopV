@@ -16,6 +16,11 @@ namespace GrandCoopV.Client
         private readonly PlayTogetherRaceRuntime _race;
         private readonly PlayTogetherObjectives _objectives;
         private readonly PlayTogetherMissionObserver _observer;
+        private readonly PlayTogetherMissionRuntime _mission;
+        private readonly Dictionary<(int, PlayTogetherOp), int> _missionReceived = new Dictionary<(int, PlayTogetherOp), int>();
+        private readonly Dictionary<PlayTogetherOp, int> _missionSent = new Dictionary<PlayTogetherOp, int>();
+        internal WingmanVehicleRuntime Wingman { get; } = new WingmanVehicleRuntime();
+        internal RaceVehicleSync VehicleSync { get; }
         private readonly Dictionary<(int, PlayTogetherOp), int> _received = new Dictionary<(int, PlayTogetherOp), int>();
         private readonly Dictionary<PlayTogetherOp, int> _sent = new Dictionary<PlayTogetherOp, int>();
         private readonly Dictionary<PlayTogetherOp, PlayTogetherMessage> _early = new Dictionary<PlayTogetherOp, PlayTogetherMessage>();
@@ -42,8 +47,10 @@ namespace GrandCoopV.Client
         private MissionParticipationMode _mode = MissionParticipationMode.Classic;
 
         public PlayTogetherController(Action resetClassic, Action clearLegacyRole, Func<int, Ped> resolvePeer,
-            RaceVehicleSync sync)
+            RaceVehicleSync sync, Func<int, bool> remotePed)
         {
+            VehicleSync = sync;
+            _mission = new PlayTogetherMissionRuntime(resolvePeer, remotePed, SendMission);
             _resetClassic = resetClassic;
             _clearLegacyRole = clearLegacyRole;
             _observer = new PlayTogetherMissionObserver(resolvePeer);
@@ -56,6 +63,8 @@ namespace GrandCoopV.Client
 
         public bool ClassicEnabled => PlayTogetherSessionPolicy.ShouldRunClassic(_session.Epoch != 0,
             _legacy, _host, _mode, _settings.Preferred);
+        public bool AutoWingmanEnabled => _mode == MissionParticipationMode.PlayTogether && !_race.ActiveRace;
+        public (Vehicle Host, Vehicle Rival) AuthoredRaceRides => _race.AuthoredRides;
         public bool SuppressRegroup => !_host && _race.Independent;
         public bool OwnsRaceHud => _race.OwnsRaceHud;
         public string ModeLabel
@@ -75,6 +84,7 @@ namespace GrandCoopV.Client
         {
             if (!PlayTogetherSessionPolicy.RoleIdentityChanged(_host, _hostId, isHost, host)) return;
             _resetClassic();
+            ResetMission();
             ClearAttempt(false);
             _session = default;
             _attemptNumber = _opening = 0;
@@ -121,14 +131,18 @@ namespace GrandCoopV.Client
                 if (_host) EndAttempt(AttemptCause.Stale, now);
                 ClearAttempt(false, retainAttempt: true, retainResult: false);
             }
-            if (_host) TickHost(now, blocked);
+            if (_host)
+            {
+                _mission.TickHost(Game.Player.Character, now, blocked, _race.ActiveRace);
+                TickHost(now, blocked);
+            }
             else
             {
                 _race.TickPartner(now, blocked);
                 _race.RecoverRoute(now, Recover);
                 _objectives.TickPartner(now, blocked);
             }
-            if (hud && !blocked) Draw(now);
+            if (hud && !blocked && !_mission.Draw(now, _hostId)) Draw(now);
         }
 
         private void ApplyPreference(long now)
@@ -148,6 +162,7 @@ namespace GrandCoopV.Client
             if (msg.Scope.Epoch < _epochHighWater ||
                 (_session.Epoch == 0 && msg.Scope.Epoch == _epochHighWater) ||
                 !PlayTogetherSessionPolicy.IsNewSession(_session, msg.Scope)) return;
+            ResetMission();
             ClearAttempt(false);
             _attemptNumber = _opening = 0;
             _session = msg.Scope;
@@ -187,6 +202,15 @@ namespace GrandCoopV.Client
             bool fromPartner = PlayTogetherSessionPolicy.PartnerOperation(msg.Op);
             if (fromPartner ? !_host || msg.Sender == _hostId : msg.Sender != _hostId) return;
 
+            if (msg.Op == PlayTogetherOp.Recap || msg.Op == PlayTogetherOp.PartnerDowned)
+            {
+                var key = (msg.Sender, msg.Op);
+                if (_missionReceived.TryGetValue(key, out int previous) && msg.Sequence <= previous) return;
+                _missionReceived[key] = msg.Sequence;
+                _mission.Receive(msg, now);
+                return;
+            }
+
             if (msg.Op == PlayTogetherOp.Attempt)
             {
                 AcceptAttempt(msg, now);
@@ -203,6 +227,7 @@ namespace GrandCoopV.Client
                 _attempt.Attempt.Phase == RacePhase.Closed && _attempt.Attempt.Cause == AttemptCause.Finish) && IsNew(msg))
             {
                 _race.Receive(msg, now, _host);
+                if (_host) _mission.RaceFinished(Game.Player.Character, msg, now);
                 return;
             }
             if (_closedLocally || !IsNew(msg)) return;
@@ -254,6 +279,19 @@ namespace GrandCoopV.Client
 
         private bool Send(PlayTogetherOp op, int[][] rows) => SendScoped(op, rows,
             op == PlayTogetherOp.SetMode ? 0 : _attemptNumber);
+
+        public void ReportDowned()
+        {
+            if (!_host && _mode == MissionParticipationMode.PlayTogether) _mission.ReportDowned();
+        }
+
+        private bool SendMission(PlayTogetherOp op, int[][] rows, int attempt)
+        {
+            int sequence = _missionSent.TryGetValue(op, out int previous) ? previous + 1 : 1;
+            if (!PlayTogetherClientRelay.Send(op, new PlayTogetherScope(_session.Epoch, _session.Revision, attempt), sequence, rows)) return false;
+            _missionSent[op] = sequence;
+            return true;
+        }
 
         private bool SendScoped(PlayTogetherOp op, int[][] rows, int attempt)
         {
@@ -351,8 +389,10 @@ namespace GrandCoopV.Client
         }
 
         public bool TryRaceRide(bool blocked) => !_host && _race.TryRaceRide(blocked);
-        public bool ProtectVehicle(Vehicle vehicle, int id = 0) => _race.ProtectVehicle(vehicle, id);
-        public bool ProtectHandle(int handle) => _race.ProtectHandle(handle);
+        public bool ProtectVehicle(Vehicle vehicle, int id = 0) =>
+            _race.ProtectVehicle(vehicle, id) || Wingman.Protects(vehicle?.Handle ?? 0, id) ||
+            _mission.ProtectVehicle(vehicle?.Handle ?? 0);
+        public bool ProtectHandle(int handle) => Wingman.Protects(handle, 0) || _race.ProtectHandle(handle) || _mission.ProtectVehicle(handle);
         public void ApplyVehicleShield() => _race.ApplyVehicleShield(_host, _hostId);
 
         private void ClearAttempt(bool relinquish, bool retainAttempt = false, bool resetObserver = true, bool retainResult = true)
@@ -397,9 +437,18 @@ namespace GrandCoopV.Client
             Disconnect();
         }
 
+        private void ResetMission()
+        {
+            Wingman.Reset();
+            _mission.Reset();
+            _missionReceived.Clear();
+            _missionSent.Clear();
+        }
+
         private void Disconnect()
         {
             _relay.Reset(_stopped);
+            ResetMission();
             ClearAttempt(true);
             _resetClassic();
             _session = default;

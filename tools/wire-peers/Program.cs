@@ -44,6 +44,9 @@ namespace GrandCoopV.WireTest
         public int ReceivedVehSyncs { get; private set; }
         public int LastOtherVehicleId { get; private set; }
         public Vec3 LastOtherVehiclePos { get; private set; }
+        public Vec3 LastOtherVehicleVelocity { get; private set; }
+        public int LastOtherPlayerVehicleId { get; private set; }
+        public int LastOtherPlayerSeat { get; private set; }
         public int LastHostHpPct { get; private set; } = -1;
         public Action<byte, byte[]> OnRawDataPacket { get; set; }
 
@@ -415,6 +418,8 @@ namespace GrandCoopV.WireTest
                         _ = m.ReadInt32(); // Health
                         byte speed = m.ReadByte();
                         Vec3 pos;
+                        int vehicleId = 0;
+                        int seat = 0;
                         bool hasHeading = false;
                         float heading = 0f;
                         if ((flags & 0x10) != 0) // IsRagdoll
@@ -425,8 +430,8 @@ namespace GrandCoopV.WireTest
                         {
                             if (speed >= 4)
                             {
-                                _ = m.ReadInt32(); // vehId
-                                _ = m.ReadByte();  // seat
+                                vehicleId = m.ReadInt32();
+                                seat = m.ReadByte() - 3;
                             }
                             pos = new Vec3(m.ReadFloat(), m.ReadFloat(), m.ReadFloat());
                             if (m.PositionInBytes + 28 <= m.LengthBytes)
@@ -440,6 +445,8 @@ namespace GrandCoopV.WireTest
                         if (id == ownerId && id != PedId && (Math.Abs(pos.X) + Math.Abs(pos.Y) > 1f))
                         {
                             LastOtherPlayerPos = pos;
+                            LastOtherPlayerSeat = seat;
+                            LastOtherPlayerVehicleId = vehicleId;
                             HasOtherPlayerPos = true;
                             if (hasHeading)
                             {
@@ -457,16 +464,19 @@ namespace GrandCoopV.WireTest
                             Buffer.BlockCopy(m.Data, 1, rawCopy, 0, rawCopy.Length);
                             OnRawDataPacket(pt, rawCopy);
                         }
-                        if (m.LengthBytes >= 23)
+                        if (m.LengthBytes >= 51)
                         {
                             int vehId = m.ReadInt32();
                             int ownerId = m.ReadInt32();
                             _ = m.ReadUInt16(); // flags
                             Vec3 vpos = new Vec3(m.ReadFloat(), m.ReadFloat(), m.ReadFloat());
+                            for (int field = 0; field < 4; field++) _ = m.ReadFloat(); // quaternion
+                            Vec3 velocity = new Vec3(m.ReadFloat(), m.ReadFloat(), m.ReadFloat());
                             if (ownerId != PedId && vehId != 0 && (Math.Abs(vpos.X) + Math.Abs(vpos.Y) > 1f))
                             {
-                                LastOtherVehicleId = vehId;
                                 LastOtherVehiclePos = vpos;
+                                LastOtherVehicleVelocity = velocity;
+                                LastOtherVehicleId = vehId;
                             }
                         }
                     }

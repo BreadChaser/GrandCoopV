@@ -13,13 +13,18 @@ namespace GrandCoopV.Client
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
         public static long Now => Clock.ElapsedMilliseconds + 1;
 
-        public static bool Blocked(bool ui)
+        public static bool Blocked(bool ui, bool wingmanFade = false)
         {
-            return ui || Game.IsPaused || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
-                Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) || Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) ||
-                Function.Call<bool>(Hash.IS_SCREEN_FADING_OUT) || Function.Call<bool>(Hash.IS_SCREEN_FADING_IN) ||
-                Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS) ||
-                !Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle);
+            return ui || Game.IsPaused || TransitionBlocked(wingmanFade) ||
+                !wingmanFade && !Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle);
+        }
+
+        public static bool TransitionBlocked(bool wingmanFade = false)
+        {
+            return Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) ||
+                Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS) || !wingmanFade &&
+                (Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) || Function.Call<bool>(Hash.IS_SCREEN_FADING_OUT) ||
+                 Function.Call<bool>(Hash.IS_SCREEN_FADING_IN));
         }
 
         public static void Grid(Vec3F position, int slot, bool vehicle)

@@ -535,7 +535,7 @@ namespace GrandCoopV.Client
                 case "SEAT_IN_HOST_VEH":
                     HandleSeatInHostVehCmd(args);
                     return;
-                case "WINGMAN_READY":
+                case WingmanReadyMessage.Command:
                     HandleWingmanReadyCmd(args);
                     return;
                 case "TAKE_DRIVER_SEAT":
@@ -622,20 +622,14 @@ namespace GrandCoopV.Client
             SafeArgs.TryGetInt(args, 6, out int targetPlayerId);
             if (syncId != 0) _hostOriginatedVehIds.Add(syncId);
             if (targetPlayerId != 0 && targetPlayerId != API.LocalPlayerID) return;
-            HandleBuddySeatInHostVeh(syncId, seatIdx, new Vector3(wx, wy, wz));
+            HandleBuddySeatInHostVeh(syncId, seatIdx);
         }
 
         private void HandleWingmanReadyCmd(object[] args)
         {
-            if (_isHost) return;
-            if (!SafeArgs.TryGetInt(args, 1, out int syncId)) return;
-            if (!SafeArgs.TryGetFloat(args, 2, out float wx)) return;
-            if (!SafeArgs.TryGetFloat(args, 3, out float wy)) return;
-            if (!SafeArgs.TryGetFloat(args, 4, out float wz)) return;
-            SafeArgs.TryGetInt(args, 5, out int targetPlayerId);
-            if (syncId != 0) _hostOriginatedVehIds.Add(syncId);
-            if (targetPlayerId != 0 && targetPlayerId != API.LocalPlayerID) return;
-            HandleBuddyWingmanReady(syncId, new Vector3(wx, wy, wz));
+            if (_isHost || !WingmanReadyMessage.TryDecode(args, out var ready)) return;
+            _hostOriginatedVehIds.Add(ready.SyncId);
+            if (ready.Player == 0 || ready.Player == API.LocalPlayerID) HandleBuddyWingmanReady(ready);
         }
 
         private void HandleHostControlRegroupCmd(Ped me, object[] args)

@@ -95,6 +95,14 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `tools/wire-peers/` | Real-protocol RAGECOOP-V test harness (`suite`, `standby-host`, `choreo`, `physics-fight`, `record`, `replay`, `race-sim`) |
 | `tests/GrandCoopV.Tests/` | Unit tests, per-role client→server command contract tests, `CharacterProfileRouter` tests, and 4-client server integration harness |
 
+## Play Together mission participation
+
+`WingmanVehicleRuntime` handles exact vehicle ownership, model requests and handoff. F7 regroup, respawn and F8 use the same Host request. Play Together automatically assigns a match when the Host has a full mission vehicle and a Partner needs a ride or falls far behind. `WingmanVelocityMatchPolicy` sets the formation offset and speed cap. `PlayTogetherVehiclePlacement` checks the surface, copies performance mods and starts the ride with the Host's heading and motion. The Host publishes its exact sync ID and launch state in `WingmanReadyMessage`. `HostStateMessage` carries an optional full-seat hint for regroup before the Host's vehicle streams. `WingmanPartnerTransit` brings a distant Partner within RageCoop's vehicle streaming radius under a local fade and returns them to their previous position if the ride times out. The two clients apply the three-second collision shield against the Host's vehicle and nearby mission vehicles. Ranked race grids continue to manage their own assigned vehicles.
+
+`PlayTogetherMissionRuntime` tracks the Story mission independently of the authored race and objective profiles. `PlayTogetherEnemyCloner` uses active Host-owned mission enemies as sources. The Core budget caps an encounter at eight extra peds and two vehicles and checks GTA pool headroom before spawning. At least one source must be in combat with the squad. Mounted clones use the source model and hostile seat assignments that fit the remaining ped budget. `PlayTogetherCombatStats` records observed kills and vehicle destructions in `PlayTogetherMissionStats`. Ambiguous or environmental kills contribute to the squad total.
+
+`PlayTogetherRecapCodec` carries the Host's mission tally across the existing Play Together event, including missions with no authored profile. The server stamps recaps and Partner downed events and rejects duplicate sequences. Race placement and cash in a recap must match the verified server result. `PlayTogetherRecapHud` renders the tally to both roles when gameplay is visible.
+
 ## Play Together captures and wire playback
 
 The Host selects Mission Participation in F7 Settings. Classic is the default. Off releases Classic and Play Together resources, and a capable Partner displays the negotiated choice as read-only. On a legacy server, the Host can use Classic or switch Classic Off locally.

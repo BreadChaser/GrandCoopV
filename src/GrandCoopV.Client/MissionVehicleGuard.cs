@@ -162,7 +162,7 @@ namespace GrandCoopV.Client
             HashSet<int> remotePlayerHandles, List<Vector3> remotePlayerPositions, bool postCutsceneWindow)
         {
             if (_playTogether.ProtectVehicle(rv, sv.ID)) return;
-            bool isWingman = _activeWingmanSyncIds.Contains(sv.ID);
+            bool isWingman = _playTogether.Wingman.Protects(0, sv.ID);
             if (postCutsceneWindow && !isWingman && _hostCutsceneSpawnedRemoteVehIds.Contains(sv.ID))
             {
                 int killedModel = rv.Model.Hash;

@@ -202,7 +202,7 @@ namespace GrandCoopV.Client
 
             _playTogether = new PlayTogetherController(_missionDirector.ResetAndCleanup,
                 () => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, PartnerMissionCatalog.EncodeRolePacket(""), 0),
-                GetRemotePlayerPed, new RaceVehicleSync(ForceSendVehicleFullSyncNow));
+                GetRemotePlayerPed, new RaceVehicleSync(ForceSendVehicleFullSyncNow), IsRemoteSyncedPed);
             API.RegisterCustomEventHandler(CoopEvents.PlayTogether, _playTogether.OnReceived);
             API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
             CoopSessionBus.RoleSession = _roleSession;
@@ -605,6 +605,7 @@ namespace GrandCoopV.Client
             }
             _partnerDialogue.Clear();
             _pendingCutscene = "";
+            _lastHostFullRideAt = DateTime.MinValue;
             _buddyWaitWingmanSyncId = 0;
             _buddyRegroupAt = DateTime.MinValue;
             AbortSmoothRegroupAndEnsureFadedIn();
@@ -648,11 +649,10 @@ namespace GrandCoopV.Client
             _dialogueGate.Reset();
             _hostCutsceneActive = false;
             _hostCutsceneSentName = "";
-            _pendingWingmanQueue.Clear();
-            _waitingWingmanSyncs.Clear();
-            _wingmanNoColPairs.Clear();
 
             // Reset Buddy sync caches so new Host's state applies immediately
+            _lastHostFullRideAt = DateTime.MinValue;
+            _buddyWaitWingmanSyncId = 0;
             AbortSmoothRegroupAndEnsureFadedIn();
             _lastAppliedHostMoney = -1;
             _lastAppliedHostWanted = -1;

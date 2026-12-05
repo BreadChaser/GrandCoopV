@@ -25,9 +25,11 @@ namespace GrandCoopV.Tests
         [InlineData(PlayTogetherOp.Contact, "65535,0,0,-5", "65536,0,0,-5")]
         [InlineData(PlayTogetherOp.Result, "0;0,-3,2,3000,0;1,-8,1,2000,300", "0;1,-8,1,2000,301")]
         [InlineData(PlayTogetherOp.Recover, "121,8", "122,8")]
+        [InlineData(PlayTogetherOp.Recap, "2,1,-3;-3,1,1,1,0,0,0;-8,0,0,0,1,0,0", "0,0,0;-3,1,0,0,0,0,0")]
+        [InlineData(PlayTogetherOp.PartnerDowned, "0", "1")]
         public void StrictRoundTripAndMalformedPayloadsForEveryOperation(PlayTogetherOp op, string good, string bad)
         {
-            int attempt = op == PlayTogetherOp.Session || op == PlayTogetherOp.SetMode ? 0 : 4;
+            int attempt = op == PlayTogetherOp.Session || op == PlayTogetherOp.SetMode || op == PlayTogetherOp.PartnerDowned ? 0 : 4;
             int seq = op == PlayTogetherOp.Session ? 0 : 1;
             object[] data = { 1, (int)op, -3, 1, 2, attempt, seq, good };
             Assert.True(PlayTogetherMessage.TryDecode(data, out var msg));
@@ -72,7 +74,7 @@ namespace GrandCoopV.Tests
             Assert.False(PlayTogetherMessage.TryDecode(data, out _));
             data[7] = new string('1', 851);
             Assert.False(PlayTogetherMessage.TryDecode(data, out _));
-            data[1] = 12;
+            data[1] = 14;
             data[7] = "1,2,3,4";
             Assert.False(PlayTogetherMessage.TryDecode(data, out _));
         }

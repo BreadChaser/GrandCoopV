@@ -43,7 +43,8 @@ Quick operational reference for building, testing, and contributing to Grand Coo
 ## Play Together code map
 
 - **Client** — `CoopSettingsMenu` and `MissionParticipationSettings` own the F7 mode selection. `PlayTogetherController` and `PlayTogetherClientRelay` own negotiation, Classic gating and cleanup. The observer, objective, race, grid, surface and HUD modules handle the GTA boundary.
-- **Protocol and Core** — `PlayTogetherMessages` and `PlayTogetherRaceCodec` define the additive v56 event. `PlayTogetherSessionRelay` runs under the router lock. Profiles, route buffers, grid, progress, standings and objective policies run without GTA.
+- **Wingman and combat** — `WingmanRideManager`, `WingmanVehicleRuntime`, `PlayTogetherVehiclePlacement` and `WingmanPartnerTransit` handle regroup, F8 and automatic matching. `PlayTogetherMissionRuntime` owns `PlayTogetherEnemyCloner`, `PlayTogetherCombatStats` and the recap HUD.
+- **Protocol and Core** — `PlayTogetherMessages`, `PlayTogetherRaceCodec`, `PlayTogetherRecapCodec` and `WingmanReadyMessage` define the additive v56 payloads. `PlayTogetherSessionRelay` runs under the router lock. Wingman placement, the enemy-clone budget, mission stats, race and objective policies run without GTA.
 - **Verification** — `PlayTogetherScenarios` and `PlayTogetherRaceSim` exercise the real UDP server and one-account playback. `PlayTogetherCaptureDevTools` records timestamped GTA observations in a DevTools client. See [architecture](docs/architecture.md#play-together-captures-and-wire-playback) for the capture and fixture formats.
 
 ## Non-Negotiable Invariants (Enforced by `scripts/check.sh`)

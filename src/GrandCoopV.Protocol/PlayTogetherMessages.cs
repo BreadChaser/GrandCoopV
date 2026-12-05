@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace GrandCoopV.Protocol
 {
     public enum MissionParticipationMode { Off, Classic, PlayTogether }
-    public enum PlayTogetherOp { Session = 1, SetMode, Attempt, Grid, Gates, Standings, Progress, Objectives, Contact, Result, Recover }
+    public enum PlayTogetherOp { Session = 1, SetMode, Attempt, Grid, Gates, Standings, Progress, Objectives, Contact, Result, Recover, Recap, PartnerDowned }
     public enum RacePhase { Closed, Staging, Running, Finishing, Aborted }
     public enum ParticipationKind { Objective, Pace, RankedRace }
     public enum AttemptCause { None, Finish, Failure, Retry, Stale, ModeOrRole }
@@ -82,7 +82,7 @@ namespace GrandCoopV.Protocol
         {
             message = null;
             if (args == null || args.Length != 8 || !(args[0] is int version) || version != Version ||
-                !(args[1] is int op) || op < 1 || op > 11 || !(args[2] is int sender) ||
+                !(args[1] is int op) || op < 1 || op > (int)PlayTogetherOp.PartnerDowned || !(args[2] is int sender) ||
                 !(args[3] is int epoch) || epoch < 1 || epoch > MaxCounter ||
                 !(args[4] is int revision) || revision < 1 || revision > MaxCounter ||
                 !(args[5] is int attempt) || attempt < 0 || attempt > MaxCounter ||
@@ -91,11 +91,11 @@ namespace GrandCoopV.Protocol
 
             var operation = (PlayTogetherOp)op;
             if (operation == PlayTogetherOp.Session ? sequence != 0 : sequence == 0) return false;
-            if (operation == PlayTogetherOp.Session || operation == PlayTogetherOp.SetMode)
+            if (operation == PlayTogetherOp.Session || operation == PlayTogetherOp.SetMode || operation == PlayTogetherOp.PartnerDowned)
             {
                 if (attempt != 0) return false;
             }
-            else if (operation != PlayTogetherOp.Recover && attempt == 0) return false;
+            else if (operation != PlayTogetherOp.Recover && operation != PlayTogetherOp.Recap && attempt == 0) return false;
 
             if (!PlayTogetherRaceCodec.TryDecodeRows(operation, data, out int[][] rows)) return false;
             if (operation == PlayTogetherOp.Recover && attempt == 0 && rows[0][0] != 0) return false;

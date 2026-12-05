@@ -56,6 +56,8 @@ namespace GrandCoopV.Client
         }
 
         private bool IsRace => _attempt != null && _attempt.Attempt.Kind != ParticipationKind.Objective;
+        public bool ActiveRace => IsRace && PlayTogetherSessionPolicy.Active(_attempt.Attempt.Phase);
+        public (Vehicle Host, Vehicle Rival) AuthoredRides => (_authoredHostRide, _authoredRivalRide);
         public bool Independent => IsRace && _grid.Assigned != null && !_lockedOut;
         public bool OwnsRaceHud => Independent || (_result != null && PlayTogetherHud.Now < _resultUntil);
         public bool HasConfirmedFinish => _hostFinishVerified;
