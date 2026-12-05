@@ -525,7 +525,7 @@ namespace GrandCoopV.Client
             {
                 Vehicle v = vehs[i];
                 if (v == null || !v.Exists()) continue;
-                if (v == me.CurrentVehicle) continue;
+                if (v == me.CurrentVehicle || _playTogether.ProtectVehicle(v)) continue;
                 if (myLastVehHandle != 0 && v.Handle == myLastVehHandle) continue;
                 if (IsRemoteSyncedVehicle(v.Handle)) continue;
                 if (_hostOriginatedVehHandles.Contains(v.Handle)) continue;
@@ -565,7 +565,7 @@ namespace GrandCoopV.Client
                     if (_hostOriginatedVehIds.Contains(sv.ID) || sv.ID == _buddyMyWingmanSyncId) continue;
                     Vehicle v = sv.MainVehicle;
                     if (v == null || !v.Exists()) continue;
-                    if (v == me.CurrentVehicle) continue;
+                    if (v == me.CurrentVehicle || _playTogether.ProtectVehicle(v, sv.ID)) continue;
                     if (myLastVehHandle != 0 && v.Handle == myLastVehHandle) continue;
                     if (_hostOriginatedVehHandles.Contains(v.Handle)) continue;
                     if (_buddyProtectedVehHandles.Contains(v.Handle)) continue;
@@ -888,7 +888,7 @@ namespace GrandCoopV.Client
                 if (PartnerMissionCatalog.IsPacket(msg.Dict))
                 {
                     bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);
-                    _missionDirector.HandleRelayPacket(msg.Dict, msg.Clip, fromHost);
+                    if (_playTogether.ClassicEnabled) _missionDirector.HandleRelayPacket(msg.Dict, msg.Clip, fromHost);
                     return;
                 }
                 if (isMetaFxOrAct)

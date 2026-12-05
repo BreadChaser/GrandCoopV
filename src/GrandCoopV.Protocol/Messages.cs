@@ -27,11 +27,16 @@ namespace GrandCoopV.Protocol
 
     public readonly struct ClientHelloMessage
     {
+        public const int PlayTogetherCapability = 1;
+
+        public int Capabilities { get; }
+        public bool SupportsPlayTogether => (Capabilities & PlayTogetherCapability) != 0;
         public int ProtocolVersion { get; }
         public string ClientHash { get; }
 
-        public ClientHelloMessage(int protocolVersion, string clientHash)
+        public ClientHelloMessage(int protocolVersion, string clientHash, int capabilities = 0)
         {
+            Capabilities = capabilities;
             ProtocolVersion = protocolVersion;
             ClientHash = clientHash ?? string.Empty;
         }
@@ -40,11 +45,14 @@ namespace GrandCoopV.Protocol
         {
             SafeArgs.TryGetInt(args, 0, out int proto, 0, 100000);
             SafeArgs.TryGetString(args, 1, out string rawHash, 128);
-            message = new ClientHelloMessage(proto, (rawHash ?? string.Empty).Trim().ToUpperInvariant());
+            message = new ClientHelloMessage(proto, (rawHash ?? string.Empty).Trim().ToUpperInvariant(),
+                args != null && args.Length > 2 && args[2] is int bits ? bits : 0);
             return true;
         }
 
-        public object[] Encode() => new object[] { ProtocolVersion, ClientHash };
+        public object[] Encode() => Capabilities == 0
+            ? new object[] { ProtocolVersion, ClientHash }
+            : new object[] { ProtocolVersion, ClientHash, Capabilities };
     }
 
     public readonly struct BuddyWantedMessage

@@ -41,6 +41,14 @@ namespace GrandCoopV.Core
             return true;
         }
 
+        public int Credit(int amount)
+        {
+            if (!IsInitialized || amount <= 0) return 0;
+            int credited = Math.Min(amount, int.MaxValue - _currentBalance);
+            _currentBalance = checked(_currentBalance + credited);
+            return credited;
+        }
+
         public bool TrySpend(int amount, out int remainingBalance)
         {
             if (amount <= 0)

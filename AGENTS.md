@@ -23,7 +23,7 @@ Quick operational reference for building, testing, and contributing to Grand Coo
   ```bash
   bash scripts/smoke-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server"
   ```
-- **Real-server multi-peer wire integration suite (wallet race, mismatch isolation, failover) & single-client visual/physics harness (`choreo`, `physics-fight`, `record`, `replay`):**
+- **Real-server multi-peer wire integration suite (wallet race, mismatch isolation, failover) & single-client visual/physics harness (`choreo`, `physics-fight`, `record`, `replay`, `race-sim`):**
   ```bash
   bash scripts/wire-test-server.sh "$PWD/.ci-refs/server-bin/RageCoop.Server" "$PWD/.ci-refs/server"
   ```
@@ -35,12 +35,18 @@ Quick operational reference for building, testing, and contributing to Grand Coo
     -p:DefineConstants=GRANDCOOP_DEVTOOLS
   ```
 
+## Play Together code map
+
+- **Client** — `CoopSettingsMenu` and `MissionParticipationSettings` own the F7 mode selection. `PlayTogetherController` and `PlayTogetherClientRelay` own negotiation, Classic gating and cleanup. The observer, objective, race, grid, surface and HUD modules handle the GTA boundary.
+- **Protocol and Core** — `PlayTogetherMessages` and `PlayTogetherRaceCodec` define the additive v56 event. `PlayTogetherSessionRelay` runs under the router lock. Profiles, route buffers, grid, progress, standings and objective policies run without GTA.
+- **Verification** — `PlayTogetherScenarios` and `PlayTogetherRaceSim` exercise the real UDP server and one-account playback. `PlayTogetherCaptureDevTools` records timestamped GTA observations in a DevTools client. See [architecture](docs/architecture.md#play-together-captures-and-wire-playback) for the capture and fixture formats.
+
 ## Non-Negotiable Invariants (Enforced by `scripts/check.sh`)
 
 1. Single version source of truth: [`Version.props`](Version.props) (MSBuild generates `CoopVersion.g.cs`).
 2. Server resource DLL MUST match its folder name: `Resources/Server/GrandCoopV/GrandCoopV.dll` (`<AssemblyName>GrandCoopV</AssemblyName>`).
 3. Zero save-flagged `STAT_SET_INT` writes, zero `F9`/`F12` hotkey collisions, zero unchecked `Convert.To*(e.Args...)`, zero raw hex `(Hash)0x...` native casts, zero `AppDomain` shared-store keys, and zero empty `catch` blocks across `src/`.
 4. `BindingFlags.NonPublic` lives exclusively in `src/GrandCoopV.Client/Platform/RageCoopBridge.cs`; `Hash.SET_PLAYER_MODEL` lives exclusively in `src/GrandCoopV.Client/Platform/PlayerModelService.cs`.
-5. Release client DLLs must exclude dev-only hot-reload and bug-report symbols (`OnClientHotReloadChunk`, `BugReportController`); packaged zip must contain exactly 4 DLLs with zero `.pdb`/`.deps.json`.
+5. Release client DLLs must exclude dev-only hot-reload and bug-report symbols (`OnClientHotReloadChunk`, `BugReportController`, `WorldTelemetryCollector`, `PlayTogetherCaptureDevTools`); packaged zip must contain exactly 4 DLLs with zero `.pdb`/`.deps.json`.
 6. All `src/` files `<= 1,100` lines, all methods `<= 150` lines, unique semantic `Class.Method` log tags, zero silent `catch { return/continue; }` blocks, `StoryCoopSyncClient` partials `<= 10` files / `<= 7,400` total lines, `GrandCoopV.Client` / `GrandCoopV.Server` namespaces.
 7. Never credit prior-build test runs to a new version in `docs/verification/`.

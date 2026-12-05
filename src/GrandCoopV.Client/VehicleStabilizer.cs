@@ -356,6 +356,7 @@ namespace GrandCoopV.Client
         private void HandlePartnerLocalSyncedVehicle(SyncedVehicle sv, Vehicle v, Ped me, int myCurVehHandle)
         {
             bool buddyInThisVeh = (myCurVehHandle != 0 && v.Handle == myCurVehHandle);
+            if (_playTogether.ProtectVehicle(v, sv.ID)) return;
             bool isWingmanVeh = (sv.ID == _buddyMyWingmanSyncId);
 
             if (!buddyInThisVeh && !isWingmanVeh)
@@ -413,6 +414,7 @@ namespace GrandCoopV.Client
             HashSet<int> remotePlayerHandles, ulong ticked, DateTime now)
         {
             bool localPlayerInside = (myCurVehHandle != 0 && v.Handle == myCurVehHandle);
+            bool raceRide = _playTogether.ProtectVehicle(v, sv.ID);
             bool remotePlayerInside = remotePlayerHandles != null && DoesVehicleContainRemotePlayer(v, remotePlayerHandles);
 
             if (!_isHost || remotePlayerInside || _activeWingmanSyncIds.Contains(sv.ID))
@@ -433,7 +435,7 @@ namespace GrandCoopV.Client
             if (ticked > 120UL && sv.LastSynced > 0UL && sv.LastSyncedStopWatch != null)
             {
                 long elapsedMs = sv.LastSyncedStopWatch.ElapsedMilliseconds;
-                bool keepAlive = localPlayerInside || remotePlayerInside || _activeWingmanSyncIds.Contains(sv.ID) ||
+                bool keepAlive = raceRide || localPlayerInside || remotePlayerInside || _activeWingmanSyncIds.Contains(sv.ID) ||
                                  (meValid && v.Position.DistanceTo(myPos) < 95f && elapsedMs < 6000L);
                 if (keepAlive && elapsedMs < 8000L && ticked > sv.LastSynced && (ticked - sv.LastSynced) > 120UL)
                 {
@@ -448,7 +450,7 @@ namespace GrandCoopV.Client
                 catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeSingleRemoteVehicle.IsReadyProp", coopEx); }
             }
 
-            ApplyRemoteVehicleAntiFlyingGuard(sv, v, localPlayerInside);
+            if (!raceRide) ApplyRemoteVehicleAntiFlyingGuard(sv, v, localPlayerInside);
             ApplyRemoteVehicleLightDebounce(sv, v, now);
             _vehCosmetics.ApplyIfCached(sv.ID, v, now);
         }

@@ -30,7 +30,14 @@ namespace GrandCoopV.Client
             }
 
             if (!API.IsOnServer)
+            {
+                _playTogether.Tick(false, PlayTogetherHud.Now, true, false);
+                if (_roleKnown) _roleSession.Reset();
                 return;
+            }
+
+            _playTogether.Tick(true, PlayTogetherHud.Now, PlayTogetherHud.Blocked(_menuOpen || API.IsChatFocused || _buddyPlayingCutscene), _coopHudEnabled);
+            _playTogether.ApplyVehicleShield();
 
             DrawMenuIfOpen();
 #if GRANDCOOP_DEVTOOLS
@@ -46,7 +53,7 @@ namespace GrandCoopV.Client
             DateTime now = DateTime.UtcNow;
 
             _partnerSession.Tick(now);
-            _roleSession.MaybeRetryHandshake(now, () => API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, HotReloadController.GetLoadedClientHash()));
+            _roleSession.MaybeRetryHandshake(now, () => API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, HotReloadController.GetLoadedClientHash(), ClientHelloMessage.PlayTogetherCapability));
 
             // Every frame on Host: detect cutscene start/stop BEFORE hiding or restoring entities
             // so pre-cutscene remote vehicle snapshots and Frame-0 post-cutscene shields never race.
@@ -64,7 +71,7 @@ namespace GrandCoopV.Client
                 _companions.TickHost(Game.Player.Character, now, GetRemotePlayerPed, _radioHud.GetVehicleSyncIdForRadio,
                     _outfitSync.BroadcastCompanionOutfitIfChanged, payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 _npcAnims.TickHost(Game.Player.Character, now, payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
-                _missionDirector.TickHost(Game.Player.Character, now, _buddyGroup, GetRemotePlayerPed,
+                if (_playTogether.ClassicEnabled) _missionDirector.TickHost(Game.Player.Character, now, _buddyGroup, GetRemotePlayerPed,
                     payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 _spScriptRestorer.Tick(now);
                 // EVERY FRAME on Host: stop double vehicles & physics clipping BEFORE GTA V resolves a single crash impulse!
@@ -108,7 +115,7 @@ namespace GrandCoopV.Client
                                      _buddySpawnProtectUntil != DateTime.MinValue;
                 _fxAndParticipant.TickPartner(
                     bMe, now, _currentHostPlayerId, GetHostRemotePed(), _lastSeenHostPos,
-                    _meleeSync, blockedByUiOrCut, extInvincible);
+                    _meleeSync, blockedByUiOrCut, extInvincible, _playTogether.SuppressRegroup);
                 bool companionCutscene = _buddyPlayingCutscene ||
                                          Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
                                          Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
@@ -116,9 +123,9 @@ namespace GrandCoopV.Client
                     bMe, GetHostRemotePed(), now, companionCutscene, _buddyGroup,
                     GetRemotePlayerPed, _outfitSync.TryApplyCachedHostOutfitToPed);
                 _npcAnims.TickPartner(now);
-                _missionDirector.TickPartner(_lastHostInMission, now, companionCutscene, _menuOpen);
+                if (_playTogether.ClassicEnabled) _missionDirector.TickPartner(_lastHostInMission, now, companionCutscene, _menuOpen);
                 _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
-                    _coopHudEnabled,
+                    _coopHudEnabled && !_playTogether.OwnsRaceHud,
                     _lastHostInMission,
                     _menuOpen,
                     _buddyPlayingCutscene,

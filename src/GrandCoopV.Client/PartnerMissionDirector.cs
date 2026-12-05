@@ -117,7 +117,8 @@ namespace GrandCoopV.Client
             _miniObjectives.Reset();
             _activeSpec = null;
             _lastBroadcastScript = "";
-            _lastRoleHeartbeatAt = DateTime.MinValue;
+            _lastRoleHeartbeatAt = _lastMissionScanAt = _lastDirectorTickAt = DateTime.MinValue;
+            _lastGroundWaveAt = _lastPursuitWaveAt = _lastBoatWaveAt = _lastAirWaveAt = _lastPrologueAssistAt = DateTime.MinValue;
             _partnerBannerPending = false;
             _partnerBannerUntil = DateTime.MinValue;
             _partnerSpecReceivedAt = DateTime.MinValue;

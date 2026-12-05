@@ -127,6 +127,7 @@ namespace GrandCoopV.Client
         private void RequestCoopRideOrJoinHost()
         {
             if (!_running) return;
+            if (_playTogether.TryRaceRide(PlayTogetherHud.Blocked(API.IsChatFocused || _buddyPlayingCutscene))) return;
             if (_isHost)
             {
                 // On Host, F8 spawns a Wingman ride for a Buddy right beside Host!
@@ -310,6 +311,7 @@ namespace GrandCoopV.Client
 
         private bool IsSpawnedWingmanVehicle(int handle)
         {
+            if (_playTogether.ProtectHandle(handle)) return true;
             foreach (Vehicle v in _activeWingmanVehsByPlayer.Values)
             {
                 if (v != null && v.Handle == handle) return true;

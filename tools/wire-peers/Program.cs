@@ -164,13 +164,14 @@ namespace GrandCoopV.WireTest
             sbyte seat = -1,
             Vec3 velocity = default,
             ushort extraFlags = 0,
-            Vec3 aimCoords = default)
+            Vec3 aimCoords = default,
+            int entityId = 0)
         {
             if (_conn == null || _peer == null || !Connected) return;
             var m = _peer.CreateMessage();
             m.Write((byte)23); // PedSync
-            m.Write(PedId);
-            m.Write(PedId); // OwnerID = self (IsPlayer)
+            m.Write(entityId == 0 ? PedId : entityId);
+            m.Write(PedId); // OwnerID
             ushort flags = (ushort)(extraFlags | (full ? 0x8000 : 0)); // IsFullSync = 0x8000
             m.Write(flags);
             m.Write(200); // Health
@@ -271,6 +272,7 @@ namespace GrandCoopV.WireTest
 
         public void Dispose()
         {
+            if (_stop) return;
             _stop = true;
             try { _conn?.Disconnect("wire-test-disconnect"); } catch { }
             try { _peer?.Shutdown("wire-test-shutdown"); } catch { }
@@ -562,6 +564,7 @@ namespace GrandCoopV.WireTest
                 Console.WriteLine("  GrandCoopV.WireTest anim-stress <host> <port> [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest coop-bugs <host> <port> [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest record <host> <port> <tape.jsonl> [durationSec] [password]");
+                Console.WriteLine("  GrandCoopV.WireTest race-sim <host> <port> <partner|host> <fixture> [password]");
                 Console.WriteLine("  GrandCoopV.WireTest replay <host> <port> <tape.jsonl> [password]");
                 return 1;
             }
@@ -574,6 +577,11 @@ namespace GrandCoopV.WireTest
             {
                 string pass = args.Length > 3 ? args[3] : string.Empty;
                 return RunWireSuite(host, port, pass);
+            }
+            if (mode == "race-sim")
+            {
+                if (args.Length < 5) return 1;
+                return PlayTogetherScenarios.RaceSim(host, port, args[3], args[4], args.Length > 5 ? args[5] : string.Empty);
             }
             if (mode == "standby-host")
             {
@@ -731,6 +739,7 @@ namespace GrandCoopV.WireTest
                 !hostGotAcceptedCharSync || hostAfterOld.Count > 0 || pAAfterOld.Count > 0 || !balStill100)
                 return 13;
 
+            if (!PlayTogetherScenarios.RunSuite(hostAddr, port, pass, host, pA, pB, oldPeer)) return 17;
             oldPeer.Dispose();
             Thread.Sleep(300);
 

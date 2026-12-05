@@ -61,7 +61,7 @@ fi
 find "$OUT_CLI" -maxdepth 1 -type f ! -name "GrandCoopV_Client_${CLIENT_VER}.dll" -delete
 
 if [ "${GRANDCOOP_DEVTOOLS:-0}" != "1" ]; then
-  if strings "$OUT_CLI/GrandCoopV_Client_${CLIENT_VER}.dll" | grep -qE "OnClientHotReloadChunk|BugReportController|WorldTelemetryCollector"; then
+  if strings "$OUT_CLI/GrandCoopV_Client_${CLIENT_VER}.dll" | grep -E "OnClientHotReloadChunk|BugReportController|WorldTelemetryCollector|PlayTogetherCaptureDevTools" >/dev/null; then
     echo "FAIL: Release client DLL contains dev-only symbol!"
     exit 1
   fi

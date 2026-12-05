@@ -81,6 +81,7 @@ namespace GrandCoopV.Client
         private readonly MeleeSwingSync _meleeSync = new MeleeSwingSync();
         private readonly ScreenEffectAndParticipantSync _fxAndParticipant = new ScreenEffectAndParticipantSync();
         private readonly CompanionProtagonistSync _companions = new CompanionProtagonistSync();
+        private PlayTogetherController _playTogether;
         private readonly PartnerMissionDirector _missionDirector = new PartnerMissionDirector();
         private readonly SpScriptRestorer _spScriptRestorer = new SpScriptRestorer();
         private DateTime _partnerRoleEnteredAt = DateTime.MinValue;
@@ -205,6 +206,10 @@ namespace GrandCoopV.Client
             InitEntityPoolReflection();
             InitSyncStabilizerReflection();
 
+            _playTogether = new PlayTogetherController(_missionDirector.ResetAndCleanup,
+                () => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, PartnerMissionCatalog.EncodeRolePacket(""), 0),
+                GetRemotePlayerPed, new RaceVehicleSync(ForceSendVehicleFullSyncNow));
+            API.RegisterCustomEventHandler(CoopEvents.PlayTogether, _playTogether.OnReceived);
             API.RegisterCustomEventHandler(EVT_ROLE, OnRoleReceived);
             CoopSessionBus.RoleSession = _roleSession;
             CoopSessionBus.ResolveRemotePlayerPed = ResolveRemotePlayerPedForBus;
@@ -247,7 +252,7 @@ namespace GrandCoopV.Client
 
                 // Client-initiated handshake so EVT_ROLE can NEVER be missed on fast connect!
                 _roleSession.MarkHandshakeSent(DateTime.UtcNow);
-                API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, HotReloadController.GetLoadedClientHash());
+                API.SendCustomEvent(EVT_HELLO, SCRIPT_VER, HotReloadController.GetLoadedClientHash(), ClientHelloMessage.PlayTogetherCapability);
             });
         }
 
@@ -329,7 +334,7 @@ namespace GrandCoopV.Client
                 RestoreHiddenCutsceneEntities();
                 AbortSmoothRegroupAndEnsureFadedIn();
                 ClearSyncedBlips();
-                _missionDirector.ResetAndCleanup();
+                _playTogether?.Stop(PlayTogetherHud.Now);
                 CleanupSyncStabilizer();
             });
         }
@@ -534,9 +539,10 @@ namespace GrandCoopV.Client
             int hostPlayerId = roleMsg.HostPlayerId;
             API.QueueAction(() =>
             {
-                if (!_running) return;
+                if (!_running || !API.IsOnServer) return;
                 bool hadRole = _roleSession.RoleKnown;
                 bool wasHost = _roleSession.IsHost;
+                _playTogether.RoleChanged(isHost, hostPlayerId, PlayTogetherHud.Now);
                 if (!_roleSession.TryApplyRole(isHost, hostPlayerId, out bool roleChanged)) return;
 
                 CoopSessionBus.NotifyRoleChanged(hadRole, wasHost, isHost, hostPlayerId);

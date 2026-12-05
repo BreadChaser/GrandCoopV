@@ -30,5 +30,6 @@ namespace GrandCoopV.Protocol
         public const int MissionPropSync = 0x5343001B;
         public const int MissionPropHit = 0x5343001C;
         public const int ExplosionSync = 0x5343001D;
+        public const int PlayTogether = 0x5343001E;
     }
 }

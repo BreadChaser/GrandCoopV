@@ -104,7 +104,7 @@ namespace GrandCoopV.Client
             {
                 Vehicle lv = allNearby[k];
                 if (lv == null || !lv.Exists()) continue;
-                if (IsRemoteSyncedVehicle(lv.Handle)) continue;
+                if (IsRemoteSyncedVehicle(lv.Handle) || _playTogether.ProtectVehicle(lv)) continue;
                 bool localIsMission = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, lv.Handle) ||
                                       (myVehHandle != 0 && lv.Handle == myVehHandle) ||
                                       (myLastVehHandle != 0 && lv.Handle == myLastVehHandle) ||
@@ -161,6 +161,7 @@ namespace GrandCoopV.Client
             SyncedVehicle sv, Vehicle rv, List<Vehicle> hostMissionVehs,
             HashSet<int> remotePlayerHandles, List<Vector3> remotePlayerPositions, bool postCutsceneWindow)
         {
+            if (_playTogether.ProtectVehicle(rv, sv.ID)) return;
             bool isWingman = _activeWingmanSyncIds.Contains(sv.ID);
             if (postCutsceneWindow && !isWingman && _hostCutsceneSpawnedRemoteVehIds.Contains(sv.ID))
             {

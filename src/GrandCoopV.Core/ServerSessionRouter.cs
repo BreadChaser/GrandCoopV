@@ -24,14 +24,31 @@ namespace GrandCoopV.Core
         public bool DebugTelemetry { get; set; } = false;
     }
 
+    internal sealed class ServerSessionDelivery
+    {
+        public int[] Recipients { get; }
+        public int Event { get; }
+        public object[] Args { get; }
+
+        public ServerSessionDelivery(int[] recipients, int eventId, params object[] args)
+        {
+            Recipients = recipients;
+            Event = eventId;
+            Args = args;
+        }
+    }
+
     // Pure, testable server session router owning host election, wallet ledger,
     // authoritative sender stamping, and typed event routing.
     public sealed class ServerSessionRouter
     {
         private readonly object _lock = new object();
         private readonly HostElectionEngine _hostElection = new HostElectionEngine();
+        private readonly PlayTogetherSessionRelay _playTogether = new PlayTogetherSessionRelay();
         private readonly CoopWalletEngine _walletEngine = new CoopWalletEngine();
         private readonly SessionMembership _membership;
+        private readonly Queue<ServerSessionDelivery> _outgoing = new Queue<ServerSessionDelivery>();
+        private bool _dispatching;
         private readonly IServerSessionTransport _transport;
         private readonly ServerSessionSettings _settings;
 
@@ -99,8 +116,7 @@ namespace GrandCoopV.Core
                 return false;
             }
 
-            _membership.Accept(peer.Id);
-            AssignRoleAndSync(peer, "Client HELLO", hello.ProtocolVersion, hello.ClientHash);
+            AssignRoleAndSync(peer, hello);
             return true;
         }
 
@@ -110,9 +126,10 @@ namespace GrandCoopV.Core
             bool changed;
             List<ConnectedPeerInfo> remaining;
 
-            _membership.Remove(clientId);
             lock (_lock)
             {
+                _membership.Remove(clientId);
+                _playTogether.RemovePeer(clientId);
                 remaining = SnapshotAcceptedPeersLocked(excludeClientId: clientId);
                 changed = _hostElection.OnPeerDisconnected(clientId, remaining, BuildElectionOptions(), out newHostId);
                 if (changed) ResetCachedHostStateLocked();
@@ -146,6 +163,7 @@ namespace GrandCoopV.Core
 
             lock (_lock)
             {
+                if (!IsPeerAccepted(requesterId)) return;
                 peers = SnapshotAcceptedPeersLocked();
                 if (action == "CLAIM")
                 {
@@ -208,28 +226,16 @@ namespace GrandCoopV.Core
                 return;
             }
 
-            object[] encoded = msg.Encode();
-            bool walletChanged = false;
-            int walletBalance = -1;
             lock (_lock)
             {
-                _lastHostState = encoded;
-                if (msg.Money >= 0)
-                {
-                    walletChanged = _walletEngine.SyncHostBalance(msg.Money);
-                    walletBalance = _walletEngine.CurrentBalance;
-                }
+                if (_hostElection.CurrentHostId != senderId || !IsPeerAccepted(senderId)) return;
+                _lastHostState = msg.Encode();
+                int[] partners = GetPartnerIdsLocked();
+                QueueLocked(partners, CoopEvents.HostState, _lastHostState);
+                if (_walletEngine.SyncHostBalance(msg.Money))
+                    QueueLocked(partners, CoopEvents.CoopCmd, "WALLET_SYNC", _walletEngine.CurrentBalance);
             }
-
-            List<int> partners = GetPartnerIds();
-            if (partners.Count > 0)
-            {
-                _transport.SendToClients(partners, CoopEvents.HostState, encoded);
-                if (walletChanged && walletBalance >= 0)
-                {
-                    _transport.SendToClients(partners, CoopEvents.CoopCmd, "WALLET_SYNC", walletBalance);
-                }
-            }
+            DrainOutgoing();
         }
 
         public void HandleBuddyWanted(int senderId, object[] args)
@@ -452,51 +458,49 @@ namespace GrandCoopV.Core
                 return;
             }
 
-            bool initialized;
-            bool ok = false;
-            int balance;
             lock (_lock)
             {
-                initialized = _walletEngine.IsInitialized;
-                balance = Math.Max(0, _walletEngine.CurrentBalance);
-                if (initialized)
+                int[] requester = { senderId };
+                if (!IsPeerAccepted(senderId)) return;
+                if (_hostElection.CurrentHostId == senderId)
                 {
-                    ok = _walletEngine.TrySpend(price, out balance);
+                    QueueLocked(requester, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId,
+                        Math.Max(0, _walletEngine.CurrentBalance), "Host uses Story Mode cash directly.");
+                }
+                else if (!_walletEngine.IsInitialized)
+                {
+                    QueueLocked(requester, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId,
+                        0, "Waiting for Host cash state...");
+                }
+                else if (!_walletEngine.TrySpend(price, out int balance))
+                {
+                    QueueLocked(requester, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId,
+                        balance, "Insufficient shared co-op wallet funds.");
+                    QueueLocked(requester, CoopEvents.CoopCmd, "WALLET_SYNC", balance);
+                }
+                else
+                {
+                    QueueLocked(requester, CoopEvents.CoopCmd, "WALLET_SPEND_OK", requestId, balance);
+                    QueueLocked(GetPartnerIdsLocked(), CoopEvents.CoopCmd, "WALLET_SYNC", balance);
                 }
             }
-
-            if (!initialized)
-            {
-                _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId, 0, "Waiting for Host cash state...");
-                return;
-            }
-
-            if (!ok)
-            {
-                _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SPEND_DENIED", requestId, balance, "Insufficient shared co-op wallet funds.");
-                _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SYNC", balance);
-                return;
-            }
-
-            _transport.SendToClient(senderId, CoopEvents.CoopCmd, "WALLET_SPEND_OK", requestId, balance);
-            List<int> partners = GetPartnerIds();
-            if (partners.Count > 0)
-            {
-                _transport.SendToClients(partners, CoopEvents.CoopCmd, "WALLET_SYNC", balance);
-            }
+            DrainOutgoing();
         }
 
-        private void AssignRoleAndSync(ConnectedPeerInfo peer, string sourceTag, int clientProtoVer, string clientHash)
+        private void AssignRoleAndSync(ConnectedPeerInfo peer, ClientHelloMessage hello)
         {
             bool isHost;
             int hostIdInt;
             bool hostChanged;
             long? curHost;
             bool hadPrevHost;
+            bool capabilityChanged;
             List<ConnectedPeerInfo> peers;
 
             lock (_lock)
             {
+                _membership.Accept(peer.Id);
+                capabilityChanged = _playTogether.SetCapability(unchecked((int)peer.Id), hello.SupportsPlayTogether);
                 long? prevHost = _hostElection.CurrentHostId;
                 hadPrevHost = prevHost.HasValue;
                 peers = SnapshotAcceptedPeersLocked();
@@ -514,9 +518,9 @@ namespace GrandCoopV.Core
                 if (hostChanged) ResetCachedHostStateLocked();
             }
 
-            string verDesc = clientProtoVer > 0 ? $" proto={clientProtoVer}" : string.Empty;
-            string hashDesc = !string.IsNullOrEmpty(clientHash) ? $" hash={clientHash}" : string.Empty;
-            _transport.LogInfo($"[GrandCoopV] {sourceTag} '{peer.Username}'{verDesc}{hashDesc} -> role={(isHost ? "HOST" : "PARTNER")} (hostId={hostIdInt})");
+            string verDesc = $" proto={hello.ProtocolVersion}";
+            string hashDesc = !string.IsNullOrEmpty(hello.ClientHash) ? $" hash={hello.ClientHash}" : string.Empty;
+            _transport.LogInfo($"[GrandCoopV] Client HELLO '{peer.Username}'{verDesc}{hashDesc} -> role={(isHost ? "HOST" : "PARTNER")} (hostId={hostIdInt})");
 
             if (hostChanged)
             {
@@ -525,6 +529,7 @@ namespace GrandCoopV.Core
             else
             {
                 _transport.SendToClient(unchecked((int)peer.Id), CoopEvents.Role, new RoleAssignMessage(isHost, hostIdInt).Encode());
+                SendPlayTogetherSnapshots(capabilityChanged ? peers : new List<ConnectedPeerInfo> { peer }, curHost);
             }
 
             if (!isHost) SendCachedHostStateToPartner(unchecked((int)peer.Id));
@@ -545,6 +550,8 @@ namespace GrandCoopV.Core
                 notified.Add(unchecked((int)p.Id));
             }
 
+            SendPlayTogetherSnapshots(peers, hostId);
+
             if (announceSwap && hostId.HasValue && notified.Count > 0)
             {
                 _transport.LogInfo($"[GrandCoopV] Host changed -> '{hostName}' (id={hostIdInt})");
@@ -552,23 +559,91 @@ namespace GrandCoopV.Core
             }
         }
 
-        private void SendCachedHostStateToPartner(int clientId)
+        public void HandlePlayTogether(int sender, object[] args)
         {
-            object[] hostState;
-            object[] worldState;
-            object[] hostOutfit;
-            int walletBalance;
+            if (!PlayTogetherMessage.TryDecode(args, out var message)) return;
+            var outgoing = new List<ServerSessionDelivery>();
             lock (_lock)
             {
-                hostState = _lastHostState;
-                worldState = _lastWorldState;
-                hostOutfit = _lastHostOutfit;
-                walletBalance = _walletEngine.CurrentBalance;
+                if (!IsPeerAccepted(sender)) return;
+                int[] ready = SnapshotAcceptedPeersLocked().Select(peer => unchecked((int)peer.Id)).ToArray();
+                _playTogether.Handle(sender, message, ready, _clockMs(), _walletEngine, outgoing);
+                foreach (var delivery in outgoing) _outgoing.Enqueue(delivery);
             }
-            if (hostState != null) _transport.SendToClient(clientId, CoopEvents.HostState, hostState);
-            if (worldState != null) _transport.SendToClient(clientId, CoopEvents.WorldState, worldState);
-            if (hostOutfit != null) _transport.SendToClient(clientId, CoopEvents.OutfitSync, hostOutfit);
-            if (walletBalance >= 0) _transport.SendToClient(clientId, CoopEvents.CoopCmd, "WALLET_SYNC", walletBalance);
+            DrainOutgoing();
+        }
+
+        public void MaintainPlayTogether()
+        {
+            lock (_lock) _playTogether.Expire(_clockMs());
+        }
+
+        private void SendPlayTogetherSnapshots(List<ConnectedPeerInfo> peers, long? hostId)
+        {
+            var outgoing = new List<ServerSessionDelivery>();
+            lock (_lock)
+            {
+                if (_hostElection.CurrentHostId != hostId) return;
+                foreach (ConnectedPeerInfo peer in peers)
+                    if (_membership.IsAccepted(peer.Id)) _playTogether.Snapshot(unchecked((int)peer.Id), _clockMs(), outgoing);
+                foreach (var delivery in outgoing) _outgoing.Enqueue(delivery);
+            }
+            DrainOutgoing();
+        }
+
+        private void QueueLocked(int[] recipients, int eventId, params object[] args)
+        {
+            if (recipients.Length > 0) _outgoing.Enqueue(new ServerSessionDelivery(recipients, eventId, args));
+        }
+
+        // Preserve ledger order across racing spends, Host cash changes and podium settlement.
+        // The transport runs outside the state lock, including when a callback queues more work.
+        private void DrainOutgoing()
+        {
+            lock (_lock)
+            {
+                if (_dispatching) return;
+                _dispatching = true;
+            }
+            while (true)
+            {
+                ServerSessionDelivery delivery;
+                lock (_lock)
+                {
+                    if (_outgoing.Count == 0)
+                    {
+                        _dispatching = false;
+                        return;
+                    }
+                    delivery = _outgoing.Dequeue();
+                }
+                try
+                {
+                    if (delivery.Recipients.Length == 1)
+                        _transport.SendToClient(delivery.Recipients[0], delivery.Event, delivery.Args);
+                    else if (delivery.Recipients.Length > 1)
+                        _transport.SendToClients(delivery.Recipients, delivery.Event, delivery.Args);
+                }
+                catch (Exception ex)
+                {
+                    _transport.LogWarning($"[GrandCoopV] Session send failed for event {delivery.Event}: {ex.Message}");
+                }
+            }
+        }
+
+        private void SendCachedHostStateToPartner(int clientId)
+        {
+            lock (_lock)
+            {
+                if (!IsPeerAccepted(clientId) || _hostElection.CurrentHostId == clientId) return;
+                int[] target = { clientId };
+                if (_lastHostState != null) QueueLocked(target, CoopEvents.HostState, _lastHostState);
+                if (_lastWorldState != null) QueueLocked(target, CoopEvents.WorldState, _lastWorldState);
+                if (_lastHostOutfit != null) QueueLocked(target, CoopEvents.OutfitSync, _lastHostOutfit);
+                if (_walletEngine.IsInitialized)
+                    QueueLocked(target, CoopEvents.CoopCmd, "WALLET_SYNC", _walletEngine.CurrentBalance);
+            }
+            DrainOutgoing();
         }
 
         private void ResetCachedHostStateLocked()
@@ -577,6 +652,7 @@ namespace GrandCoopV.Core
             _lastWorldState = null;
             _lastHostOutfit = null;
             _walletEngine.Reset();
+            _playTogether.ChangeHost(unchecked((int)(_hostElection.CurrentHostId ?? 0)));
         }
 
         private List<ConnectedPeerInfo> SnapshotAcceptedPeersLocked(int? excludeClientId = null)
@@ -592,19 +668,11 @@ namespace GrandCoopV.Core
 
         private List<int> GetPartnerIds()
         {
-            long? hostId = CurrentHostId;
-            List<ConnectedPeerInfo> peers;
-            lock (_lock) { peers = SnapshotAcceptedPeersLocked(); }
-            var ids = new List<int>(peers.Count);
-            for (int i = 0; i < peers.Count; i++)
-            {
-                if (!hostId.HasValue || peers[i].Id != hostId.Value)
-                {
-                    ids.Add(unchecked((int)peers[i].Id));
-                }
-            }
-            return ids;
+            lock (_lock) { return new List<int>(GetPartnerIdsLocked()); }
         }
+
+        private int[] GetPartnerIdsLocked() => SnapshotAcceptedPeersLocked()
+            .Where(peer => peer.Id != _hostElection.CurrentHostId).Select(peer => unchecked((int)peer.Id)).ToArray();
 
         private void BroadcastToOthers(int senderId, int eventId, params object[] args)
         {
