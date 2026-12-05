@@ -29,7 +29,9 @@ namespace GrandCoopV.Core
         Standard = 2,
         Heavy = 3,
         AerialEscort = 4,
-        WildlifeHunt = 5
+        WildlifeHunt = 5,
+        BonusStash = 6,
+        HybridEscort = 7
     }
 
     public sealed class PartnerMissionSpec
@@ -44,6 +46,8 @@ namespace GrandCoopV.Core
         public int PreferredWingmanVehicleHash { get; }
         public bool AllowsHostagePartnerKill { get; }
         public bool RequiresCombatToScale { get; }
+        public string StashObjectiveLabel { get; }
+        public int StashTargetCount { get; }
 
         public PartnerMissionSpec(
             string scriptName,
@@ -54,7 +58,9 @@ namespace GrandCoopV.Core
             DirectorScalingMode scalingMode,
             int preferredWingmanVehicleHash = 0,
             bool allowsHostagePartnerKill = false,
-            bool requiresCombatToScale = true)
+            bool requiresCombatToScale = true,
+            string stashObjectiveLabel = "",
+            int stashTargetCount = 0)
         {
             ScriptName = scriptName ?? "";
             ScriptHash = unchecked((int)WeaponAttachmentCatalog.ComputeJoaat(ScriptName));
@@ -66,6 +72,8 @@ namespace GrandCoopV.Core
             PreferredWingmanVehicleHash = preferredWingmanVehicleHash;
             AllowsHostagePartnerKill = allowsHostagePartnerKill;
             RequiresCombatToScale = requiresCombatToScale;
+            StashObjectiveLabel = stashObjectiveLabel ?? "";
+            StashTargetCount = stashTargetCount;
         }
     }
 
@@ -77,6 +85,7 @@ namespace GrandCoopV.Core
         public int DriveByWeaponHash { get; }
         public int PursuitVehicleHash { get; }
         public int EscortAircraftHash { get; }
+        public int PatrolBoatHash { get; }
 
         public FactionLoadout(
             string displayName,
@@ -84,7 +93,8 @@ namespace GrandCoopV.Core
             int[] weaponHashes,
             int driveByWeaponHash,
             int pursuitVehicleHash,
-            int escortAircraftHash)
+            int escortAircraftHash,
+            int patrolBoatHash = PartnerMissionCatalog.VehDinghy)
         {
             DisplayName = displayName ?? "Enemy";
             PedModelHashes = pedModelHashes;
@@ -92,6 +102,7 @@ namespace GrandCoopV.Core
             DriveByWeaponHash = driveByWeaponHash;
             PursuitVehicleHash = pursuitVehicleHash;
             EscortAircraftHash = escortAircraftHash;
+            PatrolBoatHash = patrolBoatHash;
         }
     }
 
@@ -106,22 +117,136 @@ namespace GrandCoopV.Core
         public const string ClearClip = "clear";
         public const string PursuitAlertPrefix = "pursuit:";
         public const string HuntAlertPrefix = "hunt:";
+        public const string BoatAlertPrefix = "boat:";
+        public const string StashStatePrefix = "stash:";
+        public const string PayBonusPrefix = "pay:";
 
         public static string EncodePursuitAlertPacket(EnemyFaction faction)
         {
             return PacketDict + "|" + PursuitAlertPrefix + ((int)faction).ToString();
         }
 
-        public static string EncodeHuntAlertPacket()
+        public static string EncodeBoatAlertPacket(EnemyFaction faction)
         {
-            return PacketDict + "|" + HuntAlertPrefix + "elk";
+            return PacketDict + "|" + BoatAlertPrefix + ((int)faction).ToString();
+        }
+
+        public static string EncodeHuntAlertPacket(string animalTag = "elk")
+        {
+            string tag = string.IsNullOrWhiteSpace(animalTag) ? "elk" : animalTag.Trim().ToLowerInvariant();
+            return PacketDict + "|" + HuntAlertPrefix + tag;
+        }
+
+        public static string EncodeStashStatePacket(int completed, int total, int x, int y, int z)
+        {
+            return PacketDict + "|" + StashStatePrefix + completed + "/" + total + ":" + x + ":" + y + ":" + z;
+        }
+
+        public static string EncodeStashClearPacket(int completed, int total)
+        {
+            return PacketDict + "|" + StashStatePrefix + completed + "/" + total + ":done";
+        }
+
+        public static string EncodePayBonusPacket(int amount, string reasonTag)
+        {
+            string tag = string.IsNullOrWhiteSpace(reasonTag) ? "job" : reasonTag.Trim().ToLowerInvariant();
+            if (tag.Length > 18) tag = tag.Substring(0, 18);
+            return PacketDict + "|" + PayBonusPrefix + amount + ":" + tag;
         }
 
         public static bool TryDecodeHuntAlertPacket(string dict, string clip)
         {
+            return TryDecodeHuntAlertPacket(dict, clip, out _);
+        }
+
+        public static bool TryDecodeHuntAlertPacket(string dict, string clip, out string animalTag)
+        {
+            animalTag = "elk";
             if (!string.Equals(dict, PacketDict, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clip))
                 return false;
-            return clip.Trim().StartsWith(HuntAlertPrefix, StringComparison.OrdinalIgnoreCase);
+            string trimmed = clip.Trim();
+            if (!trimmed.StartsWith(HuntAlertPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            string suffix = trimmed.Substring(HuntAlertPrefix.Length).Trim();
+            if (!string.IsNullOrEmpty(suffix)) animalTag = suffix.ToLowerInvariant();
+            return true;
+        }
+
+        public static bool TryDecodeBoatAlertPacket(string dict, string clip, out EnemyFaction faction)
+        {
+            faction = EnemyFaction.None;
+            if (!string.Equals(dict, PacketDict, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clip))
+                return false;
+            string trimmed = clip.Trim();
+            if (!trimmed.StartsWith(BoatAlertPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (int.TryParse(trimmed.Substring(BoatAlertPrefix.Length), out int val) &&
+                Enum.IsDefined(typeof(EnemyFaction), val))
+            {
+                faction = (EnemyFaction)val;
+                return faction != EnemyFaction.None;
+            }
+            return false;
+        }
+
+        public static bool TryDecodeStashStatePacket(
+            string dict,
+            string clip,
+            out int completed,
+            out int total,
+            out bool hasCoord,
+            out int x,
+            out int y,
+            out int z)
+        {
+            completed = 0;
+            total = 0;
+            hasCoord = false;
+            x = 0;
+            y = 0;
+            z = 0;
+            if (!string.Equals(dict, PacketDict, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clip))
+                return false;
+            string trimmed = clip.Trim();
+            if (!trimmed.StartsWith(StashStatePrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            string body = trimmed.Substring(StashStatePrefix.Length);
+            string[] parts = body.Split(':');
+            if (parts.Length < 2) return false;
+            string[] frac = parts[0].Split('/');
+            if (frac.Length != 2 || !int.TryParse(frac[0], out completed) || !int.TryParse(frac[1], out total))
+                return false;
+            if (parts.Length == 2 && string.Equals(parts[1], "done", StringComparison.OrdinalIgnoreCase))
+            {
+                hasCoord = false;
+                return true;
+            }
+            if (parts.Length == 4 &&
+                int.TryParse(parts[1], out x) &&
+                int.TryParse(parts[2], out y) &&
+                int.TryParse(parts[3], out z))
+            {
+                hasCoord = true;
+                return true;
+            }
+            return false;
+        }
+
+        public static bool TryDecodePayBonusPacket(string dict, string clip, out int amount, out string reasonTag)
+        {
+            amount = 0;
+            reasonTag = "";
+            if (!string.Equals(dict, PacketDict, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clip))
+                return false;
+            string trimmed = clip.Trim();
+            if (!trimmed.StartsWith(PayBonusPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            string body = trimmed.Substring(PayBonusPrefix.Length);
+            int sep = body.IndexOf(':');
+            if (sep <= 0) return false;
+            if (!int.TryParse(body.Substring(0, sep), out amount) || amount <= 0) return false;
+            reasonTag = body.Substring(sep + 1).Trim().ToLowerInvariant();
+            return true;
         }
 
         public static bool TryDecodePursuitAlertPacket(string dict, string clip, out EnemyFaction faction)
@@ -160,18 +285,22 @@ namespace GrandCoopV.Core
             }
         }
 
-        // Vanilla GTA V Story Mode vehicle hashes for mission-matched F8 Wingman rides
+        // Vanilla GTA V Story Mode vehicle, ped, and prop hashes for mission-matched Partner jobs
         public const int VehBuzzard = 0x2F03547B;    // buzzard (armed rockets/miniguns)
         public const int VehBuzzard2 = 0x2C75F0DD;   // buzzard2 (unarmed scout)
         public const int VehLazer = unchecked((int)0xB39B0AE6); // lazer (fighter escort)
         public const int VehSanchez = 0x2EF89E46;    // sanchez
         public const int VehSeashark = unchecked((int)0xC2974024); // seashark
         public const int VehDinghy = 0x3D961290;     // dinghy
+        public const int VehPredator = unchecked((int)0xE2E7D4AB); // predator (police patrol boat)
         public const int VehForklift = 0x58E49664;   // forklift
         public const int VehBuffalo2 = 0x2BEC3CBE;   // buffalo2
         public const int VehSultan = 0x39DA2754;     // sultan
         public const int VehBati = unchecked((int)0xF9300CC5); // bati
         public const int VehMesa3 = unchecked((int)0x84F42E51); // mesa3 (Merryweather)
+        public const int PropSecurityCase = unchecked((int)0xB58259BD); // prop_security_case_01
+        public const int PedDeer = unchecked((int)0xD86B5A95); // a_c_deer
+        public const int PedCoyote = 0x644AC75E;     // a_c_coyote
 
         private static readonly PartnerMissionSpec[] Specs = new PartnerMissionSpec[]
         {
@@ -321,105 +450,112 @@ namespace GrandCoopV.Core
                 "Hunt O'Neil ambushers in the woods or fly escort (F8: Armed Buzzard; leave Chop's seat free!).",
                 EnemyFaction.ONeil, DirectorScalingMode.Standard, VehBuzzard),
             new PartnerMissionSpec("rural_bank_prep1", "Military Hardware", "Convoy Ambush",
-                "Ambush the Fort Zancudo convoy escort and cover the armor pickup.",
-                EnemyFaction.Military, DirectorScalingMode.Standard, VehMesa3),
+                "Intercept Fort Zancudo Crusader escorts & military flankers while the armor truck is hijacked (F8: Mesa).",
+                EnemyFaction.Military, DirectorScalingMode.Standard, VehMesa3, requiresCombatToScale: false),
             new PartnerMissionSpec("rural_bank_heist", "The Paleto Score", "Heavy Juggernaut Support",
-                "Hold the flanks against Paleto PD, NOOSE, and National Guard waves.",
-                EnemyFaction.Military, DirectorScalingMode.Heavy),
+                "Hold the flanks against Paleto PD, NOOSE, and National Guard Crusader waves (F8: Mesa).",
+                EnemyFaction.Military, DirectorScalingMode.Heavy, VehMesa3),
             new PartnerMissionSpec("exile3", "Derailed", "Rail & River Escort",
-                "Escort Trevor on Sanchez (F8) then defend the river extraction from Merryweather boats & helis.",
-                EnemyFaction.Merryweather, DirectorScalingMode.AerialEscort, VehSanchez),
+                "Ride escort (F8: Sanchez), fend off Merryweather gunboats on the river, and clear extraction choppers!",
+                EnemyFaction.Merryweather, DirectorScalingMode.HybridEscort, VehSanchez, requiresCombatToScale: false),
             new PartnerMissionSpec("fbi5a", "Monkey Business", "Lab Breach & Air Extraction",
-                "Push through Humane Labs mercs and shoot down pursuing Merryweather choppers (F8: Buzzard).",
-                EnemyFaction.Merryweather, DirectorScalingMode.Heavy, VehBuzzard),
-            new PartnerMissionSpec("trevor4", "Hang Ten", "Club Backup",
-                "Back Trevor up at the Vanilla Unicorn.",
-                EnemyFaction.None, DirectorScalingMode.None),
+                "Push through Humane Labs mercs, clear river gunboats, and shoot down pursuing choppers (F8: Armed Buzzard).",
+                EnemyFaction.Merryweather, DirectorScalingMode.HybridEscort, VehBuzzard),
+            new PartnerMissionSpec("trevor4", "Hang Ten", "Club Cash Runner",
+                "Collect 2 hidden Vanilla Unicorn cash stashes (yellow beacons) while Trevor handles Floyd's apartment!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Club Cash Stash", stashTargetCount: 2),
 
             // Act 3: Solomon, North Yankton, Bureau Raid & Finale
             new PartnerMissionSpec("solomon1", "Mr. Richards", "Studio Enforcer",
-                "Clear Rocco's goons on the lot and fly escort if needed (F8: Buzzard).",
-                EnemyFaction.Security, DirectorScalingMode.Light, VehBuzzard2),
+                "Clear Rocco's goons on the lot and intercept chopper backup if airborne (F8: Buzzard).",
+                EnemyFaction.Security, DirectorScalingMode.HybridEscort, VehBuzzard2),
             new PartnerMissionSpec("solomon2", "The Ballad of Rocco", "Pursuit Enforcer",
-                "Cut off Rocco's getaway SUV before he escapes.",
-                EnemyFaction.Cartel, DirectorScalingMode.Light, VehBuffalo2),
+                "Fight off Rocco's cartel backup SUVs trying to box you in during the pursuit (F8: Buffalo).",
+                EnemyFaction.Cartel, DirectorScalingMode.Light, VehBuffalo2, requiresCombatToScale: false),
             new PartnerMissionSpec("solomon3", "Legal Trouble", "Airport Pursuit",
-                "Block LSPD cruisers chasing Molly through LSIA.",
-                EnemyFaction.PoliceSwat, DirectorScalingMode.Light, VehBuffalo2),
-            new PartnerMissionSpec("finale_heist1", "Surveying the Score", "Aerial Recon Wingman",
-                "Fly wingman over the Union Depository route (F8: Buzzard).",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuzzard2),
+                "Draw off LSPD cruisers chasing you and Molly on the run to LSIA (F8: Buffalo).",
+                EnemyFaction.PoliceSwat, DirectorScalingMode.Light, VehBuffalo2, requiresCombatToScale: false),
+            new PartnerMissionSpec("finale_heist1", "Surveying the Score", "Union Depository Recon",
+                "Fly or drive through 3 glowing Recon Beacons around the Union Depository for $500 each + $1,000 bonus (F8: Buzzard)!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuzzard2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Recon Beacon", stashTargetCount: 3),
             new PartnerMissionSpec("michael1", "Bury the Hatchet", "Graveyard Defense",
-                "Fight off Wei Cheng's Triad hitmen in North Yankton.",
-                EnemyFaction.Triads, DirectorScalingMode.Standard),
+                "Hold off Wei Cheng's Triad hitmen and Dubsta pursuit cars across North Yankton!",
+                EnemyFaction.Triads, DirectorScalingMode.Standard, VehBuffalo2),
             new PartnerMissionSpec("carsteal4", "Pack Man", "Car Carrier Escort",
-                "Protect the car carrier from LSPD & interceptors along the Great Ocean Highway.",
-                EnemyFaction.PoliceSwat, DirectorScalingMode.Standard, VehBuffalo2),
+                "Intercept LSPD highway cruisers trying to ram you while escorting the car carrier (F8: Buffalo).",
+                EnemyFaction.PoliceSwat, DirectorScalingMode.Standard, VehBuffalo2, requiresCombatToScale: false),
             new PartnerMissionSpec("michael2", "Fresh Meat", "Slaughterhouse Assault",
-                "Storm the meatpacking plant with Franklin and flank Triad gunmen.",
-                EnemyFaction.Triads, DirectorScalingMode.Heavy),
-            new PartnerMissionSpec("agency_heist1", "Cleaning Out the Bureau", "Tail & Recon",
-                "Shadow the FIB janitor and keep watch outside his apartment.",
-                EnemyFaction.None, DirectorScalingMode.None),
-            new PartnerMissionSpec("agency_heist2", "Architect's Plans", "Construction Overwatch",
-                "Cover Franklin on the construction site and guard the escape.",
-                EnemyFaction.Security, DirectorScalingMode.Light),
+                "Storm the meatpacking plant with Franklin, flank Triad gunmen, and clear Dubsta pursuit cars!",
+                EnemyFaction.Triads, DirectorScalingMode.Heavy, VehBuffalo2),
+            new PartnerMissionSpec("agency_heist1", "Cleaning Out the Bureau", "FIB Dead-Drop Runner",
+                "Grab 3 FIB Dead-Drop Briefcases (yellow beacons) for $500 each while Michael silently tails the janitor!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "FIB Dead-Drop", stashTargetCount: 3),
+            new PartnerMissionSpec("agency_heist2", "Architect's Plans", "Blueprint Cache Runner",
+                "Collect 3 Construction Blueprint Caches outside the tower (yellow beacons) while Franklin infiltrates!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Blueprint Cache", stashTargetCount: 3),
             new PartnerMissionSpec("agency_prep1", "Fire Truck", "Rescue Escort",
-                "Help shake the LSPD after boosting the Fire Truck.",
-                EnemyFaction.PoliceSwat, DirectorScalingMode.Light),
-            new PartnerMissionSpec("agency_prep2", "Getaway Vehicle (Bureau)", "Staging Driver",
-                "Escort the getaway car to the Bureau drop point.",
-                EnemyFaction.None, DirectorScalingMode.None),
+                "Draw off LSPD cruisers chasing the stolen Fire Truck back to the garment factory (F8: Buffalo).",
+                EnemyFaction.PoliceSwat, DirectorScalingMode.Light, VehBuffalo2, requiresCombatToScale: false),
+            new PartnerMissionSpec("agency_prep2", "Getaway Vehicle (Bureau)", "Staging Supply Runner",
+                "Secure 2 Bureau Staging Supply Drops (yellow beacons) along the route for $500 each!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Staging Drop", stashTargetCount: 2),
             new PartnerMissionSpec("agency_heist3a", "The Bureau Raid (Fire Crew)", "FIB Breach Support",
-                "Fight through FIB tactical teams in the burning tower and cover the extraction.",
-                EnemyFaction.FibIaa, DirectorScalingMode.Heavy),
-            new PartnerMissionSpec("agency_heist3b", "The Bureau Raid (Roof Entry)", "Rooftop Overwatch & Assault",
-                "Clear FIB defenders across the server floors and defend the chopper extraction (F8: Buzzard).",
-                EnemyFaction.FibIaa, DirectorScalingMode.Heavy, VehBuzzard),
-            new PartnerMissionSpec("michael3", "The Wrap Up", "Courtyard Crossfire",
-                "Hold the Kortz Center terrace against FIB, IAA, and Merryweather waves.",
-                EnemyFaction.FibIaa, DirectorScalingMode.Heavy),
+                "Fight through FIB tactical teams in the burning tower and intercept FIB SUVs on the escape!",
+                EnemyFaction.FibIaa, DirectorScalingMode.Heavy, VehBuffalo2),
+            new PartnerMissionSpec("agency_heist3b", "The Bureau Raid (Roof Entry)", "Rooftop Overwatch & Air Cover",
+                "Clear FIB server-floor defenders, then shoot down pursuing FIB choppers during extraction (F8: Armed Buzzard).",
+                EnemyFaction.FibIaa, DirectorScalingMode.HybridEscort, VehBuzzard),
+            new PartnerMissionSpec("michael3", "The Wrap Up", "Courtyard Crossfire & Air Cover",
+                "Hold Kortz Center against FIB/Merryweather waves and clear pursuit choppers & SUVs on exit (F8: Armed Buzzard).",
+                EnemyFaction.FibIaa, DirectorScalingMode.HybridEscort, VehBuzzard),
             new PartnerMissionSpec("lamar1", "Lamar Down", "Sawmill Assault",
-                "Flank the Ballas sawmill defenses and guard Lamar's escape.",
-                EnemyFaction.Ballas, DirectorScalingMode.Heavy),
+                "Flank the Ballas sawmill defenses and clear Buccaneer pursuit cars guarding Lamar's escape (F8: Sanchez).",
+                EnemyFaction.Ballas, DirectorScalingMode.Heavy, VehSanchez),
             new PartnerMissionSpec("michael4", "Meltdown", "Mansion Defense",
-                "Intercept Merryweather hit squads storming Michael's house.",
-                EnemyFaction.Merryweather, DirectorScalingMode.Heavy),
-            new PartnerMissionSpec("family6", "Reuniting the Family", "Backup Driver",
-                "Ride along and help Michael bring the family back together.",
-                EnemyFaction.None, DirectorScalingMode.None),
+                "Intercept Merryweather Mesa hit squads storming Michael's mansion (F8: Buffalo).",
+                EnemyFaction.Merryweather, DirectorScalingMode.Heavy, VehBuffalo2),
+            new PartnerMissionSpec("family6", "Reuniting the Family", "Family Fixer",
+                "Grab 2 Vinewood Errand Drops (yellow beacons) for $500 each while Michael rounds up the family!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Errand Drop", stashTargetCount: 2),
 
             // The Big Score & Endings
             new PartnerMissionSpec("finale_heist_prepa", "Stingers", "Precinct Cover",
-                "Watch the garage perimeter while grabbing the police van.",
-                EnemyFaction.PoliceSwat, DirectorScalingMode.Light),
-            new PartnerMissionSpec("finale_heist_prepb", "Gauntlet", "Convoy Escort",
-                "Escort the modified Gauntlet to the lockup.",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
+                "Draw off LSPD cruisers around the precinct while grabbing the police van (F8: Buffalo).",
+                EnemyFaction.PoliceSwat, DirectorScalingMode.Light, VehBuffalo2, requiresCombatToScale: false),
+            new PartnerMissionSpec("finale_heist_prepb", "Gauntlet", "Gold-Haul Parts Runner",
+                "Pick up 2 Custom Gold-Haul Parts Caches (yellow beacons) for $500 each while escorting the Gauntlet!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Parts Cache", stashTargetCount: 2),
             new PartnerMissionSpec("finale_heist_prepc", "Driller", "Flatbed Escort",
-                "Clear security and escort the Cutter flatbed out of the depot.",
-                EnemyFaction.Security, DirectorScalingMode.Light),
+                "Clear depot security & pursuit Grangers while escorting the Cutter flatbed (F8: Buffalo).",
+                EnemyFaction.Security, DirectorScalingMode.Light, VehBuffalo2, requiresCombatToScale: false),
             new PartnerMissionSpec("finale_heist_prepd", "Sidetracked", "Train Yard Escort",
-                "Protect the railyard crew while hijacking the locomotive.",
-                EnemyFaction.Security, DirectorScalingMode.Light),
+                "Clear railyard security flankers & pursuit trucks while hijacking the locomotive (F8: Sanchez).",
+                EnemyFaction.Security, DirectorScalingMode.Light, VehSanchez, requiresCombatToScale: false),
             new PartnerMissionSpec("finale_heist2a", "The Big Score (Subtle)", "Gold Convoy Defense",
-                "Defend the gold Gauntlets against Merryweather ambushers & LSPD.",
-                EnemyFaction.Merryweather, DirectorScalingMode.Heavy, VehBuffalo2),
+                "Fight off Merryweather ambushers, highway Mesa pursuit cars, and air support defending the gold (F8: Buffalo)!",
+                EnemyFaction.Merryweather, DirectorScalingMode.HybridEscort, VehBuffalo2),
             new PartnerMissionSpec("finale_heist2b", "The Big Score (Obvious)", "Vault Breach & Air Escort",
-                "Hold the street against NOOSE/Merryweather, then fly air escort for the gold choppers (F8: Armed Buzzard).",
-                EnemyFaction.Merryweather, DirectorScalingMode.Heavy, VehBuzzard),
+                "Hold the street against NOOSE/Merryweather, then fly air escort against enemy choppers (F8: Armed Buzzard)!",
+                EnemyFaction.Merryweather, DirectorScalingMode.HybridEscort, VehBuzzard),
             new PartnerMissionSpec("finale_a", "Something Sensible", "Pursuit Support",
-                "Back Franklin up on the highway chase.",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
+                "Clear security pursuit cars trying to box Franklin in on the highway chase (F8: Buffalo).",
+                EnemyFaction.Security, DirectorScalingMode.Light, VehBuffalo2, requiresCombatToScale: false),
             new PartnerMissionSpec("finale_b", "The Time's Come", "Power Plant Overwatch",
-                "Back Franklin up at the Palmer-Taylor power station.",
-                EnemyFaction.None, DirectorScalingMode.None),
+                "Clear security flankers & pursuit cars at the Palmer-Taylor power station (F8: Buffalo).",
+                EnemyFaction.Security, DirectorScalingMode.Light, VehBuffalo2, requiresCombatToScale: false),
             new PartnerMissionSpec("finale_c1", "The Third Way (Foundry)", "Foundry Siege Defense",
-                "Hold the foundry catwalks against waves of FIB & Merryweather forces!",
+                "Hold the foundry catwalks against heavy waves of FIB & Merryweather forces!",
                 EnemyFaction.Merryweather, DirectorScalingMode.Heavy),
             new PartnerMissionSpec("finale_c2", "The Third Way (Hit List)", "Target Sweep Wingman",
-                "Eliminate Stretch, Cheng, Haines & Weston's guards across Los Santos (F8: Armed Buzzard).",
-                EnemyFaction.Merryweather, DirectorScalingMode.Heavy, VehBuzzard),
+                "Clear target guards, pursuit cars, and enemy choppers across Los Santos (F8: Armed Buzzard)!",
+                EnemyFaction.Merryweather, DirectorScalingMode.HybridEscort, VehBuzzard),
 
             // Lester's Assassinations (all 5)
             new PartnerMissionSpec("assassin_valet", "The Hotel Assassination", "Hotel Lookout & Escape",
@@ -465,21 +601,26 @@ namespace GrandCoopV.Core
             new PartnerMissionSpec("minute3", "Minute Man Blues", "Farm Takedown",
                 "Help Trevor hunt down Joe & Josef at the farm.",
                 EnemyFaction.ONeil, DirectorScalingMode.Light),
-            new PartnerMissionSpec("tonya1", "Pulling Favors", "Tow Escort",
-                "Clear traffic and escort Franklin's tow truck.",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
-            new PartnerMissionSpec("tonya2", "Pulling Another Favor", "Tow Escort",
-                "Watch the streets while Franklin tows the vehicle.",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
-            new PartnerMissionSpec("tonya3", "Pulling Favors Again", "Tow Escort",
-                "Escort the tow truck back to the impound.",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
-            new PartnerMissionSpec("tonya4", "Still Pulling Favors", "Tow Escort",
-                "Escort Franklin through downtown traffic to the impound.",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
+            new PartnerMissionSpec("tonya1", "Pulling Favors", "Tow Supply Runner",
+                "Grab 2 Roadside Salvage Drops (yellow beacons) for $500 each while escorting Franklin's tow truck!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Salvage Drop", stashTargetCount: 2),
+            new PartnerMissionSpec("tonya2", "Pulling Another Favor", "Tow Supply Runner",
+                "Grab 2 Roadside Salvage Drops (yellow beacons) for $500 each while watching the streets!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Salvage Drop", stashTargetCount: 2),
+            new PartnerMissionSpec("tonya3", "Pulling Favors Again", "Tow Supply Runner",
+                "Grab 2 Roadside Salvage Drops (yellow beacons) for $500 each on the run back to the impound!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Salvage Drop", stashTargetCount: 2),
+            new PartnerMissionSpec("tonya4", "Still Pulling Favors", "Tow Supply Runner",
+                "Grab 2 Roadside Salvage Drops (yellow beacons) for $500 each through downtown!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Salvage Drop", stashTargetCount: 2),
             new PartnerMissionSpec("tonya5", "Pulling One Last Favor", "Railroad Rescue Escort",
-                "Clear the road ahead while Franklin pulls the car off the tracks.",
-                EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
+                "Grab 2 Roadside Salvage Drops (yellow beacons) for $500 each while Franklin clears the tracks!",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehBuffalo2, requiresCombatToScale: false,
+                stashObjectiveLabel: "Salvage Drop", stashTargetCount: 2),
             new PartnerMissionSpec("barry1", "Grass Roots (Michael)", "Alien Defense",
                 "Watch Michael's back at Legion Square.",
                 EnemyFaction.Security, DirectorScalingMode.Light),
@@ -501,9 +642,9 @@ namespace GrandCoopV.Core
             new PartnerMissionSpec("maude1", "Bail Bond", "Bounty Hunter Wingman",
                 "Help box in the bail jumper — keep them alive for the bonus!",
                 EnemyFaction.ONeil, DirectorScalingMode.Light, VehBuffalo2),
-            new PartnerMissionSpec("hunting1", "Target Practice", "Spotter & Flanker",
-                "Spot targets alongside Cletus and Trevor.",
-                EnemyFaction.None, DirectorScalingMode.None),
+            new PartnerMissionSpec("hunting1", "Target Practice", "Co-op Coyote Hunter",
+                "Track and bag your own roaming coyotes nearby (red blip) for a $350 hunting bonus!",
+                EnemyFaction.Wildlife, DirectorScalingMode.WildlifeHunt, VehSanchez, requiresCombatToScale: false),
             new PartnerMissionSpec("hunting2", "Fair Game", "Co-op Elk Hunter",
                 "Track and bag your own trophy elk in the woods (red blip) for a $350 hunting bonus!",
                 EnemyFaction.Wildlife, DirectorScalingMode.WildlifeHunt, VehSanchez, requiresCombatToScale: false),
@@ -588,9 +729,10 @@ namespace GrandCoopV.Core
             new PartnerMissionSpec("omega2", "The Final Frontier", "Spaceship Escort",
                 "Roll with Franklin to Omega's garage.",
                 EnemyFaction.None, DirectorScalingMode.None, VehBuffalo2),
-            new PartnerMissionSpec("abigail1", "Death at Sea", "Submarine Escort",
-                "Boat escort while Michael dives for sub parts (F8: Dinghy).",
-                EnemyFaction.None, DirectorScalingMode.None, VehDinghy),
+            new PartnerMissionSpec("abigail1", "Death at Sea", "Salvage Scout",
+                "Boat escort & collect 3 Coastal Salvage Drops (yellow beacons) while Michael dives (F8: Dinghy).",
+                EnemyFaction.None, DirectorScalingMode.BonusStash, VehDinghy, requiresCombatToScale: false,
+                stashObjectiveLabel: "Salvage Drop", stashTargetCount: 3),
             new PartnerMissionSpec("abigail2", "What Lies Beneath", "Dock Backup",
                 "Back Michael up at the sonar docks.",
                 EnemyFaction.None, DirectorScalingMode.None, VehDinghy),
@@ -670,7 +812,10 @@ namespace GrandCoopV.Core
             if (!IsPacket(dict) || string.IsNullOrWhiteSpace(clip)) return false;
             string trimmed = clip.Trim();
             if (trimmed.StartsWith(PursuitAlertPrefix, StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith(HuntAlertPrefix, StringComparison.OrdinalIgnoreCase))
+                trimmed.StartsWith(HuntAlertPrefix, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(BoatAlertPrefix, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(StashStatePrefix, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(PayBonusPrefix, StringComparison.OrdinalIgnoreCase))
                 return false;
             if (string.Equals(trimmed, ClearClip, StringComparison.OrdinalIgnoreCase))
             {
@@ -725,21 +870,21 @@ namespace GrandCoopV.Core
                         "LSPD / NOOSE",
                         new[] { unchecked((int)0x8D8F1B10), 0x5E3DA4A4 },
                         new[] { WepCarbine, WepPumpShotgun, WepSmg },
-                        WepMicroSmg, VehPolice3, VehBuzzard);
+                        WepMicroSmg, VehPolice3, VehBuzzard, VehPredator);
 
                 case EnemyFaction.Military:
                     return new FactionLoadout(
                         "Military",
                         new[] { unchecked((int)0xF2DAA2ED), 0x72C0CAD2 },
                         new[] { WepCarbine, WepAssaultRifle },
-                        WepMicroSmg, VehCrusader, VehBuzzard);
+                        WepMicroSmg, VehCrusader, VehBuzzard, VehPredator);
 
                 case EnemyFaction.Merryweather:
                     return new FactionLoadout(
                         "Merryweather",
                         new[] { 0x613E626C, unchecked((int)0x8D8F1B10) },
                         new[] { WepCarbine, WepSmg, WepAssaultRifle },
-                        WepMicroSmg, VehMesa3, VehBuzzard);
+                        WepMicroSmg, VehMesa3, VehBuzzard, VehDinghy);
 
                 case EnemyFaction.Ballas:
                     return new FactionLoadout(

@@ -25,6 +25,7 @@ namespace GrandCoopV.Client
         public readonly int HostHealthPct;
         public readonly int HostArmor;
         public readonly PartnerMissionSpec MissionSpec;
+        public readonly string MissionProgress;
 
         public BuddyHudSnapshot(
             bool enabled,
@@ -36,7 +37,8 @@ namespace GrandCoopV.Client
             string hostObjectiveHint,
             int hostHealthPct,
             int hostArmor,
-            PartnerMissionSpec missionSpec = null)
+            PartnerMissionSpec missionSpec = null,
+            string missionProgress = "")
         {
             Enabled = enabled;
             HostInMission = hostInMission;
@@ -48,6 +50,7 @@ namespace GrandCoopV.Client
             HostHealthPct = hostHealthPct;
             HostArmor = hostArmor;
             MissionSpec = missionSpec;
+            MissionProgress = missionProgress ?? "";
         }
     }
 
@@ -188,7 +191,8 @@ namespace GrandCoopV.Client
                 float jh = 0.025f;
                 string brief = hud.MissionSpec.PartnerBrief ?? "";
                 if (brief.Length > 84) brief = brief.Substring(0, 81) + "...";
-                string jobText = "~b~JOB (~w~" + hud.MissionSpec.PartnerRole + "~b~):~w~ " + brief;
+                string prog = !string.IsNullOrEmpty(hud.MissionProgress) ? (" ~y~[" + hud.MissionProgress + "]~w~") : "";
+                string jobText = "~b~JOB (~w~" + hud.MissionSpec.PartnerRole + prog + "~b~):~w~ " + brief;
                 Function.Call(Hash.DRAW_RECT, x, jy + jh * 0.5f, w + 0.08f, jh, 12, 20, 34, 165);
                 Function.Call(Hash.SET_TEXT_FONT, 0);
                 Function.Call(Hash.SET_TEXT_SCALE, 0.25f, 0.25f);

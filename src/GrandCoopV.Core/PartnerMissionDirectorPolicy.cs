@@ -21,16 +21,24 @@ namespace GrandCoopV.Core
         public const int HardMaxDirectorPeds = 6;
         public const int HardMaxDirectorAircraft = 2;
         public const int HardMaxPursuitVehicles = 2;
+        public const int HardMaxPatrolBoats = 1;
         public const int HardMaxWildlifeTargets = 2;
         public const float MaxPartnerDistanceForScaling = 240f;
         public const float CleanupDistanceFromAllPlayers = 220f;
         public const float MaxGroundSpawnVerticalDelta = 12f;
+        public const float StashPickupRadiusFoot = 3.8f;
+        public const float StashPickupRadiusAirHorizontal = 14.0f;
+        public const float StashPickupRadiusAirVertical = 24.0f;
         public const double GroundWaveCooldownSeconds = 18.0;
         public const double WildlifeCooldownSeconds = 14.0;
         public const double PursuitCarCooldownNormalSeconds = 24.0;
         public const double PursuitCarCooldownHeavySeconds = 16.0;
+        public const double BoatWaveCooldownSeconds = 26.0;
         public const double AirWaveCooldownSeconds = 26.0;
+        public const double StashSpawnCooldownSeconds = 4.5;
         public const double DeadBodyCleanupSeconds = 10.0;
+        public const int StashBonusCash = 500;
+        public const int StashCompletionBonusCash = 1000;
 
         public static int ComputeDesiredExtraGroundEnemies(
             DirectorScalingMode mode,
@@ -40,7 +48,8 @@ namespace GrandCoopV.Core
             bool requiresCombatToScale)
         {
             if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None ||
-                mode == DirectorScalingMode.AerialEscort || mode == DirectorScalingMode.WildlifeHunt)
+                mode == DirectorScalingMode.AerialEscort || mode == DirectorScalingMode.WildlifeHunt ||
+                mode == DirectorScalingMode.BonusStash)
                 return 0;
 
             int extraPlayers = connectedPlayerCount - 1;
@@ -54,6 +63,7 @@ namespace GrandCoopV.Core
                     basePerPlayer = 2;
                     break;
                 case DirectorScalingMode.Standard:
+                case DirectorScalingMode.HybridEscort:
                     basePerPlayer = 3;
                     break;
                 case DirectorScalingMode.Heavy:
@@ -84,7 +94,8 @@ namespace GrandCoopV.Core
             int connectedPlayerCount,
             bool hostAirborneAbove45m)
         {
-            if (intensity == DirectorIntensity.Off || mode != DirectorScalingMode.AerialEscort)
+            if (intensity == DirectorIntensity.Off ||
+                (mode != DirectorScalingMode.AerialEscort && mode != DirectorScalingMode.HybridEscort))
                 return 0;
             if (connectedPlayerCount < 2 || !hostAirborneAbove45m)
                 return 0;
@@ -107,7 +118,8 @@ namespace GrandCoopV.Core
             bool requiresCombatToScale)
         {
             if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None ||
-                mode == DirectorScalingMode.AerialEscort || mode == DirectorScalingMode.WildlifeHunt)
+                mode == DirectorScalingMode.AerialEscort || mode == DirectorScalingMode.WildlifeHunt ||
+                mode == DirectorScalingMode.BonusStash)
                 return 0;
             if (connectedPlayerCount < 2 || !anyPlayerInGroundVehicle)
                 return 0;
@@ -116,6 +128,67 @@ namespace GrandCoopV.Core
 
             int desired = intensity == DirectorIntensity.Heavy ? 2 : 1;
             return Math.Min(desired, HardMaxPursuitVehicles);
+        }
+
+        public static int ComputeDesiredPatrolBoats(
+            DirectorScalingMode mode,
+            DirectorIntensity intensity,
+            int connectedPlayerCount,
+            bool anyPlayerInBoat,
+            int existingMissionHostiles,
+            bool requiresCombatToScale)
+        {
+            if (intensity == DirectorIntensity.Off || connectedPlayerCount < 2 || !anyPlayerInBoat)
+                return 0;
+            if (mode != DirectorScalingMode.HybridEscort &&
+                mode != DirectorScalingMode.Standard &&
+                mode != DirectorScalingMode.Heavy)
+                return 0;
+            if (requiresCombatToScale && existingMissionHostiles <= 0)
+                return 0;
+            return HardMaxPatrolBoats;
+        }
+
+        public static bool ShouldCollectStash(
+            float partnerDist3D,
+            bool partnerAirborne,
+            float horizontalDist,
+            float verticalDelta)
+        {
+            if (float.IsNaN(partnerDist3D) || float.IsNaN(horizontalDist) || float.IsNaN(verticalDelta))
+                return false;
+            if (partnerDist3D <= StashPickupRadiusFoot)
+                return true;
+            if (partnerAirborne &&
+                horizontalDist <= StashPickupRadiusAirHorizontal &&
+                Math.Abs(verticalDelta) <= StashPickupRadiusAirVertical)
+                return true;
+            return false;
+        }
+
+        public static int ComputeStashBonusCash(int completedCount, int targetCount)
+        {
+            if (completedCount <= 0) return 0;
+            int total = StashBonusCash;
+            if (targetCount > 0 && completedCount >= targetCount)
+            {
+                total += StashCompletionBonusCash;
+            }
+            return total;
+        }
+
+        public static int GetWildlifeModelForScript(string scriptName, out string animalTag, out string displayName)
+        {
+            if (!string.IsNullOrEmpty(scriptName) &&
+                string.Equals(scriptName.Trim(), "hunting1", StringComparison.OrdinalIgnoreCase))
+            {
+                animalTag = "coyote";
+                displayName = "Co-op Coyote";
+                return PartnerMissionCatalog.PedCoyote;
+            }
+            animalTag = "elk";
+            displayName = "Co-op Trophy Elk";
+            return PartnerMissionCatalog.PedDeer;
         }
 
         public static bool CanSpawnPursuitVehicle(

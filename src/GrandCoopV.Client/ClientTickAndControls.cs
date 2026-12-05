@@ -127,7 +127,8 @@ namespace GrandCoopV.Client
                     _lastHostObjHint,
                     _lastHostHpPct,
                     _lastHostArmorVal,
-                    _missionDirector.ActiveSpec));
+                    _missionDirector.ActiveSpec,
+                    _missionDirector.PartnerProgressSummary));
             }
 
             // Every 200ms on Host: fast detection of dialogue lines, cutscenes & ally mission vehicle durability shield
