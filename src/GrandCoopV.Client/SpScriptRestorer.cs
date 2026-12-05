@@ -42,6 +42,11 @@ namespace GrandCoopV.Client
 
         private void EnqueueMissingScripts()
         {
+            if (CleanupDuplicateMissionTriggerers())
+            {
+                _restoredCount++;
+            }
+
             RestorableSpScript[] list = WantedSyncPolicy.HostRestorableSpScripts;
             for (int i = 0; i < list.Length; i++)
             {
@@ -53,6 +58,33 @@ namespace GrandCoopV.Client
                     }
                 }
                 catch (Exception ex) { CoopLog.WarnThrottled("SpScriptRestorer.BeginRestore", ex); }
+            }
+            FinishIfEmpty();
+        }
+
+        private static bool CleanupDuplicateMissionTriggerers()
+        {
+            try
+            {
+                int total = 0;
+                string[] triggerers = WantedSyncPolicy.MissionTriggererScripts;
+                for (int i = 0; i < triggerers.Length; i++)
+                {
+                    int hash = unchecked((int)WeaponAttachmentCatalog.ComputeJoaat(triggerers[i]));
+                    total += Function.Call<int>(Hash.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, hash);
+                }
+                if (!WantedSyncPolicy.ShouldResetMissionTriggerers(total)) return false;
+
+                for (int i = 0; i < triggerers.Length; i++)
+                {
+                    Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, triggerers[i]);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("SpScriptRestorer.CleanupDuplicateMissionTriggerers", ex);
+                return false;
             }
         }
 

@@ -12,19 +12,24 @@ namespace GrandCoopV.Tests
         [InlineData("re_armybase")]
         [InlineData("re_prison")]
         [InlineData("mission_triggerer_a")]
-        public void PartnerSuppressedSpScripts_IncludesRestrictedAreaAndMissionTriggers(string scriptName)
+        [InlineData("family_scene_m")]
+        [InlineData("family_scene_f0")]
+        [InlineData("family_scene_f1")]
+        [InlineData("family_scene_t0")]
+        [InlineData("family_scene_t1")]
+        public void PartnerSuppressedSpScripts_IncludesRestrictedAreaMissionAndFamilyTriggers(string scriptName)
         {
             Assert.Contains(scriptName, WantedSyncPolicy.PartnerSuppressedSpScripts);
         }
 
         [Fact]
-        public void HostRestorableSpScripts_CoversAllMissionTriggerersAndCoreControllers()
+        public void HostRestorableSpScripts_DoesNotStartAllMissionTriggerersSimultaneously()
         {
             string[] names = WantedSyncPolicy.HostRestorableSpScripts.Select(s => s.Name).ToArray();
-            Assert.Contains("mission_triggerer_a", names);
-            Assert.Contains("mission_triggerer_b", names);
-            Assert.Contains("mission_triggerer_c", names);
-            Assert.Contains("mission_triggerer_d", names);
+            Assert.DoesNotContain("mission_triggerer_a", names);
+            Assert.DoesNotContain("mission_triggerer_b", names);
+            Assert.DoesNotContain("mission_triggerer_c", names);
+            Assert.DoesNotContain("mission_triggerer_d", names);
             Assert.Contains("randomchar_controller", names);
             Assert.Contains("respawn_controller", names);
             foreach (RestorableSpScript s in WantedSyncPolicy.HostRestorableSpScripts)
@@ -32,6 +37,11 @@ namespace GrandCoopV.Tests
                 Assert.NotEqual(0, s.Hash);
                 Assert.True(s.StackSize >= WantedSyncPolicy.FallbackSpScriptStackSize);
             }
+
+            Assert.False(WantedSyncPolicy.ShouldResetMissionTriggerers(0));
+            Assert.False(WantedSyncPolicy.ShouldResetMissionTriggerers(1));
+            Assert.True(WantedSyncPolicy.ShouldResetMissionTriggerers(2));
+            Assert.True(WantedSyncPolicy.ShouldResetMissionTriggerers(4));
         }
 
         [Fact]
