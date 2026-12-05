@@ -20,9 +20,13 @@ namespace GrandCoopV.Core
         public const int MaxSafeVehPoolUsed = 185;
         public const int HardMaxDirectorPeds = 6;
         public const int HardMaxDirectorAircraft = 2;
+        public const int HardMaxPursuitVehicles = 2;
         public const float MaxPartnerDistanceForScaling = 240f;
-        public const float CleanupDistanceFromAllPlayers = 175f;
+        public const float CleanupDistanceFromAllPlayers = 220f;
+        public const float MaxGroundSpawnVerticalDelta = 12f;
         public const double GroundWaveCooldownSeconds = 18.0;
+        public const double PursuitCarCooldownNormalSeconds = 24.0;
+        public const double PursuitCarCooldownHeavySeconds = 16.0;
         public const double AirWaveCooldownSeconds = 26.0;
         public const double DeadBodyCleanupSeconds = 10.0;
 
@@ -85,6 +89,54 @@ namespace GrandCoopV.Core
             int desired = intensity == DirectorIntensity.Heavy ? 2 : 1;
             if (connectedPlayerCount >= 3) desired = 2;
             return Math.Min(desired, HardMaxDirectorAircraft);
+        }
+
+        /// <summary>
+        /// Calm, balanced faction pursuit vehicle cap when Host or Partner is driving/chasing
+        /// during an active combat or chase mission (1 car in Normal, 2 in Heavy).
+        /// </summary>
+        public static int ComputeDesiredPursuitVehicles(
+            DirectorScalingMode mode,
+            DirectorIntensity intensity,
+            int connectedPlayerCount,
+            bool anyPlayerInGroundVehicle,
+            int existingMissionHostiles,
+            bool requiresCombatToScale)
+        {
+            if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None || mode == DirectorScalingMode.AerialEscort)
+                return 0;
+            if (connectedPlayerCount < 2 || !anyPlayerInGroundVehicle)
+                return 0;
+            if (requiresCombatToScale && existingMissionHostiles <= 0)
+                return 0;
+
+            int desired = intensity == DirectorIntensity.Heavy ? 2 : 1;
+            return Math.Min(desired, HardMaxPursuitVehicles);
+        }
+
+        public static bool CanSpawnPursuitVehicle(
+            bool missionActive,
+            bool inCutsceneOrSwitch,
+            float partnerDistToHost,
+            int currentPedPoolUsed,
+            int currentVehPoolUsed,
+            double secondsSinceLastPursuit,
+            DirectorIntensity intensity)
+        {
+            if (!missionActive || inCutsceneOrSwitch || intensity == DirectorIntensity.Off) return false;
+            if (float.IsNaN(partnerDistToHost) || partnerDistToHost > MaxPartnerDistanceForScaling) return false;
+            if (currentPedPoolUsed >= MaxSafePedPoolUsed || currentVehPoolUsed >= MaxSafeVehPoolUsed) return false;
+
+            double cooldown = intensity == DirectorIntensity.Heavy
+                ? PursuitCarCooldownHeavySeconds
+                : PursuitCarCooldownNormalSeconds;
+            return secondsSinceLastPursuit >= cooldown;
+        }
+
+        public static bool IsSpawnElevationSafe(float spawnZ, float anchorZ)
+        {
+            if (float.IsNaN(spawnZ) || float.IsNaN(anchorZ)) return false;
+            return Math.Abs(spawnZ - anchorZ) <= MaxGroundSpawnVerticalDelta;
         }
 
         public static bool CanSpawnWave(

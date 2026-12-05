@@ -116,7 +116,7 @@ namespace GrandCoopV.Client
                     bMe, GetHostRemotePed(), now, companionCutscene, _buddyGroup,
                     GetRemotePlayerPed, _outfitSync.TryApplyCachedHostOutfitToPed);
                 _npcAnims.TickPartner(now);
-                _missionDirector.TickPartner(_lastHostInMission);
+                _missionDirector.TickPartner(_lastHostInMission, now, companionCutscene, _menuOpen);
                 _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
                     _coopHudEnabled,
                     _lastHostInMission,
@@ -126,7 +126,8 @@ namespace GrandCoopV.Client
                     _lastHostObjPos,
                     _lastHostObjHint,
                     _lastHostHpPct,
-                    _lastHostArmorVal));
+                    _lastHostArmorVal,
+                    _missionDirector.ActiveSpec));
             }
 
             // Every 200ms on Host: fast detection of dialogue lines, cutscenes & ally mission vehicle durability shield

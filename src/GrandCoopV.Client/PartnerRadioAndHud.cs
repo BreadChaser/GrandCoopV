@@ -6,6 +6,7 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Core;
 using GrandCoopV.Protocol;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
@@ -23,6 +24,7 @@ namespace GrandCoopV.Client
         public readonly string HostObjectiveHint;
         public readonly int HostHealthPct;
         public readonly int HostArmor;
+        public readonly PartnerMissionSpec MissionSpec;
 
         public BuddyHudSnapshot(
             bool enabled,
@@ -33,7 +35,8 @@ namespace GrandCoopV.Client
             Vector3 hostObjectivePos,
             string hostObjectiveHint,
             int hostHealthPct,
-            int hostArmor)
+            int hostArmor,
+            PartnerMissionSpec missionSpec = null)
         {
             Enabled = enabled;
             HostInMission = hostInMission;
@@ -44,6 +47,7 @@ namespace GrandCoopV.Client
             HostObjectiveHint = hostObjectiveHint;
             HostHealthPct = hostHealthPct;
             HostArmor = hostArmor;
+            MissionSpec = missionSpec;
         }
     }
 
@@ -156,23 +160,45 @@ namespace GrandCoopV.Client
 
             string hostHpCol = hud.HostHealthPct > 50 ? "~g~" : (hud.HostHealthPct > 25 ? "~y~" : "~r~");
             string armStr = hud.HostArmor > 0 ? (" ~b~+" + hud.HostArmor + "~w~") : "";
-            string text = "~g~CO-OP~w~  Host: " + hostHpCol + hud.HostHealthPct + "%~w~" + armStr + objStr + "  |  ~y~F8~w~ Ride";
+            string f8Label = hud.MissionSpec != null && hud.MissionSpec.PreferredWingmanVehicleHash != 0
+                ? PartnerMissionCatalog.GetWingmanVehicleShortName(hud.MissionSpec.PreferredWingmanVehicleHash)
+                : "Ride";
+            string text = "~g~CO-OP~w~  Host: " + hostHpCol + hud.HostHealthPct + "%~w~" + armStr + objStr + "  |  ~y~F8~w~ " + f8Label;
 
-            // Subtle compact pill at top-center so it never overlaps minimap or subtitles
+            // Compact top-center HUD pill (never overlaps minimap or subtitles)
             float x = 0.50f;
             float y = 0.012f;
-            float w = !string.IsNullOrEmpty(hud.HostObjectiveHint) ? 0.44f : 0.34f;
+            bool hasJob = hud.MissionSpec != null && !string.IsNullOrEmpty(hud.MissionSpec.PartnerRole);
+            float w = hasJob || !string.IsNullOrEmpty(hud.HostObjectiveHint) ? 0.50f : 0.36f;
             float h = 0.026f;
 
-            Function.Call(Hash.DRAW_RECT, x, y + h * 0.5f, w, h, 10, 14, 22, 165);
+            Function.Call(Hash.DRAW_RECT, x, y + h * 0.5f, w, h, 10, 14, 22, 175);
             Function.Call(Hash.SET_TEXT_FONT, 0);
             Function.Call(Hash.SET_TEXT_SCALE, 0.28f, 0.28f);
-            Function.Call(Hash.SET_TEXT_COLOUR, 240, 244, 250, 240);
+            Function.Call(Hash.SET_TEXT_COLOUR, 240, 244, 250, 245);
             Function.Call(Hash.SET_TEXT_CENTRE, true);
             Function.Call(Hash.SET_TEXT_OUTLINE);
             Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
             Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, text);
             Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y + 0.003f);
+
+            if (hasJob)
+            {
+                float jy = y + h + 0.002f;
+                float jh = 0.025f;
+                string brief = hud.MissionSpec.PartnerBrief ?? "";
+                if (brief.Length > 84) brief = brief.Substring(0, 81) + "...";
+                string jobText = "~b~JOB (~w~" + hud.MissionSpec.PartnerRole + "~b~):~w~ " + brief;
+                Function.Call(Hash.DRAW_RECT, x, jy + jh * 0.5f, w + 0.08f, jh, 12, 20, 34, 165);
+                Function.Call(Hash.SET_TEXT_FONT, 0);
+                Function.Call(Hash.SET_TEXT_SCALE, 0.25f, 0.25f);
+                Function.Call(Hash.SET_TEXT_COLOUR, 225, 238, 255, 240);
+                Function.Call(Hash.SET_TEXT_CENTRE, true);
+                Function.Call(Hash.SET_TEXT_OUTLINE);
+                Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
+                Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, jobText);
+                Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, jy + 0.003f);
+            }
         }
 
         // ============================================================
