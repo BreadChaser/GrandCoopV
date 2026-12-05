@@ -187,12 +187,22 @@ namespace GrandCoopV.Client
                 Ped p = sp.MainPed;
                 if (p == null || !p.Exists()) continue;
 
-                TryRecoverUnseatedRemoteDriver(sp, p);
+                bool hasActiveSeatOverride = _partnerActive.TryGetValue(sp.ID, out PartnerTrackedNpc activeCheck) &&
+                    activeCheck.State.Kind == NpcAnimKind.VehicleSeat;
 
                 if (_partnerPendingClear.Remove(sp.ID))
                 {
                     ReleaseTrackedNpc(sp, p);
                     continue;
+                }
+
+                if (p.IsInVehicle())
+                {
+                    TryReleaseStuckSeatedRemoteNpc(sp, p, hasActiveSeatOverride);
+                }
+                else
+                {
+                    TryRecoverUnseatedRemoteDriver(sp, p);
                 }
 
                 if (_partnerActive.TryGetValue(sp.ID, out PartnerTrackedNpc entry))
@@ -339,17 +349,71 @@ namespace GrandCoopV.Client
         {
             try
             {
-                if (p != null && p.Exists() && !p.IsDead && !p.IsInVehicle())
+                if (p != null && p.Exists() && !p.IsDead)
                 {
-                    p.Task.ClearAll();
-                    if (Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, p.Handle))
+                    if (p.IsInVehicle())
                     {
-                        Function.Call(Hash.SET_PED_STEALTH_MOVEMENT, p.Handle, false, 0);
+                        ForceEjectNpcToSyncPos(sp, p);
+                    }
+                    else
+                    {
+                        p.Task.ClearAll();
+                        if (Function.Call<bool>(Hash.GET_PED_STEALTH_MOVEMENT, p.Handle))
+                        {
+                            Function.Call(Hash.SET_PED_STEALTH_MOVEMENT, p.Handle, false, 0);
+                        }
                     }
                 }
             }
             catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.ReleaseTrackedNpc", ex); }
             RemotePedAnimStabilizer.ReleaseBypass(sp);
+        }
+
+        private static void TryReleaseStuckSeatedRemoteNpc(SyncedPed sp, Ped p, bool hasActiveSeatOverride)
+        {
+            if (p.IsDead || !p.IsInVehicle() || hasActiveSeatOverride) return;
+            try
+            {
+                SyncedVehicle syncSv = RageCoopBridge.SpCurrentVehProp != null
+                    ? RageCoopBridge.SpCurrentVehProp.GetValue(sp, null) as SyncedVehicle
+                    : null;
+                Vector3 syncPos = RageCoopBridge.SvPosProp != null
+                    ? (Vector3)RageCoopBridge.SvPosProp.GetValue(sp, null)
+                    : Vector3.Zero;
+                Vehicle curVeh = p.CurrentVehicle;
+                float distToVeh = (curVeh != null && curVeh.Exists() && syncPos.LengthSquared() > 1f)
+                    ? curVeh.Position.DistanceTo(syncPos)
+                    : 0f;
+                float vehSpeed = (curVeh != null && curVeh.Exists()) ? curVeh.Speed : 0f;
+
+                if (NpcAnimCatalog.ShouldForceDismountStuckRemoteNpc(
+                    localInVehicle: true,
+                    hasActiveVehicleSeatOverride: false,
+                    syncHasCurrentVehicle: syncSv != null,
+                    distFromVehicleToSyncPos: distToVeh,
+                    vehicleSpeedMps: vehSpeed))
+                {
+                    ForceEjectNpcToSyncPos(sp, p);
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.TryReleaseStuckSeatedRemoteNpc", ex); }
+        }
+
+        private static void ForceEjectNpcToSyncPos(SyncedPed sp, Ped p)
+        {
+            if (RageCoopBridge.SpCurrentVehProp != null) RageCoopBridge.SpCurrentVehProp.SetValue(sp, null, null);
+            if (RageCoopBridge.SpSeatProp != null) RageCoopBridge.SpSeatProp.SetValue(sp, VehicleSeat.None, null);
+            p.Task.ClearAllImmediately();
+            if (RageCoopBridge.SvPosProp != null)
+            {
+                Vector3 syncPos = (Vector3)RageCoopBridge.SvPosProp.GetValue(sp, null);
+                if (syncPos.LengthSquared() > 1f)
+                {
+                    p.PositionNoOffset = syncPos;
+                }
+            }
+            Function.Call(Hash.RESET_ENTITY_ALPHA, p.Handle);
+            Function.Call(Hash.SET_ENTITY_VISIBLE, p.Handle, true, false);
         }
 
         private static void TryRecoverUnseatedRemoteDriver(SyncedPed sp, Ped p)
@@ -360,6 +424,16 @@ namespace GrandCoopV.Client
                 SyncedVehicle targetSv = RageCoopBridge.SpCurrentVehProp.GetValue(sp, null) as SyncedVehicle;
                 Vehicle targetVeh = targetSv?.MainVehicle;
                 if (targetVeh == null || !targetVeh.Exists()) return;
+                Vector3 syncPos = RageCoopBridge.SvPosProp != null
+                    ? (Vector3)RageCoopBridge.SvPosProp.GetValue(sp, null)
+                    : targetVeh.Position;
+                float distToVeh = syncPos.LengthSquared() > 1f ? targetVeh.Position.DistanceTo(syncPos) : 0f;
+                if (!NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, distToVeh, targetVeh.Speed))
+                {
+                    RageCoopBridge.SpCurrentVehProp.SetValue(sp, null, null);
+                    if (RageCoopBridge.SpSeatProp != null) RageCoopBridge.SpSeatProp.SetValue(sp, VehicleSeat.None, null);
+                    return;
+                }
                 int seat = -1;
                 if (RageCoopBridge.SpSeatProp != null)
                 {

@@ -78,6 +78,44 @@ namespace GrandCoopV.Core
         public const int MaxHostScannedNpcs = 24;
         public const int MaxPacketsPerScan = 8;
         public const int MaxPartnerTrackedNpcs = 48;
+        public const float StuckSeatedSyncPosDivergenceMeters = 4.5f;
+        public const float UnseatedRecoverMaxVehicleDistMeters = 6.5f;
+        public const float ParkedVehicleMaxSpeedMps = 1.5f;
+
+        /// <summary>
+        /// True when a remote NPC is still physically seated inside a vehicle on Partner even though
+        /// Host says they exited (no active VehicleSeat override and either sync CurrentVehicle is null
+        /// or the vehicle is parked while Host's live synced position has moved away from it).
+        /// Never ejects a driver from a moving vehicle due to highway network-interpolation lag.
+        /// </summary>
+        public static bool ShouldForceDismountStuckRemoteNpc(
+            bool localInVehicle,
+            bool hasActiveVehicleSeatOverride,
+            bool syncHasCurrentVehicle,
+            float distFromVehicleToSyncPos,
+            float vehicleSpeedMps)
+        {
+            if (!localInVehicle || hasActiveVehicleSeatOverride) return false;
+            if (!syncHasCurrentVehicle) return true;
+            if (float.IsNaN(vehicleSpeedMps) || vehicleSpeedMps > ParkedVehicleMaxSpeedMps) return false;
+            return !float.IsNaN(distFromVehicleToSyncPos) && distFromVehicleToSyncPos >= StuckSeatedSyncPosDivergenceMeters;
+        }
+
+        /// <summary>
+        /// True when an unseated remote NPC should be recovered into sp.CurrentVehicle:
+        /// always seat into moving vehicles (so fast highway traffic never becomes driverless),
+        /// and for parked vehicles only seat if Host's synced position is still near that vehicle.
+        /// </summary>
+        public static bool ShouldRecoverUnseatedRemoteNpc(
+            bool localInVehicle,
+            bool syncHasCurrentVehicle,
+            float distFromVehicleToSyncPos,
+            float vehicleSpeedMps)
+        {
+            if (localInVehicle || !syncHasCurrentVehicle) return false;
+            if (!float.IsNaN(vehicleSpeedMps) && vehicleSpeedMps > ParkedVehicleMaxSpeedMps) return true;
+            return !float.IsNaN(distFromVehicleToSyncPos) && distFromVehicleToSyncPos <= UnseatedRecoverMaxVehicleDistMeters;
+        }
 
         private const int FlagLoop = 1;
         private const int FlagHoldLast = 2;
