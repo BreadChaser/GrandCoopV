@@ -153,7 +153,8 @@ namespace GrandCoopV.Client
             Vector3 lastSeenHostPos,
             MeleeSwingSync animSync,
             bool blockedByUiOrCutscene,
-            bool externalInvincibleActive)
+            bool externalInvincibleActive,
+            bool independentRace = false)
         {
             if (me == null || !me.Exists()) return;
 
@@ -168,7 +169,7 @@ namespace GrandCoopV.Client
                 EnsureLoopedEffectsRunning(_appliedFxMask);
             }
 
-            TickPartnerAirborneParticipation(me, now, hostPed, blockedByUiOrCutscene, externalInvincibleActive);
+            TickPartnerAirborneParticipation(me, now, hostPed, blockedByUiOrCutscene || independentRace, externalInvincibleActive);
             TickPartnerJoinableActivity(me, now, hostPlayerId, hostPed, lastSeenHostPos, animSync, blockedByUiOrCutscene);
         }
 

@@ -58,6 +58,7 @@ namespace GrandCoopV.Server
         private string _initialBootHash = string.Empty;
         private bool _hasHotReloadedSinceBoot;
         private Timer _hotReloadTimer;
+        private Timer _playTogetherMaintenance;
         private int _hotReloadPolling;
 
         public override void OnStart()
@@ -101,6 +102,8 @@ namespace GrandCoopV.Server
             API.RegisterCustomEventHandler(CoopEvents.MissionPropSync, OnMissionPropSync);
             API.RegisterCustomEventHandler(CoopEvents.MissionPropHit, OnMissionPropHit);
             API.RegisterCustomEventHandler(CoopEvents.ExplosionSync, OnExplosionSync);
+            API.RegisterCustomEventHandler(CoopEvents.PlayTogether, OnPlayTogether);
+            _playTogetherMaintenance = new Timer(_ => _router.MaintainPlayTogether(), null, 1000, 1000);
 
             InitClientHotReloadWatcher();
 
@@ -124,6 +127,8 @@ namespace GrandCoopV.Server
                 Logger?.Warning($"[GrandCoopV] Error disposing hot-reload timer: {ex.Message}");
             }
             _hotReloadTimer = null;
+            _playTogetherMaintenance?.Dispose();
+            _playTogetherMaintenance = null;
             lock (_clientIdLock) { _clientToPlayerId.Clear(); }
         }
 
@@ -278,6 +283,12 @@ namespace GrandCoopV.Server
         {
             int? id = GetAuthoritativeClientId(e?.Client);
             if (id.HasValue) _router.HandleExplosionSync(id.Value, e.Args);
+        }
+
+        private void OnPlayTogether(CustomEventReceivedArgs e)
+        {
+            int? id = GetAuthoritativeClientId(e?.Client);
+            if (id.HasValue) _router.HandlePlayTogether(id.Value, e.Args);
         }
 
         private void OnVehDamage(CustomEventReceivedArgs e)

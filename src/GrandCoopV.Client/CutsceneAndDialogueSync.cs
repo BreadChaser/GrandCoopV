@@ -499,6 +499,7 @@ namespace GrandCoopV.Client
                                 if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
                                 {
                                     Vehicle rv = sv.MainVehicle;
+                                    if (_playTogether.ProtectVehicle(rv, sv.ID)) continue;
                                     Function.Call(Hash.SET_ENTITY_VISIBLE_IN_CUTSCENE, rv.Handle, false, false);
                                     Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
                                     Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
@@ -592,6 +593,7 @@ namespace GrandCoopV.Client
                             if (dv.TryGetValue(csId, out sv) && sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
                             {
                                 Vehicle rv = sv.MainVehicle;
+                                if (_playTogether.ProtectVehicle(rv, csId)) continue;
                                 int mHash = rv.Model.Hash;
                                 Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
                                 Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
@@ -925,7 +927,7 @@ namespace GrandCoopV.Client
                 SyncedVehicle sv = dv[syncId];
                 if (sv == null || !sv.IsLocal) return;
                 Vehicle v = sv.MainVehicle;
-                if (v == null || !v.Exists()) return;
+                if (v == null || !v.Exists() || _playTogether.ProtectVehicle(v, syncId)) return;
 
                 Ped me = Game.Player.Character;
                 if (me != null && me.Exists() && me.IsInVehicle() && me.CurrentVehicle == v) return;

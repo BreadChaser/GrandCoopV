@@ -17,6 +17,15 @@ namespace GrandCoopV.Core
 
         public float Length() => (float)Math.Sqrt((double)X * X + (double)Y * Y + (double)Z * Z);
 
+        public static Vec3F operator +(Vec3F a, Vec3F b) => new Vec3F(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+        public static Vec3F operator -(Vec3F a, Vec3F b) => new Vec3F(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+        public static Vec3F operator *(Vec3F v, float scale) => new Vec3F(v.X * scale, v.Y * scale, v.Z * scale);
+        public static float Dot(Vec3F a, Vec3F b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
+        public static float DistanceSquared(Vec3F a, Vec3F b) => Dot(a - b, a - b);
+        public static Vec3F Lerp(Vec3F a, Vec3F b, float t) => a + (b - a) * t;
+        public static Vec3F Cross(Vec3F a, Vec3F b) =>
+            new Vec3F(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+
         public static Vec3F Zero => new Vec3F(0f, 0f, 0f);
     }
 

@@ -21,7 +21,7 @@ namespace GrandCoopV.Client
 
         private void BeginSmoothRegroup(Vector3 targetPos, bool hostInVeh, int hostVehSyncId, int freeSeatIdx, string reason)
         {
-            if (_isHost || !_running || _buddyDowned) return;
+            if (_isHost || !_running || _buddyDowned || _playTogether.SuppressRegroup) return;
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
@@ -375,7 +375,7 @@ namespace GrandCoopV.Client
 
             if (HandleBuddyDownedAndRevive(me, now)) return;
 
-            TrySnapAirbornePartnerAfterCutscene(me, now);
+            if (!_playTogether.SuppressRegroup) TrySnapAirbornePartnerAfterCutscene(me, now);
             TryFallbackPostCutsceneRegroup(me, now);
         }
 

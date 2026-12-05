@@ -9,7 +9,7 @@
     <ServerRefsDir Condition="'$(ServerRefsDir)' == ''">../../.ci-refs/server</ServerRefsDir>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/GrandCoopV.Protocol/GrandCoopV.Protocol.csproj" />
+    <ProjectReference Include="../../src/GrandCoopV.Core/GrandCoopV.Core.csproj" />
     <PackageReference Include="Lidgren.Network" Version="1.0.2" />
   </ItemGroup>
 </Project>

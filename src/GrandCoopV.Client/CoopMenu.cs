@@ -33,15 +33,7 @@ namespace GrandCoopV.Client
         private NativeItem _healItem = null;
         private NativeItem _clearWantedItem = null;
         private NativeItem _skipCsItem = null;
-        private NativeCheckboxItem _chkCleanWorld = null;
-        private NativeCheckboxItem _chkMediaSync = null;
-        private NativeCheckboxItem _chkOutfitSync = null;
-        private NativeCheckboxItem _chkBuddyHud = null;
-        private NativeCheckboxItem _chkAutoFollowSwitch = null;
-#if GRANDCOOP_DEVTOOLS
-        private NativeCheckboxItem _chkAllowSnapshots = null;
-#endif
-        private bool _syncingCheckboxes = false;
+        private CoopSettingsMenu _settings;
 
         private bool _menuOpen
         {
@@ -65,7 +57,21 @@ namespace GrandCoopV.Client
 
             PopulateMainAndSquadMenus();
             PopulateRecoveryMenu();
-            PopulateSettingsMenu();
+            _settings = new CoopSettingsMenu(_settingsMenu, RunMenuAction, _missionDirector,
+                () => _isHost, () => _playTogether, _outfitSync.CopyHostCharacterAndOutfitNow);
+            _settings.AddToggle("Buddy Clean World", "Suppress duplicate Story traffic near Host.",
+                () => _cleanWorldEnabled, value => SetCleanWorld(value, true), hostOnly: true);
+            _settings.AddToggle("Dialogue & Cutscene Sync", "Replay Host dialogue and cutscenes.",
+                () => _mediaSyncEnabled, value => SetMediaSync(value, true), hostOnly: true);
+            _settings.AddAppearance(() => _outfitSync.SyncHostOutfitToBuddy, value => _outfitSync.SyncHostOutfitToBuddy = value,
+                () => _coopHudEnabled, value => _coopHudEnabled = value);
+            _settings.AddParticipation();
+            _settings.AddToggle("Auto-Follow Host Switches", "Regroup when Host switches protagonists or warps.",
+                () => _autoFollowHostSwitches, value => _autoFollowHostSwitches = value, announce: true);
+#if GRANDCOOP_DEVTOOLS
+            _settings.AddToggle("Allow Debug Sync Snapshots (Opt-In)", "Let Host capture a game screenshot and sync state.",
+                () => _allowDebugSnapshots, value => { _allowDebugSnapshots = value; SavePersistedAllowSnapshots(value); }, announce: true);
+#endif
 
             _menuPool.Add(_mainMenu);
             _menuPool.Add(_squadMenu);
@@ -255,107 +261,6 @@ namespace GrandCoopV.Client
             _recoveryMenu.Add(itemRetry);
         }
 
-        private void PopulateSettingsMenu()
-        {
-            _chkCleanWorld = new NativeCheckboxItem(
-                "Buddy Clean World",
-                "Suppresses duplicate local SP traffic & NPCs on teammates so only Host's world spawns.",
-                _cleanWorldEnabled
-            );
-            _chkCleanWorld.CheckboxChanged += (s, e) =>
-            {
-                if (_syncingCheckboxes) return;
-                SetCleanWorld(_chkCleanWorld.Checked, true);
-            };
-            _settingsMenu.Add(_chkCleanWorld);
-
-            _chkMediaSync = new NativeCheckboxItem(
-                "Dialogue & Cutscene Sync",
-                "Replays native Rockstar mission dialogue audio, subtitles & cutscenes on all teammates.",
-                _mediaSyncEnabled
-            );
-            _chkMediaSync.CheckboxChanged += (s, e) =>
-            {
-                if (_syncingCheckboxes) return;
-                SetMediaSync(_chkMediaSync.Checked, true);
-            };
-            _settingsMenu.Add(_chkMediaSync);
-
-            _chkOutfitSync = new NativeCheckboxItem(
-                "Auto-Match Host Outfit",
-                "Mirrors Host's mission outfits whenever you play the same Story protagonist (never overrides Online characters).",
-                _outfitSync.SyncHostOutfitToBuddy
-            );
-            _chkOutfitSync.CheckboxChanged += (s, e) =>
-            {
-                if (_syncingCheckboxes) return;
-                _outfitSync.SyncHostOutfitToBuddy = _chkOutfitSync.Checked;
-                Notification.PostTicker("~y~Grand Coop V:~w~ Auto-Match Host Outfit = " + (_outfitSync.SyncHostOutfitToBuddy ? "~g~ON" : "~r~OFF"), false);
-            };
-            _settingsMenu.Add(_chkOutfitSync);
-
-            NativeItem itemCopyOutfit = new NativeItem(
-                "Copy Host Character & Outfit Now",
-                "Switches you to Host's exact character model, clothes, hat & glasses."
-            );
-            itemCopyOutfit.Activated += (s, e) => RunMenuAction(_outfitSync.CopyHostCharacterAndOutfitNow);
-            _settingsMenu.Add(itemCopyOutfit);
-
-            _chkBuddyHud = new NativeCheckboxItem(
-                "Buddy Mission HUD",
-                "Shows compact Host HP, Objective distance & F8 Ride bar at the top of the screen during missions.",
-                _coopHudEnabled
-            );
-            _chkBuddyHud.CheckboxChanged += (s, e) =>
-            {
-                if (_syncingCheckboxes) return;
-                _coopHudEnabled = _chkBuddyHud.Checked;
-            };
-            _settingsMenu.Add(_chkBuddyHud);
-
-            NativeItem itemDirector = new NativeItem(
-                "Co-op Mission Director: " + PartnerMissionDirectorPolicy.FormatIntensityLabel(_missionDirector.Intensity),
-                "Host: spawns faction-matched extra enemies, aerial escorts (e.g. Minor Turbulence), and Partner mission roles."
-            );
-            itemDirector.Activated += (s, e) => RunMenuAction(() =>
-            {
-                DirectorIntensity next = _missionDirector.CycleIntensity();
-                string label = PartnerMissionDirectorPolicy.FormatIntensityLabel(next);
-                itemDirector.Title = "Co-op Mission Director: " + label;
-                Notification.PostTicker("~b~Co-op Director:~w~ Intensity = ~g~" + label, false);
-            });
-            _settingsMenu.Add(itemDirector);
-
-            _chkAutoFollowSwitch = new NativeCheckboxItem(
-                "Auto-Follow Host Switches",
-                "Smoothly fades and regroups you beside the Host when they switch story protagonists or warp during a mission.",
-                _autoFollowHostSwitches
-            );
-            _chkAutoFollowSwitch.CheckboxChanged += (s, e) =>
-            {
-                if (_syncingCheckboxes) return;
-                _autoFollowHostSwitches = _chkAutoFollowSwitch.Checked;
-                Notification.PostTicker("~y~Grand Coop V:~w~ Auto-Follow Host Switches = " + (_autoFollowHostSwitches ? "~g~ON" : "~r~OFF"), false);
-            };
-            _settingsMenu.Add(_chkAutoFollowSwitch);
-
-#if GRANDCOOP_DEVTOOLS
-            _chkAllowSnapshots = new NativeCheckboxItem(
-                "Allow Debug Sync Snapshots (Opt-In)",
-                "Dev-only opt-in: lets Host capture your GTA V game window + sync state for side-by-side bug comparison.",
-                _allowDebugSnapshots
-            );
-            _chkAllowSnapshots.CheckboxChanged += (s, e) =>
-            {
-                if (_syncingCheckboxes) return;
-                _allowDebugSnapshots = _chkAllowSnapshots.Checked;
-                SavePersistedAllowSnapshots(_allowDebugSnapshots);
-                Notification.PostTicker("~y~Grand Coop V:~w~ Debug Sync Snapshots = " + (_allowDebugSnapshots ? "~g~ON" : "~r~OFF"), false);
-            };
-            _settingsMenu.Add(_chkAllowSnapshots);
-#endif
-        }
-
         private void RefreshMenuState()
         {
             if (_mainMenu == null) return;
@@ -434,25 +339,11 @@ namespace GrandCoopV.Client
                     _skipCsItem.Title = _isHost ? "Skip Stuck Cutscene (All Players)" : "Skip Stuck Cutscene (Self)";
                 }
 
-                _syncingCheckboxes = true;
-                if (_chkCleanWorld != null)
-                {
-                    _chkCleanWorld.Checked = _cleanWorldEnabled;
-                    _chkCleanWorld.Enabled = _isHost;
-                }
-                if (_chkMediaSync != null)
-                {
-                    _chkMediaSync.Checked = _mediaSyncEnabled;
-                    _chkMediaSync.Enabled = _isHost;
-                }
-                if (_chkOutfitSync != null) _chkOutfitSync.Checked = _outfitSync.SyncHostOutfitToBuddy;
-                if (_chkBuddyHud != null) _chkBuddyHud.Checked = _coopHudEnabled;
-                if (_chkAutoFollowSwitch != null) _chkAutoFollowSwitch.Checked = _autoFollowHostSwitches;
-                _syncingCheckboxes = false;
+                _settings.Refresh();
             }
-            catch
+            catch (Exception ex)
             {
-                _syncingCheckboxes = false;
+                CoopLog.WarnThrottled("StoryCoopSyncClient.RefreshSettings", ex);
             }
         }
 
@@ -489,6 +380,7 @@ namespace GrandCoopV.Client
             if (_menuPool == null) return;
             try
             {
+                if (_settingsMenu.Visible) _settings.Refresh();
                 _menuPool.Process();
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.DrawMenuIfOpen", coopEx); }

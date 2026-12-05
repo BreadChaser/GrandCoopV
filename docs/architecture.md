@@ -27,13 +27,18 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | Path | Owns |
 |---|---|
 | `Version.props` & `build/GenerateCoopVersion.targets` | Single source of truth for version, DLL suffix, and protocol version |
-| `src/GrandCoopV.Protocol/CoopEvents.cs` | Custom event IDs (`0x53430001..0x5343001D`, incl. `MissionPropSync` / `MissionPropHit` / `ExplosionSync`) |
+| `src/GrandCoopV.Protocol/CoopEvents.cs` | Custom event IDs (`0x53430001..0x5343001E`, incl. `MissionPropSync` / `MissionPropHit` / `ExplosionSync` / `PlayTogether`) |
 | `src/GrandCoopV.Protocol/Messages.cs` | Typed message records with `TryDecode`/`Encode` and authoritative sender stamping (`HostStateMessage`, `RoleAssignMessage`, `ClientHelloMessage`, `OutfitSyncMessage`, `VehDamageMessage`, `FlashlightSyncMessage`, `WorldStateMessage`, `DialogueStartMessage`, `CutsceneStartMessage`, `CutsceneStopMessage`, `MeleeSwingMessage` (`dict|clip` anim, bare clip = unarmed dict), `BuddyWantedMessage`, `CharSyncMessage`) |
 | `src/GrandCoopV.Protocol/MissionPropMessages.cs` | Bounded Mission Prop Sync wire codec (`MissionPropSnapshotCodec`, max 32 props) and `MissionPropHitMessage` |
 | `src/GrandCoopV.Protocol/MissionExplosionMessages.cs` | `ExplosionSyncMessage`: compact Host -> Partners mission explosion / fire event (x, y, z, explosion type, fire flag) |
+| `src/GrandCoopV.Protocol/PlayTogetherMessages.cs`, `PlayTogetherRaceCodec.cs` | Strict v1 envelope and payload validation for all 11 operations. The optional boxed Int32 HELLO capability leaves protocol 56 in place. |
 | `src/GrandCoopV.Protocol/SafeArgs.cs` | Bounds-checked, non-throwing network payload readers |
 | `src/GrandCoopV.Protocol/CommandPermissions.cs` | Server-side command authorization matrix and sender-ID stamping rules |
 | `src/GrandCoopV.Core/ServerSessionRouter.cs` | Pure, testable server session router (HELLO gating, host election, wallet ledger, sender stamping, protocol check, command routing) |
+| `src/GrandCoopV.Core/PlayTogetherSessionPolicy.cs`, `PlayTogetherSessionRelay.cs` | Epoch, mode and attempt transitions, attempt leases, capability filtering, targeted Grid and Recover, and one wallet receipt per attempt. The relay shares the router's wallet and membership lock. |
+| `src/GrandCoopV.Core/PlayTogetherProfileCatalog.cs`, `PlayTogetherRaceRoutes.cs` | Phase and media contracts, captured course validation and bounded gate recovery. |
+| `src/GrandCoopV.Core/RaceGridPlanner.cs`, `RaceCourseProgress.cs`, `RaceStandings.cs` | Oriented footprints and surface constraints, independent swept crossings, deterministic ranks and finish eligibility. |
+| `src/GrandCoopV.Core/MissionParticipationObjectivePolicy.cs` | Expiry, authored target binding, cover envelope, contact validation and deduplication. |
 | `src/GrandCoopV.Core/CharacterProfileRouter.cs` | Pure, testable appearance-profile save/load router with authoritative ID binding and rate limiting |
 | `src/GrandCoopV.Core/CoopWalletEngine.cs` | Server-authoritative shared Partner wallet anchored to Host's Story Mode cash |
 | `src/GrandCoopV.Core/PendingPurchaseTracker.cs` | Client-side server-granted purchase callback tracker with 1-second tick expiry pruning |
@@ -76,19 +81,43 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Client/Platform/CoopSessionBus.cs` | Typed in-process session bus (zero `AppDomain` shared-store keys) |
 | `src/GrandCoopV.Client/Platform/CoopLog.cs` | Throttled warning logger using semantic `Class.Method` tags (zero empty catches) |
 | `src/GrandCoopV.Client/PartnerSessionController.cs` | Standalone owner of Partner save guard, isolated Partner co-op weapon loadout persistence (separate from Host & SP save), 60s baseline heartbeats, guarded restore retries, and server-approved shop purchases |
+| `src/GrandCoopV.Client/CoopSettingsMenu.cs`, `MissionParticipationSettings.cs` | F7 settings controls and atomic Host preference storage. |
+| `src/GrandCoopV.Client/PlayTogetherController.cs`, `PlayTogetherClientRelay.cs` | Game-thread lifecycle, bounded event queue, legacy fallback and Classic mode gating. |
+| `src/GrandCoopV.Client/PlayTogetherMissionObserver.cs`, `PlayTogetherObjectives.cs` | Read-only Story mission observations, shared markers and cover confirmation. |
+| `src/GrandCoopV.Client/PlayTogetherRaceRuntime.cs`, `PlayTogetherGridVehicles.cs`, `RaceGridSurfaceProbe.cs`, `PlayTogetherHud.cs` | Native race sampling, matched ride and exact sync identity, surface preflight, collision pairs and gameplay overlay. |
 | `src/GrandCoopV.Client/RoleSessionController.cs` | Standalone owner of client role state (Host/Partner), Host ID tracking, and HELLO handshake retry cadence |
 | `src/GrandCoopV.Client/PartnerSaveBackend.cs` | GTA V backend for `PartnerSaveGuard` delegating model swaps & snapshots to `PlayerModelService` |
 | `src/GrandCoopV.Client/HotReload.cs` | Dev-only (`#if GRANDCOOP_DEVTOOLS`) transactional reload; excluded from release DLLs |
 | `src/GrandCoopV.Client/BugReportController.cs` | Dev-only (`#if GRANDCOOP_DEVTOOLS`) F10 user-initiated bug report prompt capturing GTA V frame + sync state at press time before typing; excluded from release DLLs |
+| `src/GrandCoopV.Client/PlayTogetherCaptureDevTools.cs` | Local opt-in GTA phase, blip, actor and wire trace recorder compiled only with `GRANDCOOP_DEVTOOLS`. |
 | `src/GrandCoopV.Client/WorldTelemetryCollector.cs` | Dev-only (`#if GRANDCOOP_DEVTOOLS`) comprehensive Host/Partner world-state collector; excluded from release DLLs |
 | `src/GrandCoopV.Client/` (split modules, all `<=1100` lines, `GrandCoopV.Client`) | `StoryCoopSyncClient`, `ClientTickAndControls`, `CutsceneAndDialogueSync`, `PartnerRespawnAndRegroup`, `HostStateAndBlipSync`, `MissionVehicleGuard`, `RemoteVehicleCollisionShield`, `RemotePedAnimStabilizer`, `RemoteWeaponAttachmentSync`, `CoopMenu`, `CharacterStudio`, `CharacterStudioMenus`, `CharacterPresets`, `CoopShops`, `CoopWorldInteractions`, `PersonalGarageController`, `PersonalVehicleFactory`, `VehicleStabilizer`, `VehicleCosmeticSync`, `VehicleDoorStabilizer`, `VehicleSeatSwapper`, `NpcAnimationSync`, `PedSyncEnhancer`, `WingmanRideManager`, `PartnerRadioAndHud`, `OutfitSync`, `DoorSync`, `WorldStateSync`, `MeleeSwingSync`, `ScreenEffectAndParticipantSync`, `CompanionProtagonistSync`, `PartnerMissionDirector`, `PartnerMiniObjectives`, `PartnerMissionBannerUi`, `PartnerDirectorSpawnHelpers`, `SpScriptRestorer`, `MissionPropSync`, `MissionExplosionSync` |
-| `tools/wire-peers/` | Real-protocol RAGECOOP-V test harness (`suite`, `standby-host`, `choreo`, `physics-fight`, `record`, `replay`) |
+| `tools/wire-peers/` | Real-protocol RAGECOOP-V test harness (`suite`, `standby-host`, `choreo`, `physics-fight`, `record`, `replay`, `race-sim`) |
 | `tests/GrandCoopV.Tests/` | Unit tests, per-role client→server command contract tests, `CharacterProfileRouter` tests, and 4-client server integration harness |
+
+## Play Together captures and wire playback
+
+The Host selects Mission Participation in F7 Settings. Classic is the default. Off releases Classic and Play Together resources, and a capable Partner displays the negotiated choice as read-only. On a legacy server, the Host can use Classic or switch Classic Off locally.
+
+Production race and combat-cover adapters require live evidence. The candidate entries for `armenian1`, `hao1` and `armenian2` currently share corroborated mission locations where available. The production route registry and calibrated cover sites are empty. Enable a course after two agreeing Story captures including a retry, and record the game build, start and finish cues, exact rival identity, safe grid bounds and ordered gates. Enable contact for a combat phase after verifying the authored target and approach point in-game.
+
+To capture observations, run the DevTools client in a private session and create an empty `%LOCALAPPDATA%/GrandCoopV/capture-play-together` file. The client samples Host movement and blips at 10 Hz and nearby actors at 4 Hz. It flushes a bounded timestamped CSV to the same directory. Remove the opt-in file to stop sampling.
+
+Build the wire peer with the same pinned refs used by the server suite. Run these roles sequentially against an isolated test server:
+
+```text
+race-sim <host> <port> partner <fixture.json> [password]
+race-sim <host> <port> host <fixture.json> [password]
+```
+
+Connect GTA first for the wire Partner pass. The wire Partner waits for its assigned ID and expected model to stream, then uses that ID for both driver and vehicle packets. For the wire Host pass, start the wire Host first and join GTA as a Partner. Approach the fixture's grid point and enter the assigned car. The simulator waits for ownership of that exact ID before starting the race.
+
+The `synthetic` fixture argument runs an unranked road course for local playback. A JSON fixture supplies `Host`, `Rival` and `Grid` positions as three numbers in meters, `VehicleModel` and `RivalPedModel` as signed hashes, `Heading` in degrees, and `Gates` as ordered ten-int rows of ordinal, XYZ decimeters, heading and pitch tenths, width and height decimeters, medium and flags. Optional `Target` and `Cover` points enable a contact check. `Ranked` enables test-wallet settlement for a captured fixture, and `ReverseChunks` exercises out-of-order gate delivery. Wire playback results and the UDP suite establish transport behavior. Record native driveability, exact ownership transfer, authored actor behavior and HUD placement during the GTA passes.
 
 ## Check & CI Gate
 
 - Local check gate (~5s): `bash scripts/check.sh` enforces zero save-flagged `STAT_SET_INT`, zero `F9`/`F12` collisions, zero unchecked `Convert.To*(e.Args...)`, zero stale non-data config paths, zero `BindingFlags.NonPublic` outside `Platform/RageCoopBridge.cs`, zero `AppDomain` keys, single `SET_PLAYER_MODEL` site, zero empty `catch` blocks across ALL of `src/`, zero legacy `StoryCoopSync` namespaces, zero line-number `WarnThrottled` tags, `<=1100`-line file cap, `<=150`-line method cap, and runs the xUnit test suite.
 - Headless ref fetch: `bash scripts/fetch-ci-refs.sh` downloads SHA-256-verified official RAGECOOP-V, SHVDN3, and LemonUI releases (including the `RageCoop.Server` binary for headless smoke testing).
-- Full local & CI build + package: `./build.sh` compiles Server (`GrandCoopV.dll`, .NET 6), Release Client (.NET Framework 4.8), verifies absence of `OnClientHotReloadChunk`, and validates the exact 4-DLL zip manifest (using local `dotnet` when present or Docker SDK 6.0 otherwise).
+- Full local & CI build + package: `./build.sh` compiles Server (`GrandCoopV.dll`, .NET 6), Release Client (.NET Framework 4.8), verifies absence of DevTools hot-reload, snapshot and Play Together capture symbols, and validates the exact 4-DLL zip manifest (using local `dotnet` when present or Docker SDK 6.0 otherwise).
 - Headless server smoke & migration test: `bash scripts/smoke-server.sh <RageCoop.Server>` unpacks the built release zip, seeds a synthetic legacy `StoryCoopSync` config and profile, boots `RageCoop.Server`, and verifies `Loaded 2 script(s) in GrandCoopV.dll` plus migration into `Resources/Server/data/GrandCoopV/`.
 - CI (`.github/workflows/ci.yml`): caches pinned references keyed by `hashFiles('scripts/fetch-ci-refs.sh')`, runs `./build.sh`, runs `scripts/smoke-server.sh`, builds DevTools Client, and uploads the packaged release zip artifact.

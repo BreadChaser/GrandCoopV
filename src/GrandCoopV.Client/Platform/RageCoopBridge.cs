@@ -446,6 +446,36 @@ namespace GrandCoopV.Client
             catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.LookupSyncedVehicle", ex); return null; }
         }
 
+        public static SyncedVehicle LookupSyncedVehicle(int id)
+        {
+            try
+            {
+                var vehicles = VehsByIdField?.GetValue(null) as Dictionary<int, SyncedVehicle>;
+                return vehicles != null && vehicles.TryGetValue(id, out var vehicle) ? vehicle : null;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.LookupSyncedVehicleById", ex); return null; }
+        }
+
+        public static Ped LookupSyncedPed(int id)
+        {
+            try
+            {
+                var peds = PedsByIdField?.GetValue(null) as Dictionary<int, SyncedPed>;
+                return peds != null && peds.TryGetValue(id, out var ped) ? ped?.MainPed : null;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.LookupSyncedPed", ex); return null; }
+        }
+
+        public static int LookupSyncedPedId(Ped ped)
+        {
+            try
+            {
+                var synced = GetPedByHandle?.Invoke(null, new object[] { ped.Handle }) as SyncedPed;
+                return synced?.ID ?? 0;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.LookupSyncedPedId", ex); return 0; }
+        }
+
         public static void ReadEntityPoolSummary(out int pedTot, out int pedLoc, out int pedRem, out int vehTot, out int vehLoc, out int vehRem)
         {
             pedTot = pedLoc = pedRem = vehTot = vehLoc = vehRem = 0;
