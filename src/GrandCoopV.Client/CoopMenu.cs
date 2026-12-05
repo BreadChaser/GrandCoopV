@@ -5,6 +5,7 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Core;
 using GrandCoopV.Protocol;
 using LemonUI;
 using LemonUI.Menus;
@@ -744,7 +745,8 @@ namespace GrandCoopV.Client
             Vector3 destPos = new Vector3(sx, sy, sz);
             if (destPos.LengthSquared() <= 1f) return;
 
-            if (_buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE))
+            bool wasInCutscene = _buddyPlayingCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE);
+            if (wasInCutscene)
             {
                 _pendingCutscene = "";
                 _buddyPlayingCutscene = false;
@@ -755,9 +757,11 @@ namespace GrandCoopV.Client
 
             float dist = me.Position.DistanceTo(destPos);
             float dz = Math.Abs(me.Position.Z - destPos.Z);
-            bool needSeat = inVeh && freeSeatIdx >= 0 && !me.IsInVehicle();
-            if (dist > 5.0f || dz > 2.0f || needSeat)
+            bool partnerInVeh = me.IsInVehicle();
+            if (CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostGotControl, dist, dz, partnerInVeh, inVeh, wasInCutscene, _protectedForHostCutscene))
             {
+                _protectedForHostCutscene = false;
                 SendDiag("BUDDY_CTRL_WARP", string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "d={0:F1}m dz={1:F1}m inVeh={2}", dist, dz, inVeh ? 1 : 0), 0.5);
                 BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_got_control");
@@ -777,10 +781,12 @@ namespace GrandCoopV.Client
             if (destPos.LengthSquared() <= 1f) return;
 
             float dist = me.Position.DistanceTo(destPos);
-            if (dist > 25f || (inVeh && !me.IsInVehicle() && freeSeatIdx >= 0))
+            float dz = Math.Abs(me.Position.Z - destPos.Z);
+            if (CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostCharacterSwitch, dist, dz, me.IsInVehicle(), inVeh, false, false))
             {
                 BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_switch");
-                Notification.PostTicker("~g~Grand Coop V:~w~ Host switched character — regrouping!", false);
+                Notification.PostTicker("~g~Grand Coop V:~w~ Host switched across map — regrouping!", false);
             }
         }
 
