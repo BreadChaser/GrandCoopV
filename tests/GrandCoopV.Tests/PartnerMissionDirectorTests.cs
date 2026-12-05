@@ -288,6 +288,14 @@ namespace GrandCoopV.Tests
             Assert.Equal(5, PartnerMissionDirectorPolicy.ComputeObjectiveTargetCount(DirectorScalingMode.Standard, 0));
             Assert.Equal(8, PartnerMissionDirectorPolicy.ComputeObjectiveTargetCount(DirectorScalingMode.Heavy, 0));
             Assert.Equal(2, PartnerMissionDirectorPolicy.ComputeObjectiveTargetCount(DirectorScalingMode.WildlifeHunt, 0));
+
+            // Quiet drive ally check: heist crew (Companion=0 / Respect=1 / Like=2 or ProtectedStoryAlly) never triggers enemy waves
+            Assert.False(PartnerMissionDirectorPolicy.IsTrueMissionHostile(isStoryAlly: true, relationshipToHost: 1, isInCombat: true));
+            Assert.False(PartnerMissionDirectorPolicy.IsTrueMissionHostile(isStoryAlly: false, relationshipToHost: 1, isInCombat: true));
+            Assert.False(PartnerMissionDirectorPolicy.IsTrueMissionHostile(isStoryAlly: false, relationshipToHost: 3, isInCombat: true));
+            Assert.False(PartnerMissionDirectorPolicy.IsTrueMissionHostile(isStoryAlly: false, relationshipToHost: 4, isInCombat: false));
+            Assert.True(PartnerMissionDirectorPolicy.IsTrueMissionHostile(isStoryAlly: false, relationshipToHost: 4, isInCombat: true));
+            Assert.True(PartnerMissionDirectorPolicy.IsTrueMissionHostile(isStoryAlly: false, relationshipToHost: 5, isInCombat: false));
         }
     }
 }

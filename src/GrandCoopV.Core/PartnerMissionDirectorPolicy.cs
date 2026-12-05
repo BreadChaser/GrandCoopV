@@ -52,6 +52,18 @@ namespace GrandCoopV.Core
             return secondsSinceSpecReceived >= PartnerSpecClearGraceSeconds;
         }
 
+        /// <summary>
+        /// True only for genuine hostile mission enemies — never Story allies (Franklin/Trevor/Michael/
+        /// heist crew whose Relationship is Companion=0/Respect=1/Like=2 even if IsInCombat flips true
+        /// inside the heist van during a quiet drive to the bank).
+        /// </summary>
+        public static bool IsTrueMissionHostile(bool isStoryAlly, int relationshipToHost, bool isInCombat)
+        {
+            if (isStoryAlly) return false;
+            if (relationshipToHost <= 2) return false;
+            return relationshipToHost == 5 || (relationshipToHost == 4 && isInCombat);
+        }
+
         public static int ComputeObjectiveTargetCount(DirectorScalingMode mode, int stashTargetCount)
         {
             switch (mode)

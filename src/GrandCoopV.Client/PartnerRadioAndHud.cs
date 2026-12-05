@@ -190,10 +190,10 @@ namespace GrandCoopV.Client
                 float jy = y + h + 0.002f;
                 float jh = 0.025f;
                 string brief = hud.MissionSpec.PartnerBrief ?? "";
-                if (brief.Length > 84) brief = brief.Substring(0, 81) + "...";
+                if (brief.Length > 98) brief = brief.Substring(0, 95) + "...";
                 string prog = !string.IsNullOrEmpty(hud.MissionProgress) ? (" ~y~[" + hud.MissionProgress + "]~w~") : "";
                 string jobText = "~b~JOB (~w~" + hud.MissionSpec.PartnerRole + prog + "~b~):~w~ " + brief;
-                Function.Call(Hash.DRAW_RECT, x, jy + jh * 0.5f, w + 0.08f, jh, 12, 20, 34, 165);
+                Function.Call(Hash.DRAW_RECT, x, jy + jh * 0.5f, 0.66f, jh, 12, 20, 34, 165);
                 Function.Call(Hash.SET_TEXT_FONT, 0);
                 Function.Call(Hash.SET_TEXT_SCALE, 0.25f, 0.25f);
                 Function.Call(Hash.SET_TEXT_COLOUR, 225, 238, 255, 240);
