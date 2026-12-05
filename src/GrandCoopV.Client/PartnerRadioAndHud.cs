@@ -199,8 +199,12 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_TEXT_COLOUR, 225, 238, 255, 240);
                 Function.Call(Hash.SET_TEXT_CENTRE, true);
                 Function.Call(Hash.SET_TEXT_OUTLINE);
-                Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
-                Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, jobText);
+                Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "CELL_EMAIL_BCON");
+                for (int offset = 0; offset < jobText.Length; offset += 90)
+                {
+                    int len = Math.Min(90, jobText.Length - offset);
+                    Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, jobText.Substring(offset, len));
+                }
                 Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, jy + 0.003f);
             }
         }

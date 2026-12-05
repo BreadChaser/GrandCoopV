@@ -220,9 +220,12 @@ namespace GrandCoopV.Tests
                 Assert.Equal(DirectorScalingMode.HybridEscort, spec.ScalingMode);
             }
 
-            // HybridEscort scales across all 4 mission phases
+            // HybridEscort scales across ground, water, and air phases (never spawns ground pursuit car tails on train/river chases)
             Assert.Equal(3, PartnerMissionDirectorPolicy.ComputeDesiredExtraGroundEnemies(DirectorScalingMode.HybridEscort, DirectorIntensity.Normal, 2, 4, true));
-            Assert.Equal(1, PartnerMissionDirectorPolicy.ComputeDesiredPursuitVehicles(DirectorScalingMode.HybridEscort, DirectorIntensity.Normal, 2, true, 4, true));
+            Assert.Equal(0, PartnerMissionDirectorPolicy.ComputeDesiredPursuitVehicles(DirectorScalingMode.HybridEscort, DirectorIntensity.Normal, 2, true, 4, true));
+            Assert.Equal(0, PartnerMissionDirectorPolicy.ComputeDesiredPursuitVehicles(DirectorScalingMode.Standard, DirectorIntensity.Normal, 2, true, 1, true));
+            Assert.True(PartnerMissionCatalog.TryGetByScriptName("exile3", out PartnerMissionSpec derailedSpec));
+            Assert.True(derailedSpec.RequiresCombatToScale);
             Assert.Equal(1, PartnerMissionDirectorPolicy.ComputeDesiredPatrolBoats(DirectorScalingMode.HybridEscort, DirectorIntensity.Normal, 2, true, 0, false));
             Assert.Equal(1, PartnerMissionDirectorPolicy.ComputeDesiredEscortAircraft(DirectorScalingMode.HybridEscort, DirectorIntensity.Normal, 2, true));
             Assert.Equal(2, PartnerMissionDirectorPolicy.ComputeDesiredEscortAircraft(DirectorScalingMode.HybridEscort, DirectorIntensity.Heavy, 2, true));

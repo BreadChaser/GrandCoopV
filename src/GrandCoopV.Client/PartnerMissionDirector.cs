@@ -347,6 +347,7 @@ namespace GrandCoopV.Client
             bool inCutsceneOrSwitch,
             DateTime now)
         {
+            if (_hostObjectiveCompleteRewarded) return;
             bool hostAirborne = Function.Call<float>(Hash.GET_ENTITY_HEIGHT_ABOVE_GROUND, me.Handle) > 45f &&
                                 me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists() &&
                                 (me.CurrentVehicle.IsPlane || me.CurrentVehicle.IsHelicopter);
