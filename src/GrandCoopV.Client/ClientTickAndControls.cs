@@ -32,7 +32,12 @@ namespace GrandCoopV.Client
             if (!API.IsOnServer)
             {
                 _playTogether.Tick(false, PlayTogetherHud.Now, true, false);
-                if (_roleKnown) _roleSession.Reset();
+                if (_roleKnown)
+                {
+                    _partnerDialogue.Scope.SetRole(null, 0);
+                    _partnerDialogue.Clear();
+                    _roleSession.Reset();
+                }
                 return;
             }
 
@@ -78,65 +83,7 @@ namespace GrandCoopV.Client
                 GuardHostAgainstDuplicateRemoteVehicles();
             }
 
-            // On Buddy: distance-aware Clean World (authoritative Host traffic near Host; living GTA V traffic when far away!)
-            if (_roleKnown && !_isHost)
-            {
-                Ped bMe = Game.Player.Character;
-                bool hasHostPos = _lastSeenHostPos.LengthSquared() > 1f;
-                float hostDist = (bMe != null && bMe.Exists() && hasHostPos) ? bMe.Position.DistanceTo(_lastSeenHostPos) : 0f;
-                bool suppressNow = CleanWorldPolicy.ShouldSuppressLocalWorld(_cleanWorldEnabled, hasHostPos, hostDist, _lastHostInMission, _suppressingLocalWorld);
-                if (!_cleanWorldInitialized || suppressNow != _suppressingLocalWorld)
-                {
-                    _cleanWorldInitialized = true;
-                    _suppressingLocalWorld = suppressNow;
-                    RageCoopBridge.ApplyPartnerTrafficSuppression(suppressNow);
-                }
-                if (_suppressingLocalWorld)
-                {
-                    Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 0);
-                    Function.Call(Hash.SET_PED_POPULATION_BUDGET, 0);
-                    Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
-                    Function.Call(Hash.SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
-                    Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
-                    Function.Call(Hash.SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
-                    Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f, 0f);
-                }
-
-                TickSmoothRegroup();
-                TickPendingDialogue();
-                TickPendingCutscene();
-                TickBuddyAutoRespawnAndRegroup();
-                _doorSync.TickBuddyDoorSync();
-                TickBuddyWingmanSeat();
-                bool blockedByUiOrCut = _menuOpen || API.IsChatFocused || _buddyPlayingCutscene ||
-                                        _smoothRegroupPhase != SmoothRegroupPhase.Idle ||
-                                        Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
-                bool extInvincible = _protectedForHostCutscene || _buddyDowned || _smoothRegroupProtectApplied ||
-                                     _buddySpawnProtectUntil != DateTime.MinValue;
-                _fxAndParticipant.TickPartner(
-                    bMe, now, _currentHostPlayerId, GetHostRemotePed(), _lastSeenHostPos,
-                    _meleeSync, blockedByUiOrCut, extInvincible, _playTogether.SuppressRegroup);
-                bool companionCutscene = _buddyPlayingCutscene ||
-                                         Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
-                                         Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
-                _companions.TickPartner(
-                    bMe, GetHostRemotePed(), now, companionCutscene, _buddyGroup,
-                    GetRemotePlayerPed, _outfitSync.TryApplyCachedHostOutfitToPed);
-                _npcAnims.TickPartner(now);
-                if (_playTogether.ClassicEnabled) _missionDirector.TickPartner(_lastHostInMission, now, companionCutscene, _menuOpen);
-                _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
-                    _coopHudEnabled && !_playTogether.OwnsRaceHud,
-                    _lastHostInMission,
-                    _menuOpen,
-                    _buddyPlayingCutscene,
-                    _lastHostHasObj,
-                    _lastHostObjPos,
-                    _lastHostObjHint,
-                    _lastHostHpPct,
-                    _lastHostArmorVal,
-                    _missionDirector.ActiveSpec,
-                    _missionDirector.PartnerProgressSummary));
-            }
+            if (_roleKnown && !_isHost) TickPartnerFrame(now);
 
             // Every 200ms on Host: fast detection of dialogue lines, cutscenes & ally mission vehicle durability shield
             if (_roleKnown && _isHost && (now - _lastTick200).TotalMilliseconds >= 200)
@@ -213,7 +160,7 @@ namespace GrandCoopV.Client
                 Ped tm = Game.Player.Character;
                 Vector3 tmPos = (tm != null && tm.Exists()) ? tm.Position : Vector3.Zero;
                 _worldTelemetry.Tick(now, new WorldTelemetryCollector.Context(
-                    _isHost, _buddyPlayingCutscene, _isHost ? _hostCutsceneSentName : _activeCutsceneName, _lastSyncedDialogueTag,
+                    _isHost, _buddyPlayingCutscene, _isHost ? _hostCutsceneSentName : _activeCutsceneName, _isHost ? _lastHostDialogueTag : _partnerDialogue.LastTag,
                     _missionProps.HostPropCount, _missionProps.MirrorCount, _lastHostHasObj, _lastHostObjPos,
                     GetRemotePlayerPed, IsRemoteSyncedVehicle, _radioHud.GetVehicleSyncIdForRadio, _missionProps.IsManagedHandle,
                     _suppressingLocalWorld, _pendingCutscene, _pendingCutsceneUsedMask, _companions.FormatTelemetrySummary(_isHost, tmPos), _lastSeenHostPos));
@@ -222,6 +169,66 @@ namespace GrandCoopV.Client
         }
 
 
+
+        private void TickPartnerFrame(DateTime now)
+        {
+            // Use Host traffic nearby and allow local traffic when the Partner is far away.
+            Ped bMe = Game.Player.Character;
+            bool hasHostPos = _lastSeenHostPos.LengthSquared() > 1f;
+            float hostDist = (bMe != null && bMe.Exists() && hasHostPos) ? bMe.Position.DistanceTo(_lastSeenHostPos) : 0f;
+            bool suppressNow = CleanWorldPolicy.ShouldSuppressLocalWorld(_cleanWorldEnabled, hasHostPos, hostDist, _lastHostInMission, _suppressingLocalWorld);
+            if (!_cleanWorldInitialized || suppressNow != _suppressingLocalWorld)
+            {
+                _cleanWorldInitialized = true;
+                _suppressingLocalWorld = suppressNow;
+                RageCoopBridge.ApplyPartnerTrafficSuppression(suppressNow);
+            }
+            if (_suppressingLocalWorld)
+            {
+                Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 0);
+                Function.Call(Hash.SET_PED_POPULATION_BUDGET, 0);
+                Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                Function.Call(Hash.SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                Function.Call(Hash.SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
+                Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f, 0f);
+            }
+
+            TickSmoothRegroup();
+            if (_mediaSyncEnabled) _partnerDialogue.Tick(SendTelemetry);
+            TickPendingCutscene();
+            TickBuddyAutoRespawnAndRegroup();
+            _doorSync.TickBuddyDoorSync();
+            TickBuddyWingmanSeat();
+            bool blockedByUiOrCut = _menuOpen || API.IsChatFocused || _buddyPlayingCutscene ||
+                                    _smoothRegroupPhase != SmoothRegroupPhase.Idle ||
+                                    Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+            bool extInvincible = _protectedForHostCutscene || _buddyDowned || _smoothRegroupProtectApplied ||
+                                 _buddySpawnProtectUntil != DateTime.MinValue;
+            _fxAndParticipant.TickPartner(
+                bMe, now, _currentHostPlayerId, GetHostRemotePed(), _lastSeenHostPos,
+                _meleeSync, blockedByUiOrCut, extInvincible, _playTogether.SuppressRegroup);
+            bool companionCutscene = _buddyPlayingCutscene ||
+                                     Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
+                                     Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+            _companions.TickPartner(
+                bMe, GetHostRemotePed(), now, companionCutscene, _buddyGroup,
+                GetRemotePlayerPed, _outfitSync.TryApplyCachedHostOutfitToPed);
+            _npcAnims.TickPartner(now);
+            if (_playTogether.ClassicEnabled) _missionDirector.TickPartner(_lastHostInMission, now, companionCutscene, _menuOpen);
+            _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
+                _coopHudEnabled && !_playTogether.OwnsRaceHud,
+                _lastHostInMission,
+                _menuOpen,
+                _buddyPlayingCutscene,
+                _lastHostHasObj,
+                _lastHostObjPos,
+                _lastHostObjHint,
+                _lastHostHpPct,
+                _lastHostArmorVal,
+                _missionDirector.ActiveSpec,
+                _missionDirector.PartnerProgressSummary));
+        }
 
         private Ped GetHostRemotePed()
         {

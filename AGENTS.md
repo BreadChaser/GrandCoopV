@@ -35,6 +35,11 @@ Quick operational reference for building, testing, and contributing to Grand Coo
     -p:DefineConstants=GRANDCOOP_DEVTOOLS
   ```
 
+## Audio and appearance code map
+
+- **Client** — `NativeAudioState` guards Host ally task clears and vehicle radio writes. `CutsceneAndDialogueSync` captures Host dialogue, and `PartnerDialogueReplay` owns text-bank loading and native replay. `OutfitSync` applies matching Story outfits, and `CharacterStudio` maintains Freemode profiles.
+- **Core** — `AudioFidelityPolicy`, `DialogueSyncPolicy`, `DialogueReplayScope`, `PedOutfit`, and `WorldDiffAnalyzer` provide host-testable audio, replay, appearance, and telemetry rules.
+
 ## Play Together code map
 
 - **Client** — `CoopSettingsMenu` and `MissionParticipationSettings` own the F7 mode selection. `PlayTogetherController` and `PlayTogetherClientRelay` own negotiation, Classic gating and cleanup. The observer, objective, race, grid, surface and HUD modules handle the GTA boundary.

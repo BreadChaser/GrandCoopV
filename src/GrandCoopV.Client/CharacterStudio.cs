@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using GTA;
@@ -19,6 +21,8 @@ namespace GrandCoopV.Client
     {
         private DateTime _lastReqSentAt = DateTime.MinValue;
         private DateTime _lastRemoteSyncTick = DateTime.MinValue;
+        private readonly Stopwatch _remoteAppearanceClock = Stopwatch.StartNew();
+        private const int RemoteFaceCheckIntervalMs = 2500;
         private DateTime _lastLocalMaintainTick = DateTime.MinValue;
         private DateTime _lastLiveSyncSentAt = DateTime.MinValue;
 
@@ -36,9 +40,10 @@ namespace GrandCoopV.Client
             public int PedHandle;
             public int ProfileHash;
             public int ModelHash;
+            public long LastFaceCheckMs;
         }
 
-        // Remote player profiles synced from server + change-tracking cache (no redundant 1.5s re-apply!)
+        // Remote player profiles and the appearance applied to each streamed ped.
         private readonly Dictionary<int, CharProfile> _remoteProfiles = new Dictionary<int, CharProfile>();
         private readonly Dictionary<int, int> _remoteProfileHashes = new Dictionary<int, int>();
         private readonly Dictionary<int, AppliedRemoteState> _appliedRemoteStates = new Dictionary<int, AppliedRemoteState>();
@@ -692,26 +697,25 @@ namespace GrandCoopV.Client
             if (rp == null || !rp.Exists()) return;
 
             int pedModel = rp.Model.Hash;
-            if (!IsFreemodeModel(pedModel))
+            if (!IsFreemodeModel(pedModel) || pedModel != prof.TargetModelHash)
             {
-                // Remote ped is not a Freemode model yet — invalidate cache so it applies the instant RAGECOOP swaps it
+                // Wait for the streamed model to match the profile before writing model-specific variations.
                 _appliedRemoteStates.Remove(playerId);
                 return;
             }
 
-            AppliedRemoteState prev;
-            bool hasPrev = _appliedRemoteStates.TryGetValue(playerId, out prev);
-            bool modelMatchesProfile = (pedModel == prof.TargetModelHash);
-
-            // Only re-apply full head blend when ped handle changed (respawn/restream), profile changed, or model changed;
-            // still repair any individual clothing/prop slot clobbered by RAGECOOP's 8-bit byte Clothes sync (drawables >= 256).
-            if (hasPrev &&
-                prev.PedHandle == rp.Handle &&
-                prev.ProfileHash == profileHash &&
-                prev.ModelHash == pedModel &&
-                modelMatchesProfile)
+            long nowMs = _remoteAppearanceClock.ElapsedMilliseconds;
+            if (_appliedRemoteStates.TryGetValue(playerId, out AppliedRemoteState previous) &&
+                previous.PedHandle == rp.Handle && previous.ProfileHash == profileHash && previous.ModelHash == pedModel)
             {
+                // RAGECOOP can overwrite local clothing variations on the same streamed handle.
                 ApplyClothingAndPropsOnly(rp.Handle, prof);
+                if (nowMs - previous.LastFaceCheckMs >= RemoteFaceCheckIntervalMs)
+                {
+                    ApplyFreemodeFace(rp.Handle, prof, !HeadBlendMatches(rp.Handle, prof));
+                    previous.LastFaceCheckMs = nowMs;
+                    _appliedRemoteStates[playerId] = previous;
+                }
                 return;
             }
 
@@ -720,7 +724,8 @@ namespace GrandCoopV.Client
             {
                 PedHandle = rp.Handle,
                 ProfileHash = profileHash,
-                ModelHash = pedModel
+                ModelHash = pedModel,
+                LastFaceCheckMs = nowMs
             };
         }
 
@@ -773,67 +778,86 @@ namespace GrandCoopV.Client
 
         private static void ApplyFreemodeAppearanceToPed(Ped ped, CharProfile p, bool applyHeadBlend)
         {
-            if (ped == null || !ped.Exists() || p == null) return;
-            int h = ped.Handle;
+            if (ped == null || !ped.Exists() || p == null || !IsFreemodeModel(ped.Model.Hash) ||
+                ped.Model.Hash != p.TargetModelHash) return;
+            ApplyFreemodeFace(ped.Handle, p, applyHeadBlend);
+            ApplyClothingAndPropsOnly(ped.Handle, p);
+        }
 
-            // 1. Head Blend (Face Heritage & Skin Tone Mix)
+        // GET_PED_HEAD_BLEND_DATA writes nine fields in eight-byte native slots.
+        [StructLayout(LayoutKind.Explicit, Size = 72)]
+        private struct HeadBlendData
+        {
+            [FieldOffset(0)] public int ShapeFirst;
+            [FieldOffset(8)] public int ShapeSecond;
+            [FieldOffset(16)] public int ShapeThird;
+            [FieldOffset(24)] public int SkinFirst;
+            [FieldOffset(32)] public int SkinSecond;
+            [FieldOffset(40)] public int SkinThird;
+            [FieldOffset(48)] public float ShapeMix;
+            [FieldOffset(56)] public float SkinMix;
+            [FieldOffset(64)] public float ThirdMix;
+        }
+
+        private static bool HeadBlendMatches(int handle, CharProfile profile)
+        {
+            IntPtr data = Marshal.AllocHGlobal(Marshal.SizeOf<HeadBlendData>());
+            try
+            {
+                if (!Function.Call<bool>(Hash.GET_PED_HEAD_BLEND_DATA, handle, data)) return false;
+                var blend = Marshal.PtrToStructure<HeadBlendData>(data);
+                int father = Clamp(profile.Father, 0, 45);
+                int mother = Clamp(profile.Mother, 0, 45);
+                return blend.ShapeFirst == father && blend.ShapeSecond == mother && blend.ShapeThird == 0 &&
+                       blend.SkinFirst == father && blend.SkinSecond == mother && blend.SkinThird == 0 &&
+                       Math.Abs(blend.ShapeMix - Clamp(profile.ShapeMix, 0, 100) / 100f) < 0.005f &&
+                       Math.Abs(blend.SkinMix - Clamp(profile.SkinMix, 0, 100) / 100f) < 0.005f &&
+                       Math.Abs(blend.ThirdMix) < 0.005f;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(data);
+            }
+        }
+
+        private static void ApplyFreemodeFace(int handle, CharProfile profile, bool applyHeadBlend)
+        {
             if (applyHeadBlend)
             {
-                float shapeMix = Clamp(p.ShapeMix, 0, 100) / 100f;
-                float skinMix = Clamp(p.SkinMix, 0, 100) / 100f;
-                int fa = Clamp(p.Father, 0, 45);
-                int mo = Clamp(p.Mother, 0, 45);
-                Function.Call(Hash.SET_PED_HEAD_BLEND_DATA, h, fa, mo, 0, fa, mo, 0, shapeMix, skinMix, 0f, false);
+                float shapeMix = Clamp(profile.ShapeMix, 0, 100) / 100f;
+                float skinMix = Clamp(profile.SkinMix, 0, 100) / 100f;
+                int father = Clamp(profile.Father, 0, 45);
+                int mother = Clamp(profile.Mother, 0, 45);
+                Function.Call(Hash.SET_PED_HEAD_BLEND_DATA, handle, father, mother, 0, father, mother, 0, shapeMix, skinMix, 0f, false);
             }
 
-            // 2. Hair Style (comp 2) + Hair Color & Highlight + Eye Color
-            int maxHair = Math.Max(1, Function.Call<int>(Hash.GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, h, 2));
-            int hairDraw = Clamp(p.HairDrawable, 0, maxHair - 1);
-            if (Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, h, 2) != hairDraw)
-            {
-                Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 2, hairDraw, 0, 0);
-            }
-            Function.Call(Hash.SET_PED_HAIR_TINT, h, Clamp(p.HairColor, 0, 63), Clamp(p.HairHighlight, 0, 63));
-            Function.Call(Hash.SET_HEAD_BLEND_EYE_COLOR, h, Clamp(p.EyeColor, 0, 31));
+            int maxHair = Math.Max(1, Function.Call<int>(Hash.GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, handle, 2));
+            int hair = Clamp(profile.HairDrawable, 0, maxHair - 1);
+            if (Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, handle, 2) != hair)
+                Function.Call(Hash.SET_PED_COMPONENT_VARIATION, handle, 2, hair, 0, 0);
 
-            // 3. Facial Hair / Beard (overlay 1, colorType 1)
-            if (p.Beard < 0)
-            {
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 1, 255, 0f);
-            }
-            else
-            {
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 1, Clamp(p.Beard, 0, 28), 1.0f);
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, h, 1, 1, Clamp(p.BeardColor, 0, 63), Clamp(p.BeardColor, 0, 63));
-            }
+            // Story Mode natives expose the palette, but no per-ped getter for the applied hair tints.
+            Function.Call(Hash.SET_PED_HAIR_TINT, handle, Clamp(profile.HairColor, 0, 63), Clamp(profile.HairHighlight, 0, 63));
+            int eyeColor = Clamp(profile.EyeColor, 0, 31);
+            if (applyHeadBlend || Function.Call<int>(Hash.GET_HEAD_BLEND_EYE_COLOR, handle) != eyeColor)
+                Function.Call(Hash.SET_HEAD_BLEND_EYE_COLOR, handle, eyeColor);
 
-            // 4. Eyebrows (overlay 2, colorType 1)
-            Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 2, Clamp(p.Eyebrows, 0, 33), 1.0f);
-            Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, h, 2, 1, Clamp(p.EyebrowColor, 0, 63), Clamp(p.EyebrowColor, 0, 63));
+            ApplyHeadOverlay(handle, 1, profile.Beard < 0 ? 255 : Clamp(profile.Beard, 0, 28), 1f, 1, profile.BeardColor);
+            ApplyHeadOverlay(handle, 2, Clamp(profile.Eyebrows, 0, 33), 1f, 1, profile.EyebrowColor);
+            ApplyHeadOverlay(handle, 4, profile.Makeup < 0 ? 255 : Clamp(profile.Makeup, 0, 74), 0.85f);
+            ApplyHeadOverlay(handle, 8, profile.Lipstick < 0 ? 255 : Clamp(profile.Lipstick, 0, 9), 0.85f, 2, profile.LipstickColor);
+        }
 
-            // 5. Makeup (overlay 4)
-            if (p.Makeup < 0)
+        private static void ApplyHeadOverlay(int handle, int slot, int overlay, float opacity, int colorType = 0, int tint = 0)
+        {
+            // The overlay getter reports the index only. Reassert active overlays to repair opacity and tint.
+            if (overlay != 255 || Function.Call<int>(Hash.GET_PED_HEAD_OVERLAY, handle, slot) != 255)
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY, handle, slot, overlay, overlay == 255 ? 0f : opacity);
+            if (overlay != 255 && colorType != 0)
             {
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 4, 255, 0f);
+                int color = Clamp(tint, 0, 63);
+                Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, handle, slot, colorType, color, color);
             }
-            else
-            {
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 4, Clamp(p.Makeup, 0, 74), 0.85f);
-            }
-
-            // 6. Lipstick (overlay 8, colorType 2)
-            if (p.Lipstick < 0)
-            {
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 8, 255, 0f);
-            }
-            else
-            {
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY, h, 8, Clamp(p.Lipstick, 0, 9), 0.85f);
-                Function.Call(Hash.SET_PED_HEAD_OVERLAY_TINT, h, 8, 2, Clamp(p.LipstickColor, 0, 63), Clamp(p.LipstickColor, 0, 63));
-            }
-
-            // 7 & 8. Clothing Components & Props (clamped to valid drawables/textures, only set when changed)
-            ApplyClothingAndPropsOnly(h, p);
         }
 
         private static void ApplyClothingAndPropsOnly(int h, CharProfile p)

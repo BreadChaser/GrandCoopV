@@ -167,25 +167,23 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // 2. Mission Dialogue Audio + Subtitles capture (scripted conversations AND cellphone calls)
-            bool isPhoneCall = Function.Call<bool>(Hash.IS_MOBILE_PHONE_CALL_ONGOING);
-            bool convOngoing = isPhoneCall || Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING);
-            long nowMs = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
-            if (convOngoing)
-            {
-                if (!_dialogueDiscoveryDone) DiscoverDialogueGlobals();
-                if (_dialogueBase > 0)
-                {
-                    string textBlock = ReadGlobalString(_dialogueBase + 787, 24);
-                    string rootLabel = ReadGlobalString(_dialogueBase + 330, 24);
+            CheckHostDialogue();
+        }
 
-                    // Same textBlock|rootLabel is sent at most once per cooldown (repeating banter roots flicker between lines).
-                    if (!string.IsNullOrEmpty(textBlock) && !string.IsNullOrEmpty(rootLabel) &&
-                        _dialogueGate.OnOngoing(textBlock + "|" + rootLabel, nowMs))
-                    {
-                        SendHostDialogueStart(textBlock, rootLabel, isPhoneCall);
-                    }
-                }
+        private void CheckHostDialogue()
+        {
+            bool phone = Function.Call<bool>(Hash.IS_MOBILE_PHONE_CALL_ONGOING);
+            long nowMs = _dialogueClock.ElapsedMilliseconds;
+            if (phone || Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING))
+            {
+                _dialogueGate.OnActivity();
+                if (!_dialogueDiscoveryDone) DiscoverDialogueGlobals();
+                if (_dialogueBase <= 0) return;
+
+                string block = ReadGlobalString(_dialogueBase + 787, 24);
+                string root = ReadGlobalString(_dialogueBase + 330, 24);
+                if (block.Length > 0 && root.Length > 0 && _dialogueGate.OnOngoing(block + "|" + root, nowMs))
+                    SendHostDialogueStart(block, root, phone);
             }
             else if (_dialogueGate.OnIdle(nowMs))
             {
@@ -222,7 +220,7 @@ namespace GrandCoopV.Client
             }
 
             // The optional 5th argument keeps non-phone dialogue byte-compatible with older clients.
-            _lastSyncedDialogueTag = textBlock + ":" + rootLabel;
+            _lastHostDialogueTag = textBlock + ":" + rootLabel;
             if (isPhoneCall) API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString(), true);
             else API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString());
             if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured " + (isPhoneCall ? "phone call: " : "dialogue: ") + textBlock + " / " + rootLabel + " (" + spkSb + ")");
@@ -233,209 +231,28 @@ namespace GrandCoopV.Client
         // ============================================================
         private void OnDialogueStartReceived(CustomEventReceivedArgs e)
         {
-            if (!_running || !_mediaSyncEnabled || e.Args == null || e.Args.Length < 3) return;
-            string block = e.Args[0] as string ?? "";
-            string root = e.Args[1] as string ?? "";
-            string speakers = e.Args[2] as string ?? "";
-            string lines = e.Args.Length >= 4 ? (e.Args[3] as string ?? "") : "";
-            if (string.IsNullOrEmpty(block) || string.IsNullOrEmpty(root)) return;
-            _lastSyncedDialogueTag = block + ":" + root;
-            bool hostSawPhone = SafeArgs.TryGetBool(e.Args, 4, out bool phoneFlag) && phoneFlag;
-            bool isPhone = DialogueSyncPolicy.IsPhoneCall(hostSawPhone, root);
+            if (!_running || !_mediaSyncEnabled || !DialogueStartMessage.TryDecode(e?.Args, out DialogueStartMessage message)) return;
 
+            // Even an unusable START owns its eventual v56 STOP.
+            DialogueReplayInstance instance = _partnerDialogue.Scope.ReceiveStart();
+            if (!instance.IsValid || string.IsNullOrWhiteSpace(message.BlockName) || string.IsNullOrWhiteSpace(message.RootName)) return;
             API.QueueAction(() =>
             {
-                if (_isHost || !_running) return;
-                _pendingDlg = true;
-                _pendingDlgBlock = block;
-                _pendingDlgRoot = root;
-                _pendingDlgSpeakers = speakers;
-                _pendingDlgLines = lines;
-                _pendingDlgPhone = isPhone;
-                _pendingDlgSlot = 7;
-                _pendingDlgRequestedAt = DateTime.UtcNow;
-
-                Function.Call(Hash.REQUEST_ADDITIONAL_TEXT, block, 7);
+                if (_running && _mediaSyncEnabled && _roleKnown && !_isHost && API.IsOnServer)
+                    _partnerDialogue.Request(instance, message);
             });
         }
 
         private void OnDialogueStopReceived(CustomEventReceivedArgs e)
         {
-            if (!_running) return;
+            if (!_running || !_mediaSyncEnabled) return;
+            DialogueReplayInstance instance = _partnerDialogue.Scope.ReceiveStop();
+            if (!instance.IsValid) return;
             API.QueueAction(() =>
             {
-                if (_isHost || !_running) return;
-                _pendingDlg = false;
-                if (Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING))
-                {
-                    Function.Call(Hash.STOP_SCRIPTED_CONVERSATION, false);
-                }
+                if (_running && _mediaSyncEnabled && _roleKnown && !_isHost && API.IsOnServer)
+                    _partnerDialogue.Stop(instance);
             });
-        }
-
-        private void TickPendingDialogue()
-        {
-            if (!_pendingDlg || _isHost) return;
-
-            double elapsed = (DateTime.UtcNow - _pendingDlgRequestedAt).TotalMilliseconds;
-            bool loaded = Function.Call<bool>(Hash.HAS_ADDITIONAL_TEXT_LOADED, _pendingDlgSlot);
-
-            if (!loaded)
-            {
-                // Fallback to slot 6 if slot 7 didn't load within 700ms
-                if (elapsed > 700 && _pendingDlgSlot == 7)
-                {
-                    _pendingDlgSlot = 6;
-                    Function.Call(Hash.REQUEST_ADDITIONAL_TEXT, _pendingDlgBlock, 6);
-                }
-                else if (elapsed > 3500)
-                {
-                    _pendingDlg = false;
-                    SendTelemetry("DLG_TIMEOUT block=" + _pendingDlgBlock + " root=" + _pendingDlgRoot);
-                }
-                return;
-            }
-
-            _pendingDlg = false;
-
-            try
-            {
-                if (Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING))
-                {
-                    Function.Call(Hash.STOP_SCRIPTED_CONVERSATION, false);
-                }
-
-                Function.Call(Hash.CREATE_NEW_SCRIPTED_CONVERSATION);
-
-                int defaultSpeaker = 0;
-                bool hasDefaultSpeaker = false;
-                if (!string.IsNullOrEmpty(_pendingDlgSpeakers))
-                {
-                    string[] spkParts = _pendingDlgSpeakers.Split('|');
-                    for (int i = 0; i < spkParts.Length; i++)
-                    {
-                        int colon = spkParts[i].IndexOf(':');
-                        if (colon <= 0) continue;
-                        int slot;
-                        if (!int.TryParse(spkParts[i].Substring(0, colon), out slot)) continue;
-                        string voice = spkParts[i].Substring(colon + 1);
-                        if (string.IsNullOrEmpty(voice)) continue;
-
-                        Function.Call(Hash.ADD_PED_TO_CONVERSATION, slot, 0, voice);
-                        if (!hasDefaultSpeaker)
-                        {
-                            defaultSpeaker = slot;
-                            hasDefaultSpeaker = true;
-                        }
-                    }
-                }
-
-                string slData = "";
-                string slLabel = _pendingDlgRoot + "SL";
-                if (Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, slLabel))
-                {
-                    slData = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, slLabel) ?? "";
-                }
-
-                int added = 0;
-                List<string> lineLabels = new List<string>();
-                if (!string.IsNullOrEmpty(_pendingDlgLines))
-                {
-                    string[] rawLines = _pendingDlgLines.Split('|');
-                    for (int i = 0; i < rawLines.Length; i++)
-                    {
-                        if (!string.IsNullOrEmpty(rawLines[i])) lineLabels.Add(rawLines[i]);
-                    }
-                }
-
-                if (lineLabels.Count > 0)
-                {
-                    for (int i = 0; i < lineLabels.Count; i++)
-                    {
-                        string lbl = lineLabels[i];
-                        string audioLbl = lbl + "A";
-                        if (!Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, audioLbl)) continue;
-
-                        string audioFile = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, audioLbl);
-                        if (string.IsNullOrEmpty(audioFile)) continue;
-
-                        int spk = GetSlIndex(slData, i * 3, defaultSpeaker);
-                        int lst = GetSlIndex(slData, i * 3 + 1, 0);
-                        int aud = GetSlIndex(slData, i * 3 + 2, 1);
-                        string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, lbl) ? lbl : audioFile;
-
-                        AddConversationLine(spk, audioFile, sub, lst, aud, false, _pendingDlgPhone);
-                        added++;
-                    }
-                }
-
-                if (added == 0)
-                {
-                    // Standard numbered lines: ROOT_1A, ROOT_2A, ...
-                    for (int i = 0; i < 40; i++)
-                    {
-                        string lbl = _pendingDlgRoot + "_" + (i + 1);
-                        string audioLbl = lbl + "A";
-                        if (!Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, audioLbl)) break;
-
-                        string audioFile = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, audioLbl);
-                        if (string.IsNullOrEmpty(audioFile)) break;
-
-                        int spk = GetSlIndex(slData, i * 3, defaultSpeaker);
-                        int lst = GetSlIndex(slData, i * 3 + 1, 0);
-                        int aud = GetSlIndex(slData, i * 3 + 2, 1);
-                        string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, lbl) ? lbl : audioFile;
-
-                        AddConversationLine(spk, audioFile, sub, lst, aud, false, _pendingDlgPhone);
-                        added++;
-                    }
-                }
-
-                if (added == 0)
-                {
-                    // Single-line conversation: ROOTA
-                    string singleAudioLbl = _pendingDlgRoot + "A";
-                    if (Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, singleAudioLbl))
-                    {
-                        string audioFile = Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, singleAudioLbl);
-                        if (!string.IsNullOrEmpty(audioFile))
-                        {
-                            int spk = GetSlIndex(slData, 0, defaultSpeaker);
-                            int lst = GetSlIndex(slData, 1, 0);
-                            int aud = GetSlIndex(slData, 2, 1);
-                            string sub = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, _pendingDlgRoot) ? _pendingDlgRoot : audioFile;
-
-                            AddConversationLine(spk, audioFile, sub, lst, aud, true, _pendingDlgPhone);
-                            added++;
-                        }
-                    }
-                }
-
-                if (added > 0)
-                {
-                    // Phone calls need the phone pipeline: START_SCRIPT_CONVERSATION would play 3D speech from ped 0 at (0,0,0).
-                    if (_pendingDlgPhone) Function.Call(Hash.START_SCRIPT_PHONE_CONVERSATION, true, true);
-                    else Function.Call(Hash.START_SCRIPT_CONVERSATION, true, true, false, false);
-                }
-                SendTelemetry("DLG_REPLAY block=" + _pendingDlgBlock + " root=" + _pendingDlgRoot + " slot=" + _pendingDlgSlot + " added=" + added + " slLen=" + slData.Length + (_pendingDlgPhone ? " phone=1" : ""));
-            }
-            catch (Exception ex) { SendTelemetry("DLG_ERR: " + ex.Message); }
-        }
-
-        // headset + pad-call flags route the line through the phone/headset path instead of world-space speech.
-        private static void AddConversationLine(int spk, string audioFile, string sub, int lst, int aud, bool single, bool phone)
-        {
-            Function.Call(Hash.ADD_LINE_TO_CONVERSATION, spk, audioFile, sub, lst, aud, single, phone, phone, false, 0, false, false, false);
-        }
-
-        private static int GetSlIndex(string sl, int pos, int fallback)
-        {
-            if (string.IsNullOrEmpty(sl) || pos < 0 || pos >= sl.Length) return fallback;
-            char c = sl[pos];
-            if (c >= '0' && c <= '9') return c - '0';
-            if (c >= 'A' && c <= 'Z') return 10 + (c - 'A');
-            if (c >= 'a' && c <= 'z') return 10 + (c - 'a');
-            return fallback;
         }
 
         private void SnapshotHostPreCutsceneRemoteVehicles()

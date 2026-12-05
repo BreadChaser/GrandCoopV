@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace GrandCoopV.Core
 {
@@ -16,6 +17,71 @@ namespace GrandCoopV.Core
                    r.EndsWith("_PHONE", StringComparison.Ordinal) ||
                    r.EndsWith("_CALL", StringComparison.Ordinal);
         }
+
+        public static List<DialogueConversationLine> ResolveLines(string root, string receivedLabels, int defaultSpeaker,
+            Func<string, string> readAudioLabel, Func<string, bool> hasSubtitle)
+        {
+            string slData = readAudioLabel(root + "SL") ?? "";
+            var lines = new List<DialogueConversationLine>();
+            if (!string.IsNullOrEmpty(receivedLabels))
+            {
+                string[] labels = receivedLabels.Split('|');
+                for (int i = 0; i < labels.Length; i++)
+                    TryAddLine(labels[i], i, false);
+                return lines;
+            }
+
+            // Older Hosts may send only a root. Their lines use numbered or single-line GXT labels.
+            for (int i = 0; i < 40; i++)
+            {
+                string label = root + "_" + (i + 1).ToString(CultureInfo.InvariantCulture);
+                if (!TryAddLine(label, i, false)) break;
+            }
+            if (lines.Count == 0) TryAddLine(root, 0, true);
+            return lines;
+
+            bool TryAddLine(string label, int index, bool single)
+            {
+                if (string.IsNullOrWhiteSpace(label)) return false;
+                string audio = readAudioLabel(label + "A");
+                if (string.IsNullOrWhiteSpace(audio) || audio.Equals("NULL", StringComparison.OrdinalIgnoreCase)) return false;
+                int pos = index * 3;
+                lines.Add(new DialogueConversationLine(audio, hasSubtitle(label) ? label : audio,
+                    ReadSlIndex(slData, pos, defaultSpeaker), ReadSlIndex(slData, pos + 1, 0),
+                    ReadSlIndex(slData, pos + 2, 1), single));
+                return true;
+            }
+        }
+
+        private static int ReadSlIndex(string slData, int pos, int fallback)
+        {
+            if (pos >= slData.Length) return fallback;
+            char c = char.ToUpperInvariant(slData[pos]);
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'A' && c <= 'Z') return 10 + (c - 'A');
+            return fallback;
+        }
+    }
+
+    public readonly struct DialogueConversationLine
+    {
+        public string Audio { get; }
+        public string Subtitle { get; }
+        public int Speaker { get; }
+        public int Listener { get; }
+        public int Audibility { get; }
+        public bool Single { get; }
+
+        internal DialogueConversationLine(string audio, string subtitle, int speaker, int listener, int audibility, bool single)
+        {
+            Audio = audio;
+            Subtitle = subtitle;
+            Speaker = speaker;
+            Listener = listener;
+            Audibility = audibility;
+            Single = single;
+        }
+
     }
 
     // Stops repeating banter roots (e.g. HUNT1_BANTER) from restarting every second and stops brief gaps between
@@ -28,29 +94,30 @@ namespace GrandCoopV.Core
 
         private readonly Dictionary<string, long> _lastStartMs = new Dictionary<string, long>();
         private bool _active;
-        private bool _suppressed;
+        private bool _sentStart;
         private string _key = string.Empty;
         private long _idleSinceMs = -1;
 
         public bool IsActive => _active;
 
+        // The engine can report activity while the script's block and root globals are still unavailable.
+        public void OnActivity() => _idleSinceMs = -1;
+
         // Host sees a conversation. Returns true when a START must be sent to Partners.
         public bool OnOngoing(string key, long nowMs)
         {
-            _idleSinceMs = -1;
+            OnActivity();
             if (_active && key == _key) return false;
 
             _active = true;
             _key = key;
             if (_lastStartMs.TryGetValue(key, out long last) && nowMs - last < RepeatCooldownMs)
-            {
-                _suppressed = true;
                 return false;
-            }
 
-            _suppressed = false;
-            if (_lastStartMs.Count >= MaxKeys) _lastStartMs.Clear();
+            if (_lastStartMs.Count >= MaxKeys && !_lastStartMs.ContainsKey(key))
+                EvictOldestStart();
             _lastStartMs[key] = nowMs;
+            _sentStart = true;
             return true;
         }
 
@@ -65,15 +132,34 @@ namespace GrandCoopV.Core
             }
             if (nowMs - _idleSinceMs < StopDebounceMs) return false;
 
-            bool sendStop = !_suppressed;
-            Reset();
+            bool sendStop = _sentStart;
+            ResetEpisode();
             return sendStop;
+        }
+
+        private void EvictOldestStart()
+        {
+            string oldestKey = null;
+            long oldestMs = long.MaxValue;
+            foreach (KeyValuePair<string, long> start in _lastStartMs)
+            {
+                if (start.Value >= oldestMs) continue;
+                oldestKey = start.Key;
+                oldestMs = start.Value;
+            }
+            if (oldestKey != null) _lastStartMs.Remove(oldestKey);
         }
 
         public void Reset()
         {
+            ResetEpisode();
+            _lastStartMs.Clear();
+        }
+
+        private void ResetEpisode()
+        {
             _active = false;
-            _suppressed = false;
+            _sentStart = false;
             _key = string.Empty;
             _idleSinceMs = -1;
         }

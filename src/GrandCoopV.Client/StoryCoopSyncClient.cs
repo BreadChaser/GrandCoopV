@@ -92,6 +92,7 @@ namespace GrandCoopV.Client
         private int _dialogueBase = -1;
         private bool _dialogueDiscoveryDone = false;
         private readonly DialogueCaptureGate _dialogueGate = new DialogueCaptureGate();
+        private readonly System.Diagnostics.Stopwatch _dialogueClock = System.Diagnostics.Stopwatch.StartNew();
         private bool _hostCutsceneActive = false;
         private string _hostCutsceneSentName = "";
         private int _lastHostCutsceneSec = -1;
@@ -134,16 +135,8 @@ namespace GrandCoopV.Client
         private readonly List<Blip> _syncedBlips = new List<Blip>();
         private string _lastBlipSignature = "";
 
-        // Buddy pending native dialogue replay
-        private bool _pendingDlg = false;
-        private string _pendingDlgBlock = "";
-        private string _pendingDlgRoot = "";
-        private string _pendingDlgSpeakers = "";
-        private string _pendingDlgLines = "";
-        private bool _pendingDlgPhone = false;
-        private int _pendingDlgSlot = 7;
-        private DateTime _pendingDlgRequestedAt = DateTime.MinValue;
-        private string _lastSyncedDialogueTag = "";
+        private readonly PartnerDialogueReplay _partnerDialogue = new PartnerDialogueReplay();
+        private string _lastHostDialogueTag = "";
 
         // Buddy pending native cutscene replay & auto-regroup / auto-respawn
         private string _pendingCutscene = "";
@@ -195,6 +188,7 @@ namespace GrandCoopV.Client
                 SendDiag);
             _radioHud = new PartnerRadioHudController(
                 () => _running,
+                () => _lastHostInMission,
                 _roleSession,
                 GetHostRemotePed,
                 GetRemotePlayerPed,
@@ -279,6 +273,7 @@ namespace GrandCoopV.Client
             if (CoopSessionBus.RequestPartnerShopPurchase == RequestPartnerShopPurchaseInternal)
                 CoopSessionBus.RequestPartnerShopPurchase = null;
             _running = false;
+            _partnerDialogue.Scope.SetRole(null, 0);
             try
             {
                 API.Events.OnTick -= OnTick;
@@ -534,9 +529,10 @@ namespace GrandCoopV.Client
 
         private void OnRoleReceived(CustomEventReceivedArgs e)
         {
-            if (!RoleAssignMessage.TryDecode(e?.Args, out RoleAssignMessage roleMsg)) return;
+            if (!_running || !RoleAssignMessage.TryDecode(e?.Args, out RoleAssignMessage roleMsg)) return;
             bool isHost = roleMsg.IsHost;
             int hostPlayerId = roleMsg.HostPlayerId;
+            _partnerDialogue.Scope.SetRole(isHost, hostPlayerId);
             API.QueueAction(() =>
             {
                 if (!_running || !API.IsOnServer) return;
@@ -607,7 +603,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
                 Function.Call(Hash.REMOVE_CUTSCENE);
             }
-            _pendingDlg = false;
+            _partnerDialogue.Clear();
             _pendingCutscene = "";
             _buddyWaitWingmanSyncId = 0;
             _buddyRegroupAt = DateTime.MinValue;

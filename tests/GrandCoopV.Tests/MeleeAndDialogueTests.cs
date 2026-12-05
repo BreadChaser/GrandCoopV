@@ -165,15 +165,15 @@ namespace GrandCoopV.Tests
             Assert.False(gate.OnIdle(1400));
             Assert.False(gate.OnOngoing(key, 1500)); // still same conversation, no restart
 
-            // banter restarts 5 more times inside the 8s window: none goes out again
+            // Banter restarts three more times inside the eight-second window.
             long t = 2000;
             int sends = 0;
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 3; i++)
             {
                 gate.OnIdle(t);
                 gate.OnIdle(t + DialogueCaptureGate.StopDebounceMs);
                 if (gate.OnOngoing(key, t + 1600)) sends++;
-                t += 1000;
+                t += 1600;
             }
             Assert.Equal(0, sends);
         }
