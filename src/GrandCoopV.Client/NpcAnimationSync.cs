@@ -5,6 +5,7 @@ using GTA.Math;
 using GTA.Native;
 using GrandCoopV.Core;
 using RageCoop.Client;
+using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
@@ -40,6 +41,9 @@ namespace GrandCoopV.Client
         private int _missionSweepCursor = 0;
         private int _ambientSweepCursor = 0;
         private DateTime _lastHostScan = DateTime.MinValue;
+
+        public bool IsActiveForPed(int pedSyncId)
+            => pedSyncId != 0 && _partnerActive.ContainsKey(pedSyncId);
 
         public void Clear()
         {
@@ -85,6 +89,17 @@ namespace GrandCoopV.Client
 
             var seenIds = new HashSet<int>();
             int sentThisTick = 0;
+
+            // Scan Host's own player ped for Story Mode in-engine scripted scenes / outros (cam cutscenes with csP=0)
+            int localPlayerId = API.LocalPlayerID;
+            if (localPlayerId != 0)
+            {
+                seenIds.Add(localPlayerId);
+                bool hasPrevSelf = _hostTracked.TryGetValue(localPlayerId, out HostTrackedNpc prevSelf);
+                NpcAnimState selfDetected = DetectHostPlayerAnimState(localPlayerId, me, hasPrevSelf ? prevSelf : null);
+                sentThisTick = EmitHostTrackedUpdate(localPlayerId, selfDetected, hasPrevSelf, prevSelf, now, sendRelay, sentThisTick);
+            }
+
             int limit = Math.Min(candidates.Count, NpcAnimCatalog.MaxHostScannedNpcs);
             for (int i = 0; i < limit; i++)
             {
@@ -95,29 +110,7 @@ namespace GrandCoopV.Client
 
                 bool hasPrev = _hostTracked.TryGetValue(sp.ID, out HostTrackedNpc prev);
                 NpcAnimState detected = DetectHostNpcState(sp.ID, p, hasPrev ? prev : null);
-
-                if (detected.Kind == NpcAnimKind.None)
-                {
-                    if (hasPrev && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
-                    {
-                        _hostTracked.Remove(sp.ID);
-                        sendRelay(NpcAnimCatalog.EncodeRelayPayload(NpcAnimState.Clear(sp.ID)));
-                        sentThisTick++;
-                    }
-                    continue;
-                }
-
-                bool changed = !hasPrev || !prev.State.Equals(detected);
-                double hbMs = detected.Kind == NpcAnimKind.StoryAnim
-                    ? NpcAnimCatalog.HostStoryPhaseHeartbeatMs
-                    : NpcAnimCatalog.HostHeartbeatIntervalMs;
-                bool heartbeat = hasPrev && (now - prev.LastSentAt).TotalMilliseconds >= hbMs;
-                if ((changed || heartbeat) && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
-                {
-                    _hostTracked[sp.ID] = new HostTrackedNpc { State = detected, LastSentAt = now };
-                    sendRelay(NpcAnimCatalog.EncodeRelayPayload(detected));
-                    sentThisTick++;
-                }
+                sentThisTick = EmitHostTrackedUpdate(sp.ID, detected, hasPrev, prev, now, sendRelay, sentThisTick);
             }
 
             if (_hostTracked.Count > 0)
@@ -183,9 +176,30 @@ namespace GrandCoopV.Client
 
             foreach (SyncedPed sp in new List<SyncedPed>(dp.Values))
             {
-                if (sp == null || sp.IsLocal || sp.ID == 0 || IsSyncedPlayer(sp)) continue;
+                if (sp == null || sp.IsLocal || sp.ID == 0) continue;
                 Ped p = sp.MainPed;
                 if (p == null || !p.Exists()) continue;
+
+                if (IsSyncedPlayer(sp))
+                {
+                    if (_partnerPendingClear.Remove(sp.ID))
+                    {
+                        ReleaseTrackedNpc(sp, p);
+                        continue;
+                    }
+                    if (_partnerActive.TryGetValue(sp.ID, out PartnerTrackedNpc playerEntry))
+                    {
+                        if (NpcAnimCatalog.IsPlayerAllowedNpcAnimKind(playerEntry.State.Kind))
+                        {
+                            ApplyPartnerTrackedNpc(sp, p, playerEntry, now);
+                        }
+                        else
+                        {
+                            _partnerActive.Remove(sp.ID);
+                        }
+                    }
+                    continue;
+                }
 
                 bool hasActiveSeatOverride = _partnerActive.TryGetValue(sp.ID, out PartnerTrackedNpc activeCheck) &&
                     activeCheck.State.Kind == NpcAnimKind.VehicleSeat;
@@ -500,6 +514,85 @@ namespace GrandCoopV.Client
                 _partnerLastWalkTaskAt[sp.ID] = now;
             }
             catch (Exception ex) { CoopLog.WarnThrottled("NpcAnimationSync.StabilizeSlidingRemoteNpc", ex); }
+        }
+
+        private int EmitHostTrackedUpdate(
+            int pedSyncId,
+            NpcAnimState detected,
+            bool hasPrev,
+            HostTrackedNpc prev,
+            DateTime now,
+            Action<string> sendRelay,
+            int sentThisTick)
+        {
+            if (detected.Kind == NpcAnimKind.None)
+            {
+                if (hasPrev && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
+                {
+                    _hostTracked.Remove(pedSyncId);
+                    sendRelay(NpcAnimCatalog.EncodeRelayPayload(NpcAnimState.Clear(pedSyncId)));
+                    sentThisTick++;
+                }
+                return sentThisTick;
+            }
+
+            bool changed = !hasPrev || !prev.State.Equals(detected);
+            double hbMs = detected.Kind == NpcAnimKind.StoryAnim
+                ? NpcAnimCatalog.HostStoryPhaseHeartbeatMs
+                : NpcAnimCatalog.HostHeartbeatIntervalMs;
+            bool heartbeat = hasPrev && (now - prev.LastSentAt).TotalMilliseconds >= hbMs;
+            if ((changed || heartbeat) && sentThisTick < NpcAnimCatalog.MaxPacketsPerScan)
+            {
+                _hostTracked[pedSyncId] = new HostTrackedNpc { State = detected, LastSentAt = now };
+                sendRelay(NpcAnimCatalog.EncodeRelayPayload(detected));
+                sentThisTick++;
+            }
+            return sentThisTick;
+        }
+
+        private NpcAnimState DetectHostPlayerAnimState(int pedSyncId, Ped me, HostTrackedNpc prev)
+        {
+            bool inMocap = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) || Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE);
+            if (!NpcAnimCatalog.ShouldSyncHostPlayerStoryAnim(me.IsInVehicle(), me.IsDead, me.IsRagdoll, inMocap))
+                return NpcAnimState.Clear(pedSyncId);
+
+            int h = me.Handle;
+            if (prev != null && prev.State.Kind == NpcAnimKind.StoryAnim &&
+                StoryAnimIndex.TryGet(prev.State.IndexA, prev.State.IndexB, out string prevDict, out string prevClip) &&
+                Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, h, prevDict, prevClip, 3))
+            {
+                float phase = Function.Call<float>(Hash.GET_ENTITY_ANIM_CURRENT_TIME, h, prevDict, prevClip);
+                return NpcAnimState.Story(pedSyncId, prev.State.IndexA, prev.State.IndexB, StoryAnimIndex.QuantizePhase(phase));
+            }
+
+            if (TryDetectLoadedStoryAnim(pedSyncId, h, out NpcAnimState story))
+                return story;
+
+            if (_loadedGroupIndices.Count > 0)
+            {
+                for (int i = 0; i < _loadedGroupIndices.Count; i++)
+                {
+                    int gIdx = _loadedGroupIndices[i];
+                    ScriptedAnimGroup g = NpcAnimCatalog.AllAnimGroups[gIdx];
+                    for (int c = 0; c < g.Clips.Length; c++)
+                    {
+                        if (Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, h, g.Dict, g.Clips[c], 3))
+                            return NpcAnimState.Scripted(pedSyncId, gIdx, c);
+                    }
+                }
+            }
+
+            if (Function.Call<bool>(Hash.IS_PED_USING_ANY_SCENARIO, h))
+            {
+                string[] scens = NpcAnimCatalog.AllScenarios;
+                for (int i = 0; i < scens.Length; i++)
+                {
+                    if (Function.Call<bool>(Hash.IS_PED_USING_SCENARIO, h, scens[i]))
+                        return NpcAnimState.Scenario(pedSyncId, i);
+                }
+            }
+
+            return NpcAnimState.Clear(pedSyncId);
         }
 
         private NpcAnimState DetectHostNpcState(int pedSyncId, Ped p, HostTrackedNpc prev)

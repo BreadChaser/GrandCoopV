@@ -138,6 +138,18 @@ namespace GrandCoopV.Tests
             Assert.True(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, 12.0f, 22.0f));
             Assert.False(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, 24.0f, 0.0f));
             Assert.False(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(true, true, 0.5f, 0.0f));
+
+            // Host player ped StoryAnim sync policy (for in-engine scripted scenes / outros observed by Partner)
+            Assert.True(NpcAnimCatalog.ShouldSyncHostPlayerStoryAnim(inVehicle: false, isDead: false, isRagdoll: false, inMocapCutscene: false));
+            Assert.False(NpcAnimCatalog.ShouldSyncHostPlayerStoryAnim(inVehicle: true, isDead: false, isRagdoll: false, inMocapCutscene: false));
+            Assert.False(NpcAnimCatalog.ShouldSyncHostPlayerStoryAnim(inVehicle: false, isDead: true, isRagdoll: false, inMocapCutscene: false));
+            Assert.False(NpcAnimCatalog.ShouldSyncHostPlayerStoryAnim(inVehicle: false, isDead: false, isRagdoll: false, inMocapCutscene: true));
+
+            Assert.True(NpcAnimCatalog.IsPlayerAllowedNpcAnimKind(NpcAnimKind.StoryAnim));
+            Assert.True(NpcAnimCatalog.IsPlayerAllowedNpcAnimKind(NpcAnimKind.ScriptedAnim));
+            Assert.True(NpcAnimCatalog.IsPlayerAllowedNpcAnimKind(NpcAnimKind.Scenario));
+            Assert.False(NpcAnimCatalog.IsPlayerAllowedNpcAnimKind(NpcAnimKind.VehicleSeat));
+            Assert.False(NpcAnimCatalog.IsPlayerAllowedNpcAnimKind(NpcAnimKind.Behavior));
         }
 
         [Fact]
