@@ -24,7 +24,8 @@ namespace GrandCoopV.Client
             None = 0,
             Ground = 1,
             PursuitCar = 2,
-            Aerial = 3
+            Aerial = 3,
+            Wildlife = 4
         }
 
         private sealed class TrackedDirectorPed
@@ -34,6 +35,7 @@ namespace GrandCoopV.Client
             public Vehicle AssignedVehicle;
             public bool IsAirCrew;
             public bool IsPursuitDriver;
+            public bool IsWildlife;
             public DateTime LastTaskRefreshAt = DateTime.MinValue;
             public DateTime DeadSince = DateTime.MinValue;
             public bool KillRewarded;
@@ -114,8 +116,15 @@ namespace GrandCoopV.Client
             if (PartnerMissionCatalog.TryDecodePursuitAlertPacket(dict, clip, out EnemyFaction pursuitFaction))
             {
                 FactionLoadout loadout = PartnerMissionCatalog.GetFactionLoadout(pursuitFaction);
-                ShowPartnerHelpToast("~r~" + loadout.DisplayName + " Pursuit:~w~ Enemy car closing in on your tail!", 5000);
-                PlayPartnerChime();
+                PartnerMissionBannerUi.ShowHelpToast("~r~" + loadout.DisplayName + " Pursuit:~w~ Enemy car closing in on your tail!", 5000);
+                PartnerMissionBannerUi.PlayChime();
+                return;
+            }
+
+            if (PartnerMissionCatalog.TryDecodeHuntAlertPacket(dict, clip))
+            {
+                PartnerMissionBannerUi.ShowHelpToast("~y~Co-op Hunt:~w~ Your trophy elk has been spotted nearby (red blip)!", 5500);
+                PartnerMissionBannerUi.PlayChime();
                 return;
             }
 
@@ -163,81 +172,17 @@ namespace GrandCoopV.Client
             {
                 _partnerBannerPending = false;
                 _partnerBannerUntil = now.AddSeconds(8.5);
-                PlayPartnerChime();
+                PartnerMissionBannerUi.PlayChime();
                 string f8Hint = _activeSpec.PreferredWingmanVehicleHash != 0
                     ? " (~y~F8~w~: " + PartnerMissionCatalog.GetWingmanVehicleShortName(_activeSpec.PreferredWingmanVehicleHash) + ")"
                     : "";
-                ShowPartnerHelpToast("~b~CO-OP JOB — " + _activeSpec.PartnerRole + ":~w~ " + _activeSpec.PartnerBrief + f8Hint, 7500);
+                PartnerMissionBannerUi.ShowHelpToast("~b~CO-OP JOB — " + _activeSpec.PartnerRole + ":~w~ " + _activeSpec.PartnerBrief + f8Hint, 7500);
             }
 
             if (now < _partnerBannerUntil)
             {
-                DrawPartnerJobBanner(_activeSpec);
+                PartnerMissionBannerUi.DrawPartnerJobBanner(_activeSpec);
             }
-        }
-
-        private static void DrawPartnerJobBanner(PartnerMissionSpec spec)
-        {
-            const float x = 0.50f;
-            const float y = 0.095f;
-            const float w = 0.52f;
-            const float h = 0.088f;
-
-            // Dark translucent banner with cyan accent top border
-            Function.Call(Hash.DRAW_RECT, x, y + 0.002f, w, 0.004f, 64, 196, 255, 235);
-            Function.Call(Hash.DRAW_RECT, x, y + h * 0.5f + 0.004f, w, h, 8, 12, 20, 200);
-
-            Function.Call(Hash.SET_TEXT_FONT, 4);
-            Function.Call(Hash.SET_TEXT_SCALE, 0.44f, 0.44f);
-            Function.Call(Hash.SET_TEXT_COLOUR, 110, 215, 255, 255);
-            Function.Call(Hash.SET_TEXT_CENTRE, true);
-            Function.Call(Hash.SET_TEXT_OUTLINE);
-            Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
-            Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, "CO-OP JOB: " + spec.PartnerRole.ToUpperInvariant());
-            Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y + 0.010f);
-
-            Function.Call(Hash.SET_TEXT_FONT, 0);
-            Function.Call(Hash.SET_TEXT_SCALE, 0.30f, 0.30f);
-            Function.Call(Hash.SET_TEXT_COLOUR, 245, 248, 255, 245);
-            Function.Call(Hash.SET_TEXT_CENTRE, true);
-            Function.Call(Hash.SET_TEXT_OUTLINE);
-            Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
-            Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, spec.PartnerBrief);
-            Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y + 0.044f);
-
-            if (spec.PreferredWingmanVehicleHash != 0)
-            {
-                string rideHint = "Press ~y~F8~w~ anytime for your mission ride: ~g~" +
-                                  PartnerMissionCatalog.GetWingmanVehicleShortName(spec.PreferredWingmanVehicleHash);
-                Function.Call(Hash.SET_TEXT_FONT, 0);
-                Function.Call(Hash.SET_TEXT_SCALE, 0.25f, 0.25f);
-                Function.Call(Hash.SET_TEXT_COLOUR, 210, 224, 240, 230);
-                Function.Call(Hash.SET_TEXT_CENTRE, true);
-                Function.Call(Hash.SET_TEXT_OUTLINE);
-                Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
-                Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, rideHint);
-                Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y + 0.068f);
-            }
-        }
-
-        private static void ShowPartnerHelpToast(string text, int durationMs)
-        {
-            try
-            {
-                Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_HELP, "STRING");
-                Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, text);
-                Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_HELP, 0, false, true, durationMs);
-            }
-            catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.ShowPartnerHelpToast", ex); }
-        }
-
-        private static void PlayPartnerChime()
-        {
-            try
-            {
-                Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "CONFIRM_BEEP", "HUD_MINI_GAME_SOUNDSET", true);
-            }
-            catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.PlayPartnerChime", ex); }
         }
 
         public void TickHost(
@@ -339,6 +284,25 @@ namespace GrandCoopV.Client
                     RequestWaveModels(loadout.PedModelHashes[0], loadout.EscortAircraftHash, PendingWaveKind.Aerial, now);
                     return;
                 }
+            }
+
+            if (_activeSpec.ScalingMode == DirectorScalingMode.WildlifeHunt && !hostAirborne)
+            {
+                int desiredElk = PartnerMissionDirectorPolicy.ComputeDesiredWildlifeTargets(
+                    _activeSpec.ScalingMode, _intensity, totalPlayers);
+                int liveElk = CountLiveWildlifePeds();
+                if (desiredElk > liveElk)
+                {
+                    double sinceElk = (now - _lastGroundWaveAt).TotalSeconds;
+                    if (PartnerMissionDirectorPolicy.CanSpawnWave(
+                        missionActive, inCutscene || inSwitchOrFade, partnerDist, pedPoolUsed, vehPoolUsed, sinceElk, isAerialWave: false) ||
+                        (_lastGroundWaveAt == DateTime.MinValue && pedPoolUsed < PartnerMissionDirectorPolicy.MaxSafePedPoolUsed))
+                    {
+                        FactionLoadout loadout = PartnerMissionCatalog.GetFactionLoadout(EnemyFaction.Wildlife);
+                        RequestWaveModels(loadout.PedModelHashes[0], 0, PendingWaveKind.Wildlife, now);
+                    }
+                }
+                return;
             }
 
             if (_activeSpec.ScalingMode != DirectorScalingMode.AerialEscort && !hostAirborne)
@@ -541,6 +505,62 @@ namespace GrandCoopV.Client
             {
                 SpawnGroundReinforcementWave(me, partner, pedHash, now);
             }
+            else if (kind == PendingWaveKind.Wildlife)
+            {
+                SpawnWildlifeHuntTarget(me, partner, pedHash, now, sendRelayPacket);
+            }
+        }
+
+        private void SpawnWildlifeHuntTarget(Ped me, Ped partner, int pedHash, DateTime now, Action<string> sendRelayPacket)
+        {
+            if (_activeSpec == null) return;
+            _lastGroundWaveAt = now;
+
+            Vector3 anchor = partner.Position;
+            Vector3 safePos = Vector3.Zero;
+            bool foundSafe = false;
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                float angle = (float)(NextRng(360) * Math.PI / 180.0);
+                float dist = 38f + NextRng(26);
+                Vector3 candidate = new Vector3(
+                    anchor.X + (float)Math.Cos(angle) * dist,
+                    anchor.Y + (float)Math.Sin(angle) * dist,
+                    anchor.Z + 1.5f);
+                if (candidate.DistanceTo(me.Position) < 25f) continue;
+                Vector3 resolved = PartnerDirectorSpawnHelpers.ResolveSafeGroundPos(candidate, anchor.Z);
+                if (PartnerMissionDirectorPolicy.IsSpawnElevationSafe(resolved.Z, anchor.Z))
+                {
+                    safePos = resolved;
+                    foundSafe = true;
+                    break;
+                }
+            }
+            if (!foundSafe) return;
+
+            try
+            {
+                Ped elk = Ped.Create(new Model(pedHash), safePos + new Vector3(0f, 0f, 0.25f), (float)NextRng(360));
+                if (elk == null || !elk.Exists()) return;
+
+                Function.Call(Hash.TASK_WANDER_IN_AREA, elk.Handle, safePos.X, safePos.Y, safePos.Z, 38f, 4f, 8f);
+                Blip b = elk.AddBlip();
+                if (b != null && b.Exists())
+                {
+                    b.Color = BlipColor.Red;
+                    b.Scale = 0.78f;
+                    b.Name = "Co-op Trophy Elk";
+                }
+                _directorPeds.Add(new TrackedDirectorPed
+                {
+                    Ped = elk,
+                    Blip = b,
+                    IsWildlife = true,
+                    LastTaskRefreshAt = now
+                });
+                sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodeHuntAlertPacket());
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.SpawnWildlifeHuntTarget", ex); }
         }
 
         private void SpawnGroundReinforcementWave(Ped me, Ped partner, int pedHash, DateTime now)
@@ -571,7 +591,7 @@ namespace GrandCoopV.Client
                         anchor.Y - (float)Math.Sin(angle) * dist,
                         anchor.Z + 1.0f);
                 }
-                Vector3 resolved = ResolveSafeGroundPos(candidate, anchor.Z);
+                Vector3 resolved = PartnerDirectorSpawnHelpers.ResolveSafeGroundPos(candidate, anchor.Z);
                 if (PartnerMissionDirectorPolicy.IsSpawnElevationSafe(resolved.Z, anchor.Z))
                 {
                     safePos = resolved;
@@ -609,7 +629,7 @@ namespace GrandCoopV.Client
                 backDir.Normalize();
                 Vector3 probe = anchor + backDir * (58f + NextRng(22));
 
-                if (!TryFindRoadNodeNear(probe, anchor, me.Position, out Vector3 roadPos, out float roadHeading))
+                if (!PartnerDirectorSpawnHelpers.TryFindRoadNodeNear(probe, anchor, me.Position, out Vector3 roadPos, out float roadHeading))
                     return;
 
                 Vehicle v = Vehicle.Create(new Model(vehHash), roadPos, roadHeading);
@@ -634,7 +654,7 @@ namespace GrandCoopV.Client
                 {
                     Function.Call(Hash.SET_PED_INTO_VEHICLE, driver.Handle, v.Handle, -1);
                     ConfigureDirectorPed(driver, loadout.DriveByWeaponHash, partner, isAirCrew: false, assignedVeh: v, isPursuitDriver: true);
-                    AssignPursuitChaseTask(driver, partner);
+                    PartnerDirectorSpawnHelpers.AssignPursuitChaseTask(driver, partner);
                 }
 
                 if (v.PassengerCapacity >= 1)
@@ -651,46 +671,6 @@ namespace GrandCoopV.Client
                 sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodePursuitAlertPacket(_activeSpec.Faction));
             }
             catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.SpawnPursuitCarWave", ex); }
-        }
-
-        private static void AssignPursuitChaseTask(Ped driver, Ped target)
-        {
-            if (driver == null || !driver.Exists() || target == null || !target.Exists()) return;
-            try
-            {
-                Function.Call(Hash.TASK_VEHICLE_CHASE, driver.Handle, target.Handle);
-                Function.Call(Hash.SET_TASK_VEHICLE_CHASE_BEHAVIOR_FLAG, driver.Handle, 1, true);
-                Function.Call(Hash.SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE, driver.Handle, 12f);
-                Function.Call(Hash.SET_DRIVE_TASK_MAX_CRUISE_SPEED, driver.Handle, 42f);
-            }
-            catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.AssignPursuitChaseTask", ex); }
-        }
-
-        private static bool TryFindRoadNodeNear(Vector3 probe, Vector3 partnerPos, Vector3 hostPos, out Vector3 nodePos, out float heading)
-        {
-            nodePos = Vector3.Zero;
-            heading = 0f;
-            try
-            {
-                OutputArgument outPos = new OutputArgument();
-                OutputArgument outHdg = new OutputArgument();
-                if (!Function.Call<bool>(Hash.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING,
-                    probe.X, probe.Y, probe.Z, outPos, outHdg, 1, 3.0f, 0))
-                    return false;
-                Vector3 pos = outPos.GetResult<Vector3>();
-                float hdg = outHdg.GetResult<float>();
-                if (pos.LengthSquared() < 1f) return false;
-                if (!PartnerMissionDirectorPolicy.IsSpawnElevationSafe(pos.Z, partnerPos.Z)) return false;
-                if (pos.DistanceTo(partnerPos) < 32f || pos.DistanceTo(hostPos) < 28f) return false;
-                nodePos = pos;
-                heading = hdg;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                CoopLog.WarnThrottled("PartnerMissionDirector.TryFindRoadNodeNear", ex);
-                return false;
-            }
         }
 
         private void SpawnAerialEscortWave(Ped me, Ped partner, int pedHash, int vehHash, DateTime now)
@@ -803,7 +783,7 @@ namespace GrandCoopV.Client
                 TrackedDirectorPed tp = _directorPeds[i];
                 if (tp.Ped == null || !tp.Ped.Exists())
                 {
-                    RemoveBlipSafe(tp.Blip);
+                    PartnerDirectorSpawnHelpers.RemoveBlipSafe(tp.Blip);
                     _directorPeds.RemoveAt(i);
                     continue;
                 }
@@ -812,13 +792,14 @@ namespace GrandCoopV.Client
                 if (dead)
                 {
                     if (tp.DeadSince == DateTime.MinValue) tp.DeadSince = now;
-                    RemoveBlipSafe(tp.Blip);
+                    PartnerDirectorSpawnHelpers.RemoveBlipSafe(tp.Blip);
                     tp.Blip = null;
                     if (!tp.KillRewarded && _activeSpec != null)
                     {
                         tp.KillRewarded = true;
                         int bonus = PartnerMissionDirectorPolicy.ComputeKillBonusCash(_activeSpec.Faction, tp.IsAirCrew);
-                        Notification.PostTicker("~g~Co-op Director:~w~ Reinforcement eliminated (~g~+$" + bonus + "~w~)", false);
+                        string label = tp.IsWildlife ? "Trophy elk bagged" : "Reinforcement eliminated";
+                        Notification.PostTicker("~g~Co-op Director:~w~ " + label + " (~g~+$" + bonus + "~w~)", false);
                     }
                 }
 
@@ -826,8 +807,8 @@ namespace GrandCoopV.Client
                 double deadSec = tp.DeadSince == DateTime.MinValue ? 0.0 : (now - tp.DeadSince).TotalSeconds;
                 if (PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(missionActive, inCutscene, minDist, dead, deadSec))
                 {
-                    RemoveBlipSafe(tp.Blip);
-                    DeleteEntitySafe(tp.Ped);
+                    PartnerDirectorSpawnHelpers.RemoveBlipSafe(tp.Blip);
+                    PartnerDirectorSpawnHelpers.DeleteEntitySafe(tp.Ped);
                     _directorPeds.RemoveAt(i);
                     continue;
                 }
@@ -841,10 +822,17 @@ namespace GrandCoopV.Client
                     {
                         try
                         {
-                            if (tp.IsPursuitDriver && tp.Ped.IsInVehicle() && tp.AssignedVehicle != null && tp.AssignedVehicle.Exists() &&
+                            if (tp.IsWildlife)
+                            {
+                                if (distToPartner < 18f || Function.Call<bool>(Hash.IS_PED_SHOOTING, target.Handle))
+                                {
+                                    Function.Call(Hash.TASK_SMART_FLEE_PED, tp.Ped.Handle, target.Handle, 95f, -1, false, false);
+                                }
+                            }
+                            else if (tp.IsPursuitDriver && tp.Ped.IsInVehicle() && tp.AssignedVehicle != null && tp.AssignedVehicle.Exists() &&
                                 (target.IsInVehicle() || distToPartner > 24f))
                             {
-                                AssignPursuitChaseTask(tp.Ped, target);
+                                PartnerDirectorSpawnHelpers.AssignPursuitChaseTask(tp.Ped, target);
                             }
                             else if (!tp.Ped.IsInCombat)
                             {
@@ -861,7 +849,7 @@ namespace GrandCoopV.Client
                 TrackedDirectorVeh tv = _directorVehs[i];
                 if (tv.Vehicle == null || !tv.Vehicle.Exists())
                 {
-                    RemoveBlipSafe(tv.Blip);
+                    PartnerDirectorSpawnHelpers.RemoveBlipSafe(tv.Blip);
                     _directorVehs.RemoveAt(i);
                     continue;
                 }
@@ -870,7 +858,7 @@ namespace GrandCoopV.Client
                 if (dead)
                 {
                     if (tv.DeadSince == DateTime.MinValue) tv.DeadSince = now;
-                    RemoveBlipSafe(tv.Blip);
+                    PartnerDirectorSpawnHelpers.RemoveBlipSafe(tv.Blip);
                     tv.Blip = null;
                 }
 
@@ -878,8 +866,8 @@ namespace GrandCoopV.Client
                 double deadSec = tv.DeadSince == DateTime.MinValue ? 0.0 : (now - tv.DeadSince).TotalSeconds;
                 if (PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(missionActive, inCutscene, minDist, dead, deadSec))
                 {
-                    RemoveBlipSafe(tv.Blip);
-                    DeleteEntitySafe(tv.Vehicle);
+                    PartnerDirectorSpawnHelpers.RemoveBlipSafe(tv.Blip);
+                    PartnerDirectorSpawnHelpers.DeleteEntitySafe(tv.Vehicle);
                     _directorVehs.RemoveAt(i);
                 }
             }
@@ -889,15 +877,15 @@ namespace GrandCoopV.Client
         {
             for (int i = _directorPeds.Count - 1; i >= 0; i--)
             {
-                RemoveBlipSafe(_directorPeds[i].Blip);
-                DeleteEntitySafe(_directorPeds[i].Ped);
+                PartnerDirectorSpawnHelpers.RemoveBlipSafe(_directorPeds[i].Blip);
+                PartnerDirectorSpawnHelpers.DeleteEntitySafe(_directorPeds[i].Ped);
             }
             _directorPeds.Clear();
 
             for (int i = _directorVehs.Count - 1; i >= 0; i--)
             {
-                RemoveBlipSafe(_directorVehs[i].Blip);
-                DeleteEntitySafe(_directorVehs[i].Vehicle);
+                PartnerDirectorSpawnHelpers.RemoveBlipSafe(_directorVehs[i].Blip);
+                PartnerDirectorSpawnHelpers.DeleteEntitySafe(_directorVehs[i].Vehicle);
             }
             _directorVehs.Clear();
         }
@@ -941,6 +929,17 @@ namespace GrandCoopV.Client
             }
             catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.CountExistingMissionHostiles", ex); }
             return count;
+        }
+
+        private int CountLiveWildlifePeds()
+        {
+            int n = 0;
+            for (int i = 0; i < _directorPeds.Count; i++)
+            {
+                TrackedDirectorPed tp = _directorPeds[i];
+                if (tp.IsWildlife && tp.Ped != null && tp.Ped.Exists() && !tp.Ped.IsDead) n++;
+            }
+            return n;
         }
 
         private int CountLiveDirectorGroundPeds()
@@ -1041,43 +1040,6 @@ namespace GrandCoopV.Client
                 if (d < best) best = d;
             }
             return best;
-        }
-
-        private static Vector3 ResolveSafeGroundPos(Vector3 candidate, float fallbackZ)
-        {
-            try
-            {
-                OutputArgument safeOut = new OutputArgument();
-                if (Function.Call<bool>(Hash.GET_SAFE_COORD_FOR_PED, candidate.X, candidate.Y, candidate.Z, true, safeOut, 16))
-                {
-                    Vector3 s = safeOut.GetResult<Vector3>();
-                    if (s.LengthSquared() > 1f) return s;
-                }
-                float gz = World.GetGroundHeight(new Vector2(candidate.X, candidate.Y));
-                if (gz > -50f && Math.Abs(gz - fallbackZ) < 40f)
-                {
-                    return new Vector3(candidate.X, candidate.Y, gz + 0.3f);
-                }
-            }
-            catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.ResolveSafeGroundPos", ex); }
-            return candidate;
-        }
-
-        private static void RemoveBlipSafe(Blip b)
-        {
-            try { if (b != null && b.Exists()) b.Delete(); }
-            catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.RemoveBlipSafe", ex); }
-        }
-
-        private static void DeleteEntitySafe(Entity e)
-        {
-            try
-            {
-                if (e == null || !e.Exists()) return;
-                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, e.Handle, false, true);
-                e.Delete();
-            }
-            catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.DeleteEntitySafe", ex); }
         }
 
         private int NextRng(int maxExclusive)

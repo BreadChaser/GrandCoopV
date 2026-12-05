@@ -21,10 +21,12 @@ namespace GrandCoopV.Core
         public const int HardMaxDirectorPeds = 6;
         public const int HardMaxDirectorAircraft = 2;
         public const int HardMaxPursuitVehicles = 2;
+        public const int HardMaxWildlifeTargets = 2;
         public const float MaxPartnerDistanceForScaling = 240f;
         public const float CleanupDistanceFromAllPlayers = 220f;
         public const float MaxGroundSpawnVerticalDelta = 12f;
         public const double GroundWaveCooldownSeconds = 18.0;
+        public const double WildlifeCooldownSeconds = 14.0;
         public const double PursuitCarCooldownNormalSeconds = 24.0;
         public const double PursuitCarCooldownHeavySeconds = 16.0;
         public const double AirWaveCooldownSeconds = 26.0;
@@ -37,7 +39,8 @@ namespace GrandCoopV.Core
             int existingMissionHostiles,
             bool requiresCombatToScale)
         {
-            if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None || mode == DirectorScalingMode.AerialEscort)
+            if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None ||
+                mode == DirectorScalingMode.AerialEscort || mode == DirectorScalingMode.WildlifeHunt)
                 return 0;
 
             int extraPlayers = connectedPlayerCount - 1;
@@ -103,7 +106,8 @@ namespace GrandCoopV.Core
             int existingMissionHostiles,
             bool requiresCombatToScale)
         {
-            if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None || mode == DirectorScalingMode.AerialEscort)
+            if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None ||
+                mode == DirectorScalingMode.AerialEscort || mode == DirectorScalingMode.WildlifeHunt)
                 return 0;
             if (connectedPlayerCount < 2 || !anyPlayerInGroundVehicle)
                 return 0;
@@ -183,9 +187,20 @@ namespace GrandCoopV.Core
             return partnerShootingTowardGuard || guardTookRecentDamage;
         }
 
+        public static int ComputeDesiredWildlifeTargets(
+            DirectorScalingMode mode,
+            DirectorIntensity intensity,
+            int connectedPlayerCount)
+        {
+            if (intensity == DirectorIntensity.Off || mode != DirectorScalingMode.WildlifeHunt || connectedPlayerCount < 2)
+                return 0;
+            return Math.Min(intensity == DirectorIntensity.Heavy ? 2 : 1, HardMaxWildlifeTargets);
+        }
+
         public static int ComputeKillBonusCash(EnemyFaction faction, bool isAircraftKill)
         {
             if (isAircraftKill) return 500;
+            if (faction == EnemyFaction.Wildlife) return 350;
             switch (faction)
             {
                 case EnemyFaction.Military:
