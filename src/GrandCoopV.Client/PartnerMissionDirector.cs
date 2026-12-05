@@ -66,8 +66,10 @@ namespace GrandCoopV.Client
 
         private bool _partnerBannerPending;
         private DateTime _partnerBannerUntil = DateTime.MinValue;
+        private DateTime _partnerSpecReceivedAt = DateTime.MinValue;
 
         private DateTime _lastMissionScanAt = DateTime.MinValue;
+        private DateTime _lastRoleHeartbeatAt = DateTime.MinValue;
         private DateTime _lastDirectorTickAt = DateTime.MinValue;
         private DateTime _lastGroundWaveAt = DateTime.MinValue;
         private DateTime _lastPursuitWaveAt = DateTime.MinValue;
@@ -79,6 +81,9 @@ namespace GrandCoopV.Client
         private int _pendingVehModel;
         private PendingWaveKind _pendingWaveKind = PendingWaveKind.None;
         private int _spawnRngSeed = 1337;
+        private int _hostObjectiveDone;
+        private int _hostObjectiveTarget;
+        private bool _hostObjectiveCompleteRewarded;
 
         public DirectorIntensity Intensity
         {
@@ -112,8 +117,13 @@ namespace GrandCoopV.Client
             _miniObjectives.Reset();
             _activeSpec = null;
             _lastBroadcastScript = "";
+            _lastRoleHeartbeatAt = DateTime.MinValue;
             _partnerBannerPending = false;
             _partnerBannerUntil = DateTime.MinValue;
+            _partnerSpecReceivedAt = DateTime.MinValue;
+            _hostObjectiveDone = 0;
+            _hostObjectiveTarget = 0;
+            _hostObjectiveCompleteRewarded = false;
             _prologueGuardLastHp.Clear();
             ClearPendingWave();
         }
@@ -156,6 +166,7 @@ namespace GrandCoopV.Client
             {
                 bool changed = _activeSpec == null || !string.Equals(_activeSpec.ScriptName, spec.ScriptName, StringComparison.OrdinalIgnoreCase);
                 _activeSpec = spec;
+                _partnerSpecReceivedAt = DateTime.UtcNow;
                 if (changed)
                 {
                     _miniObjectives.ClearPartnerState();
@@ -168,6 +179,7 @@ namespace GrandCoopV.Client
                 _activeSpec = null;
                 _partnerBannerPending = false;
                 _partnerBannerUntil = DateTime.MinValue;
+                _partnerSpecReceivedAt = DateTime.MinValue;
                 _miniObjectives.ClearPartnerState();
             }
         }
@@ -176,11 +188,18 @@ namespace GrandCoopV.Client
         {
             if (!hostMissionActive && _activeSpec != null)
             {
-                _activeSpec = null;
-                _partnerBannerPending = false;
-                _partnerBannerUntil = DateTime.MinValue;
-                _miniObjectives.ClearPartnerState();
-                return;
+                double sinceSpec = _partnerSpecReceivedAt == DateTime.MinValue
+                    ? PartnerMissionDirectorPolicy.PartnerSpecClearGraceSeconds
+                    : (now - _partnerSpecReceivedAt).TotalSeconds;
+                if (PartnerMissionDirectorPolicy.ShouldClearPartnerSpecWhenHostIdle(hostMissionActive, sinceSpec))
+                {
+                    _activeSpec = null;
+                    _partnerBannerPending = false;
+                    _partnerBannerUntil = DateTime.MinValue;
+                    _partnerSpecReceivedAt = DateTime.MinValue;
+                    _miniObjectives.ClearPartnerState();
+                    return;
+                }
             }
             if (_activeSpec == null || inCutscene || menuOpen) return;
             if (Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT)) return;
@@ -234,12 +253,35 @@ namespace GrandCoopV.Client
                     _prologueGuardLastHp.Clear();
                     _activeSpec = detected;
                     _lastBroadcastScript = newScript;
+                    _lastRoleHeartbeatAt = now;
+                    _hostObjectiveDone = 0;
+                    _hostObjectiveTarget = detected != null
+                        ? PartnerMissionDirectorPolicy.ComputeObjectiveTargetCount(detected.ScalingMode, detected.StashTargetCount)
+                        : 0;
+                    _hostObjectiveCompleteRewarded = false;
                     sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodeRolePacket(newScript));
                     if (detected != null)
                     {
+                        if (detected.ScalingMode != DirectorScalingMode.BonusStash && _hostObjectiveTarget > 0)
+                        {
+                            sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodeProgressPacket(
+                                0, _hostObjectiveTarget, GetObjectiveUnitTag(detected)));
+                        }
                         Notification.PostTicker(
                             "~b~Co-op Director:~w~ " + detected.MissionName + " — Partner Role: ~g~" + detected.PartnerRole,
                             false);
+                    }
+                }
+                else if (detected != null && !string.IsNullOrEmpty(newScript) &&
+                         (now - _lastRoleHeartbeatAt).TotalSeconds >= PartnerMissionDirectorPolicy.RoleHeartbeatSeconds)
+                {
+                    // Heartbeat active role & progress so Partners who missed the initial packet or raced HostState always see their job
+                    _lastRoleHeartbeatAt = now;
+                    sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodeRolePacket(newScript));
+                    if (detected.ScalingMode != DirectorScalingMode.BonusStash && _hostObjectiveTarget > 0)
+                    {
+                        sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodeProgressPacket(
+                            _hostObjectiveDone, _hostObjectiveTarget, GetObjectiveUnitTag(detected)));
                     }
                 }
             }
@@ -839,6 +881,22 @@ namespace GrandCoopV.Client
                             ? (string.Equals(payTag, "coyote", StringComparison.OrdinalIgnoreCase) ? "Coyote bagged" : "Trophy elk bagged")
                             : (tp.IsAirCrew ? "Aerial escort downed" : (tp.IsBoatCrew ? "Patrol boat crew down" : "Reinforcement eliminated"));
                         PartnerMiniObjectives.AwardBonusCash(me, bonus, label, payTag, sendRelayPacket);
+                        if (_hostObjectiveTarget > 0 && _activeSpec.ScalingMode != DirectorScalingMode.BonusStash)
+                        {
+                            _hostObjectiveDone++;
+                            string unit = GetObjectiveUnitTag(_activeSpec);
+                            sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodeProgressPacket(_hostObjectiveDone, _hostObjectiveTarget, unit));
+                            if (!_hostObjectiveCompleteRewarded && _hostObjectiveDone >= _hostObjectiveTarget)
+                            {
+                                _hostObjectiveCompleteRewarded = true;
+                                PartnerMiniObjectives.AwardBonusCash(
+                                    me,
+                                    PartnerMissionDirectorPolicy.StashCompletionBonusCash,
+                                    "Co-op Job Target Complete (" + _hostObjectiveDone + "/" + _hostObjectiveTarget + " " + unit + ")",
+                                    "job",
+                                    sendRelayPacket);
+                            }
+                        }
                     }
                 }
 
@@ -1015,6 +1073,18 @@ namespace GrandCoopV.Client
                 if (_directorPeds[i].Ped != null && _directorPeds[i].Ped.Handle == handle) return true;
             }
             return false;
+        }
+
+        private static string GetObjectiveUnitTag(PartnerMissionSpec spec)
+        {
+            if (spec == null) return "KILLS";
+            if (spec.ScalingMode == DirectorScalingMode.WildlifeHunt)
+            {
+                PartnerMissionDirectorPolicy.GetWildlifeModelForScript(spec.ScriptName, out string tag, out _);
+                return string.Equals(tag, "coyote", StringComparison.OrdinalIgnoreCase) ? "COYOTES" : "ELK";
+            }
+            if (spec.ScalingMode == DirectorScalingMode.AerialEscort) return "AIR";
+            return "KILLS";
         }
 
         private int NextRng(int maxExclusive)

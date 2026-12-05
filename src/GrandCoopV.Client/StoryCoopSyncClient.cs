@@ -295,6 +295,8 @@ namespace GrandCoopV.Client
                 if (_menuPool != null) _menuPool.HideAll();
                 Function.Call(Hash.SET_MINIMAP_IN_PROLOGUE, false);
                 Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
+                Function.Call(Hash.SET_STUNT_JUMPS_CAN_TRIGGER, true);
+                Function.Call(Hash.SET_ALLOW_STUNT_JUMP_CAMERA, true);
                 if (!_isHost)
                 {
                     _partnerSession.ExitPartnerSession(skipRestore);

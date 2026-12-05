@@ -271,6 +271,23 @@ namespace GrandCoopV.Tests
             Assert.True(PartnerMissionCatalog.TryDecodeBoatAlertPacket(boatParts[0], boatParts[1], out EnemyFaction bf));
             Assert.Equal(EnemyFaction.Merryweather, bf);
             Assert.False(PartnerMissionCatalog.TryDecodeRolePacket(boatParts[0], boatParts[1], out _));
+
+            // Progress packet + Partner MROLE grace window against HostState race
+            string progPayload = PartnerMissionCatalog.EncodeProgressPacket(2, 5, "kills");
+            Assert.True(progPayload.Length <= 96);
+            string[] pp = progPayload.Split('|');
+            Assert.True(PartnerMissionCatalog.TryDecodeProgressPacket(pp[0], pp[1], out int pd, out int pt, out string pu));
+            Assert.Equal(2, pd);
+            Assert.Equal(5, pt);
+            Assert.Equal("KILLS", pu);
+            Assert.False(PartnerMissionCatalog.TryDecodeRolePacket(pp[0], pp[1], out _));
+
+            Assert.False(PartnerMissionDirectorPolicy.ShouldClearPartnerSpecWhenHostIdle(hostMissionActive: false, secondsSinceSpecReceived: 1.0));
+            Assert.True(PartnerMissionDirectorPolicy.ShouldClearPartnerSpecWhenHostIdle(hostMissionActive: false, secondsSinceSpecReceived: 4.5));
+            Assert.False(PartnerMissionDirectorPolicy.ShouldClearPartnerSpecWhenHostIdle(hostMissionActive: true, secondsSinceSpecReceived: 20.0));
+            Assert.Equal(5, PartnerMissionDirectorPolicy.ComputeObjectiveTargetCount(DirectorScalingMode.Standard, 0));
+            Assert.Equal(8, PartnerMissionDirectorPolicy.ComputeObjectiveTargetCount(DirectorScalingMode.Heavy, 0));
+            Assert.Equal(2, PartnerMissionDirectorPolicy.ComputeObjectiveTargetCount(DirectorScalingMode.WildlifeHunt, 0));
         }
     }
 }

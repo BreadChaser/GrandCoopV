@@ -30,15 +30,27 @@ namespace GrandCoopV.Client
         private Vector3 _partnerStashPos = Vector3.Zero;
         private int _partnerStashCompleted;
         private int _partnerStashTargetCount;
+        private int _partnerProgressDone;
+        private int _partnerProgressTarget;
+        private string _partnerProgressUnit = "";
 
         public string PartnerProgressSummary
         {
             get
             {
-                if (_partnerStashTargetCount <= 0) return "";
-                if (_partnerStashCompleted >= _partnerStashTargetCount)
-                    return _partnerStashCompleted + "/" + _partnerStashTargetCount + " DONE";
-                return _partnerStashCompleted + "/" + _partnerStashTargetCount;
+                if (_partnerStashTargetCount > 0)
+                {
+                    if (_partnerStashCompleted >= _partnerStashTargetCount)
+                        return _partnerStashCompleted + "/" + _partnerStashTargetCount + " DONE";
+                    return _partnerStashCompleted + "/" + _partnerStashTargetCount;
+                }
+                if (_partnerProgressTarget > 0)
+                {
+                    if (_partnerProgressDone >= _partnerProgressTarget)
+                        return _partnerProgressDone + "/" + _partnerProgressTarget + " " + _partnerProgressUnit + " DONE";
+                    return _partnerProgressDone + "/" + _partnerProgressTarget + " " + _partnerProgressUnit;
+                }
+                return "";
             }
         }
 
@@ -57,10 +69,28 @@ namespace GrandCoopV.Client
             _partnerStashPos = Vector3.Zero;
             _partnerStashCompleted = 0;
             _partnerStashTargetCount = 0;
+            _partnerProgressDone = 0;
+            _partnerProgressTarget = 0;
+            _partnerProgressUnit = "";
         }
 
         public bool HandlePartnerPacket(string dict, string clip, PartnerMissionSpec activeSpec)
         {
+            if (PartnerMissionCatalog.TryDecodeProgressPacket(dict, clip, out int pDone, out int pTarget, out string pUnit))
+            {
+                bool justCompleted = pDone >= pTarget && _partnerProgressDone < pTarget;
+                _partnerProgressDone = pDone;
+                _partnerProgressTarget = pTarget;
+                _partnerProgressUnit = pUnit;
+                if (justCompleted)
+                {
+                    PartnerMissionBannerUi.PlayChime();
+                    PartnerMissionBannerUi.ShowHelpToast(
+                        "~g~Co-op Job Complete:~w~ Target reached (" + pDone + "/" + pTarget + " " + pUnit + ")!",
+                        5500);
+                }
+                return true;
+            }
             if (PartnerMissionCatalog.TryDecodeStashStatePacket(
                 dict, clip, out int done, out int total, out bool hasCoord, out int sx, out int sy, out int sz))
             {

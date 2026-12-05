@@ -170,6 +170,16 @@ namespace GrandCoopV.Core
             return !isLocalSyncedVehicle && !localPlayerIsDriver;
         }
 
+        /// <summary>
+        /// Single-player Stunt Jump triggers drop local game time to 0.35x slow-motion on one client
+        /// while the peer stays at 1.0x real time, causing severe vehicle rubberbanding over ramps.
+        /// Suppress SP stunt-jump triggers while connected in co-op and restore them on disconnect.
+        /// </summary>
+        public static bool ShouldSuppressStuntJumpSlowMo(bool roleKnown, bool sessionRunning)
+        {
+            return roleKnown && sessionRunning;
+        }
+
         public static Vec3F ClampSpeed(Vec3F vel, float maxSpeed)
         {
             float len = vel.Length();

@@ -160,5 +160,13 @@ namespace GrandCoopV.Tests
             Assert.True(decision.ClampVelocity);
             Assert.True(decision.SnapPositionToSync);
         }
+
+        [Fact]
+        public void StuntJumpSlowMo_SuppressedWhileConnectedInCoopOnly()
+        {
+            Assert.True(VehiclePhysicsPolicy.ShouldSuppressStuntJumpSlowMo(roleKnown: true, sessionRunning: true));
+            Assert.False(VehiclePhysicsPolicy.ShouldSuppressStuntJumpSlowMo(roleKnown: false, sessionRunning: true));
+            Assert.False(VehiclePhysicsPolicy.ShouldSuppressStuntJumpSlowMo(roleKnown: true, sessionRunning: false));
+        }
     }
 }

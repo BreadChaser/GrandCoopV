@@ -144,6 +144,16 @@ namespace GrandCoopV.Client
             {
                 _lastTick500 = now;
                 RunPeriodicSync();
+                if (VehiclePhysicsPolicy.ShouldSuppressStuntJumpSlowMo(_roleKnown, _running))
+                {
+                    Function.Call(Hash.SET_STUNT_JUMPS_CAN_TRIGGER, false);
+                    Function.Call(Hash.SET_ALLOW_STUNT_JUMP_CAMERA, false);
+                    if (Function.Call<bool>(Hash.IS_STUNT_JUMP_IN_PROGRESS))
+                    {
+                        Function.Call(Hash.CANCEL_STUNT_JUMP);
+                        Function.Call(Hash.SET_TIME_SCALE, 1.0f);
+                    }
+                }
                 if (_roleKnown && !_isHost)
                 {
                     _radioHud.CheckPartnerFullVehiclePrompt(_buddyPlayingCutscene, _menuOpen);

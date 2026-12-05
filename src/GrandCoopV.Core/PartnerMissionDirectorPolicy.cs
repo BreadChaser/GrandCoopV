@@ -37,8 +37,35 @@ namespace GrandCoopV.Core
         public const double AirWaveCooldownSeconds = 26.0;
         public const double StashSpawnCooldownSeconds = 4.5;
         public const double DeadBodyCleanupSeconds = 10.0;
+        public const double RoleHeartbeatSeconds = 5.0;
+        public const double PartnerSpecClearGraceSeconds = 4.0;
         public const int StashBonusCash = 500;
         public const int StashCompletionBonusCash = 1000;
+
+        /// <summary>
+        /// Prevents a race where Host sends MROLE|script before HostState flips hostMissionActive=true:
+        /// Partner keeps the newly received role spec for at least PartnerSpecClearGraceSeconds.
+        /// </summary>
+        public static bool ShouldClearPartnerSpecWhenHostIdle(bool hostMissionActive, double secondsSinceSpecReceived)
+        {
+            if (hostMissionActive) return false;
+            return secondsSinceSpecReceived >= PartnerSpecClearGraceSeconds;
+        }
+
+        public static int ComputeObjectiveTargetCount(DirectorScalingMode mode, int stashTargetCount)
+        {
+            switch (mode)
+            {
+                case DirectorScalingMode.BonusStash: return stashTargetCount > 0 ? stashTargetCount : 3;
+                case DirectorScalingMode.WildlifeHunt: return 2;
+                case DirectorScalingMode.AerialEscort: return 2;
+                case DirectorScalingMode.Light: return 3;
+                case DirectorScalingMode.Standard:
+                case DirectorScalingMode.HybridEscort: return 5;
+                case DirectorScalingMode.Heavy: return 8;
+                default: return 0;
+            }
+        }
 
         public static int ComputeDesiredExtraGroundEnemies(
             DirectorScalingMode mode,
