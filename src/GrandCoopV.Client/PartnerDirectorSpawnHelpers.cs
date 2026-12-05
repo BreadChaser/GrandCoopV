@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using GTA;
 using GTA.Math;
 using GTA.Native;
+using GTA.UI;
 using GrandCoopV.Core;
+using RageCoop.Client;
+using RageCoop.Client.Scripting;
 
 namespace GrandCoopV.Client
 {
@@ -86,6 +90,161 @@ namespace GrandCoopV.Client
                 e.Delete();
             }
             catch (Exception ex) { CoopLog.WarnThrottled("PartnerDirectorSpawnHelpers.DeleteEntitySafe", ex); }
+        }
+
+        public static bool IsInGroundVehicle(Ped p)
+        {
+            if (p == null || !p.Exists() || !p.IsInVehicle()) return false;
+            Vehicle v = p.CurrentVehicle;
+            if (v == null || !v.Exists()) return false;
+            return !v.IsPlane && !v.IsHelicopter && !v.IsBoat && !v.IsSubmarine;
+        }
+
+        public static bool IsInWatercraft(Ped p)
+        {
+            if (p == null || !p.Exists() || !p.IsInVehicle()) return false;
+            Vehicle v = p.CurrentVehicle;
+            if (v == null || !v.Exists()) return false;
+            return v.IsBoat || v.IsSubmarine;
+        }
+
+        public static PartnerMissionSpec DetectActiveStoryMission()
+        {
+            PartnerMissionSpec[] specs = PartnerMissionCatalog.AllSpecs;
+            for (int i = 0; i < specs.Length; i++)
+            {
+                try
+                {
+                    if (Function.Call<int>(Hash.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, specs[i].ScriptHash) > 0)
+                    {
+                        return specs[i];
+                    }
+                }
+                catch (Exception ex) { CoopLog.WarnThrottled("PartnerDirectorSpawnHelpers.DetectActiveStoryMission", ex); }
+            }
+            return PartnerMissionCatalog.GenericMissionSpec;
+        }
+
+        public static bool IsAnyPartnerHandle(int handle, List<Ped> partners)
+        {
+            for (int i = 0; i < partners.Count; i++)
+            {
+                if (partners[i].Handle == handle) return true;
+            }
+            return false;
+        }
+
+        public static List<Ped> CollectConnectedPartners(Func<int, Ped> getRemotePlayerPed, out int totalPlayers)
+        {
+            var list = new List<Ped>(4);
+            totalPlayers = 1;
+            if (getRemotePlayerPed == null) return list;
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players == null) return list;
+                totalPlayers = Math.Max(1, players.Count);
+                foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                {
+                    if (kv.Key == API.LocalPlayerID) continue;
+                    Ped rp = getRemotePlayerPed(kv.Key);
+                    if (rp != null && rp.Exists() && !rp.IsDead) list.Add(rp);
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("PartnerDirectorSpawnHelpers.CollectConnectedPartners", ex); }
+            return list;
+        }
+
+        public static Ped FindNearestPartner(Vector3 origin, List<Ped> partners, out float bestDist)
+        {
+            Ped best = null;
+            bestDist = float.MaxValue;
+            for (int i = 0; i < partners.Count; i++)
+            {
+                float d = partners[i].Position.DistanceTo(origin);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = partners[i];
+                }
+            }
+            return best;
+        }
+
+        public static float MinDistToPlayers(Vector3 pos, Ped me, List<Ped> partners)
+        {
+            float best = pos.DistanceTo(me.Position);
+            for (int i = 0; i < partners.Count; i++)
+            {
+                float d = pos.DistanceTo(partners[i].Position);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        public static void TickPrologueHostageRescue(
+            Ped me,
+            Dictionary<int, int> guardLastHp,
+            Func<int, Ped> getRemotePlayerPed)
+        {
+            bool hostLocked = !Game.Player.CanControlCharacter;
+            if (!hostLocked)
+            {
+                guardLastHp.Clear();
+                return;
+            }
+
+            List<Ped> partners = CollectConnectedPartners(getRemotePlayerPed, out _);
+            if (partners.Count == 0) return;
+
+            try
+            {
+                Ped[] nearHost = World.GetNearbyPeds(me.Position, 2.8f);
+                if (nearHost == null) return;
+
+                for (int i = 0; i < nearHost.Length; i++)
+                {
+                    Ped g = nearHost[i];
+                    if (g == null || !g.Exists() || g.IsDead || g.Handle == me.Handle) continue;
+                    if (RemotePedAnimStabilizer.ProtectedStoryAllyModels.Contains(g.Model.Hash)) continue;
+                    if (IsAnyPartnerHandle(g.Handle, partners)) continue;
+
+                    Function.Call(Hash.SET_ENTITY_INVINCIBLE, g.Handle, false);
+                    Function.Call(Hash.SET_ENTITY_ONLY_DAMAGED_BY_PLAYER, g.Handle, false);
+
+                    int hp = g.Health;
+                    bool tookDmg = guardLastHp.TryGetValue(g.Handle, out int prevHp) && hp < prevHp;
+                    guardLastHp[g.Handle] = hp;
+
+                    float guardDistToHost = g.Position.DistanceTo(me.Position);
+                    for (int pIdx = 0; pIdx < partners.Count; pIdx++)
+                    {
+                        Ped rp = partners[pIdx];
+                        float pDist = rp.Position.DistanceTo(g.Position);
+                        bool aimingAndShooting = false;
+                        if (Function.Call<bool>(Hash.IS_PED_SHOOTING, rp.Handle) && pDist <= 22f)
+                        {
+                            Vector3 toGuard = g.Position - rp.Position;
+                            if (toGuard.LengthSquared() > 0.01f)
+                            {
+                                toGuard.Normalize();
+                                aimingAndShooting = Vector3.Dot(rp.ForwardVector, toGuard) > 0.78f;
+                            }
+                        }
+
+                        if (PartnerMissionDirectorPolicy.ShouldTriggerPrologueHostageAssist(
+                            true, hostLocked, guardDistToHost, pDist, aimingAndShooting, tookDmg))
+                        {
+                            Function.Call(Hash.APPLY_DAMAGE_TO_PED, g.Handle, 500, true);
+                            if (!g.IsDead) g.Health = 0;
+                            Notification.PostTicker("~g~Co-op Rescue:~w~ Your partner took out the hostage-taker!", false);
+                            guardLastHp.Remove(g.Handle);
+                            return;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("PartnerDirectorSpawnHelpers.TickPrologueHostageRescue", ex); }
         }
     }
 }
