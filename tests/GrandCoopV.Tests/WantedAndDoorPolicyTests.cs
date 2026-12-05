@@ -45,6 +45,21 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void MissionTriggererGracefulCleanup_ProtectsMissionTriggerersWithGraceWindow()
+        {
+            Assert.Equal(2, WantedSyncPolicy.SpToMpForceCleanupFlag);
+            Assert.True(WantedSyncPolicy.RequiresGracefulForceCleanup("mission_triggerer_a"));
+            Assert.True(WantedSyncPolicy.RequiresGracefulForceCleanup("mission_triggerer_c"));
+            Assert.False(WantedSyncPolicy.RequiresGracefulForceCleanup("family_scene_t0"));
+            Assert.False(WantedSyncPolicy.RequiresGracefulForceCleanup("restrictedareas"));
+
+            Assert.False(WantedSyncPolicy.ShouldSuppressMissionTriggerersNow(0.0));
+            Assert.False(WantedSyncPolicy.ShouldSuppressMissionTriggerersNow(4.0));
+            Assert.True(WantedSyncPolicy.ShouldSuppressMissionTriggerersNow(8.0));
+            Assert.True(WantedSyncPolicy.ShouldSuppressMissionTriggerersNow(30.0));
+        }
+
+        [Fact]
         public void PartnerWantedReport_BlocksDuringCutsceneAndAllowsNormalCrimeEscalation()
         {
             Assert.False(WantedSyncPolicy.ShouldPartnerReportWantedToHost(
