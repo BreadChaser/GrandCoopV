@@ -113,6 +113,26 @@ namespace GrandCoopV.Tests
             bool[] froggerSeats = new[] { false, true, false };
             Assert.Equal(1, SeatSwapPolicy.PickSafePassengerSeat(3, froggerSeats, reserveFrontPassenger: false));
             Assert.Equal(SeatSwapPolicy.NoSeat, SeatSwapPolicy.PickSafePassengerSeat(3, froggerSeats, reserveFrontPassenger: true));
+
+            // Seated driver/passenger returning IS_ENTITY_ATTACHED_TO_ENTITY (e.g. Trevor's Bodhi) MUST NOT trigger Chop guard!
+            Assert.False(SeatSwapPolicy.ShouldReserveFrontSeatForPed(
+                isSelfOrRemotePlayer: false, isSeatedInVehicle: true, isAttachedToVehicle: true,
+                isChopModel: false, distanceToVehicle: 0.5f, isMissionActive: true));
+            Assert.False(SeatSwapPolicy.ShouldReserveFrontSeatForPed(
+                isSelfOrRemotePlayer: true, isSeatedInVehicle: false, isAttachedToVehicle: true,
+                isChopModel: false, distanceToVehicle: 0.5f, isMissionActive: true));
+            Assert.True(SeatSwapPolicy.ShouldReserveFrontSeatForPed(
+                isSelfOrRemotePlayer: false, isSeatedInVehicle: false, isAttachedToVehicle: true,
+                isChopModel: false, distanceToVehicle: 1.0f, isMissionActive: true));
+            Assert.True(SeatSwapPolicy.ShouldReserveFrontSeatForPed(
+                isSelfOrRemotePlayer: false, isSeatedInVehicle: false, isAttachedToVehicle: false,
+                isChopModel: true, distanceToVehicle: 10.0f, isMissionActive: true));
+            Assert.False(SeatSwapPolicy.ShouldReserveFrontSeatForPed(
+                isSelfOrRemotePlayer: false, isSeatedInVehicle: false, isAttachedToVehicle: false,
+                isChopModel: true, distanceToVehicle: 40.0f, isMissionActive: true));
+            Assert.False(SeatSwapPolicy.ShouldReserveFrontSeatForPed(
+                isSelfOrRemotePlayer: false, isSeatedInVehicle: false, isAttachedToVehicle: false,
+                isChopModel: true, distanceToVehicle: 10.0f, isMissionActive: false));
         }
     }
 }
