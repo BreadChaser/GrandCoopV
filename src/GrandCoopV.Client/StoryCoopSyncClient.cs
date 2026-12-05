@@ -81,6 +81,7 @@ namespace GrandCoopV.Client
         private readonly MeleeSwingSync _meleeSync = new MeleeSwingSync();
         private readonly ScreenEffectAndParticipantSync _fxAndParticipant = new ScreenEffectAndParticipantSync();
         private readonly CompanionProtagonistSync _companions = new CompanionProtagonistSync();
+        private readonly PartnerMissionDirector _missionDirector = new PartnerMissionDirector();
         private int _delPedsCount = 0;
         private int _delVehsCount = 0;
 
@@ -324,6 +325,7 @@ namespace GrandCoopV.Client
                 RestoreHiddenCutsceneEntities();
                 AbortSmoothRegroupAndEnsureFadedIn();
                 ClearSyncedBlips();
+                _missionDirector.ResetAndCleanup();
                 CleanupSyncStabilizer();
             });
         }

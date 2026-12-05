@@ -234,7 +234,8 @@ namespace GrandCoopV.Core
                CoopParticipantPolicy.IsActivityPacket(dict) ||
                CompanionProtagonistCore.IsPacket(dict) ||
                VehicleCosmeticCodec.IsPacket(dict) ||
-               NpcAnimCatalog.IsPacket(dict);
+               NpcAnimCatalog.IsPacket(dict) ||
+               PartnerMissionCatalog.IsPacket(dict);
 
         public static int GetPlayFlags(string dict)
             => (!string.IsNullOrEmpty(dict) && GroupByDict.TryGetValue(dict, out ScriptedAnimGroup g)) ? g.PlayFlags : FlagHoldLast;

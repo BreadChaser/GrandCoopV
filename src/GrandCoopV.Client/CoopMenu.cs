@@ -313,6 +313,19 @@ namespace GrandCoopV.Client
             };
             _settingsMenu.Add(_chkBuddyHud);
 
+            NativeItem itemDirector = new NativeItem(
+                "Co-op Mission Director: " + PartnerMissionDirectorPolicy.FormatIntensityLabel(_missionDirector.Intensity),
+                "Host: spawns faction-matched extra enemies, aerial escorts (e.g. Minor Turbulence), and Partner mission roles."
+            );
+            itemDirector.Activated += (s, e) => RunMenuAction(() =>
+            {
+                DirectorIntensity next = _missionDirector.CycleIntensity();
+                string label = PartnerMissionDirectorPolicy.FormatIntensityLabel(next);
+                itemDirector.Title = "Co-op Mission Director: " + label;
+                Notification.PostTicker("~b~Co-op Director:~w~ Intensity = ~g~" + label, false);
+            });
+            _settingsMenu.Add(itemDirector);
+
             _chkAutoFollowSwitch = new NativeCheckboxItem(
                 "Auto-Follow Host Switches",
                 "Smoothly fades and regroups you beside the Host when they switch story protagonists or warp during a mission.",
