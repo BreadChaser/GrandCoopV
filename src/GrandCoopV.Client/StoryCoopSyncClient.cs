@@ -82,6 +82,7 @@ namespace GrandCoopV.Client
         private readonly ScreenEffectAndParticipantSync _fxAndParticipant = new ScreenEffectAndParticipantSync();
         private readonly CompanionProtagonistSync _companions = new CompanionProtagonistSync();
         private readonly PartnerMissionDirector _missionDirector = new PartnerMissionDirector();
+        private readonly SpScriptRestorer _spScriptRestorer = new SpScriptRestorer();
         private int _delPedsCount = 0;
         private int _delVehsCount = 0;
 
@@ -296,6 +297,7 @@ namespace GrandCoopV.Client
                 if (!_isHost)
                 {
                     _partnerSession.ExitPartnerSession(skipRestore);
+                    if (!skipRestore) SpScriptRestorer.RestoreImmediatelyBestEffort();
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
@@ -560,6 +562,7 @@ namespace GrandCoopV.Client
         {
             // Restore Partner's original story state if swapping from Partner -> Host
             _partnerSession.ExitPartnerSession(skipRestore: false);
+            _spScriptRestorer.BeginRestore(notifyIfRestored: true);
 
             // Restore normal GTA V spawn budgets, police dispatch & death/arrest handling (Buddy -> Host swap or initial Host)
             _cleanWorldInitialized = false;
@@ -629,6 +632,7 @@ namespace GrandCoopV.Client
 
         private void ApplyPartnerRoleTransition(bool roleChanged)
         {
+            _spScriptRestorer.Cancel();
             // Snapshot Partner's original story protagonist, money, and weapons so we restore them cleanly on disconnect
             _partnerSession.EnterPartnerSession(DateTime.UtcNow);
 

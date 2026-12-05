@@ -2,6 +2,20 @@ using System;
 
 namespace GrandCoopV.Core
 {
+    public readonly struct RestorableSpScript
+    {
+        public string Name { get; }
+        public int Hash { get; }
+        public int StackSize { get; }
+
+        public RestorableSpScript(string name, int stackSize)
+        {
+            Name = name ?? "";
+            Hash = unchecked((int)WeaponAttachmentCatalog.ComputeJoaat(Name));
+            StackSize = stackSize;
+        }
+    }
+
     /// <summary>
     /// Pure rules for Partner SP script suppression (including restricted-area wanted scripts)
     /// and co-op wanted-level escalation guards between Partner and Host.
@@ -35,6 +49,29 @@ namespace GrandCoopV.Core
             "re_armybase",
             "re_prison"
         };
+
+        /// <summary>
+        /// Persistent Story Mode controller scripts that must be restarted whenever a player
+        /// transitions from Partner -> Host (or disconnects from Partner mode), otherwise
+        /// Story Mode mission markers remain dead until the save is reloaded.
+        /// </summary>
+        public static readonly RestorableSpScript[] HostRestorableSpScripts = new RestorableSpScript[]
+        {
+            new RestorableSpScript("mission_triggerer_a", 3100),
+            new RestorableSpScript("mission_triggerer_b", 3100),
+            new RestorableSpScript("mission_triggerer_c", 3100),
+            new RestorableSpScript("mission_triggerer_d", 3100),
+            new RestorableSpScript("randomchar_controller", 1424),
+            new RestorableSpScript("re_controller", 1424),
+            new RestorableSpScript("respawn_controller", 1424),
+            new RestorableSpScript("vehicle_gen_controller", 1424),
+            new RestorableSpScript("restrictedareas", 1424),
+            new RestorableSpScript("controller_taxi", 1424),
+            new RestorableSpScript("controller_towing", 1424),
+            new RestorableSpScript("controller_trafficking", 1424)
+        };
+
+        public const int FallbackSpScriptStackSize = 1424;
 
         public const double BuddyWantedCooldownSeconds = 2.0;
 
