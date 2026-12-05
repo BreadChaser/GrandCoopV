@@ -565,7 +565,8 @@ namespace GrandCoopV.Client
                 if (_buddyWaitSeatIndex >= 0)
                 {
                     VehicleSeat targetSeat = (VehicleSeat)_buddyWaitSeatIndex;
-                    bool seatAvailable = found.IsSeatFree(targetSeat);
+                    bool chopPresent = VehicleSeatSwapper.IsFrontPassengerReservedForAttachedPed(found);
+                    bool seatAvailable = !chopPresent && found.IsSeatFree(targetSeat);
                     if (!seatAvailable)
                     {
                         VehicleSeat alt;
@@ -573,6 +574,11 @@ namespace GrandCoopV.Client
                         {
                             targetSeat = alt;
                             seatAvailable = true;
+                        }
+                        else if (chopPresent)
+                        {
+                            _buddyWaitWingmanSyncId = 0;
+                            return;
                         }
                     }
                     if (seatAvailable && TrySeatLocalPedInVehicle(me, found, targetSeat))

@@ -107,6 +107,12 @@ namespace GrandCoopV.Tests
             bool[] twoSeaterSeats = new[] { true };
             Assert.Equal(0, SeatSwapPolicy.PickSafePassengerSeat(1, twoSeaterSeats, reserveFrontPassenger: false));
             Assert.Equal(SeatSwapPolicy.NoSeat, SeatSwapPolicy.PickSafePassengerSeat(1, twoSeaterSeats, reserveFrontPassenger: true));
+
+            // 4-seater Frogger helicopter with Michael (seat 0) + Franklin (seat 2) leaving ONLY seat 1 for Chop:
+            // must return NoSeat when Chop is present so Partner spawns a Wingman heli instead of taking Chop's seat.
+            bool[] froggerSeats = new[] { false, true, false };
+            Assert.Equal(1, SeatSwapPolicy.PickSafePassengerSeat(3, froggerSeats, reserveFrontPassenger: false));
+            Assert.Equal(SeatSwapPolicy.NoSeat, SeatSwapPolicy.PickSafePassengerSeat(3, froggerSeats, reserveFrontPassenger: true));
         }
     }
 }

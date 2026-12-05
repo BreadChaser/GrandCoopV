@@ -20,7 +20,7 @@ namespace GrandCoopV.Client
             "player_zero", "player_one", "player_two",
             "ig_michael", "ig_franklin", "ig_trevor",
             "ig_brad", "cs_brad", "csb_prolsec", "ig_prolsec_02",
-            "ig_lamardavis", "ig_nervousron", "ig_wade", "ig_lestercrest", "ig_chef", "ig_floyd",
+            "ig_lamardavis", "ig_nervousron", "ig_wade", "ig_lestercrest", "ig_chef", "ig_floyd", "a_c_chop",
             "ig_davenorton", "ig_stretch", "ig_jimmy", "ig_amandatownley", "ig_tracey",
             "ig_packie", "ig_gustavo", "ig_talina", "ig_karim", "ig_norm", "ig_eddie", "ig_paige", "ig_rickie", "ig_daryl", "ig_hugh", "ig_karl"
         });

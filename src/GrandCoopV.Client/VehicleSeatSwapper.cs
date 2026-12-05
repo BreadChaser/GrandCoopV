@@ -120,7 +120,8 @@ namespace GrandCoopV.Client
             List<Ped> attachedPeds = null;
             try
             {
-                Ped[] near = World.GetNearbyPeds(v.Position, 6f);
+                bool isMissionVeh = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle);
+                Ped[] near = World.GetNearbyPeds(v.Position, isMissionVeh ? 18f : 6f);
                 if (near != null)
                 {
                     for (int i = 0; i < near.Length; i++)
@@ -132,6 +133,12 @@ namespace GrandCoopV.Client
                         {
                             if (attachedPeds == null) attachedPeds = new List<Ped>(2);
                             attachedPeds.Add(p);
+                            if (Game.IsMissionActive)
+                            {
+                                Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, true, true, false, false, false, false);
+                                if (p.MaxHealth < 500) p.MaxHealth = 500;
+                                if (p.Health > 0 && p.Health < 350) p.Health = 500;
+                            }
                         }
                     }
                 }
@@ -152,8 +159,8 @@ namespace GrandCoopV.Client
 
                     for (int a = 0; a < attachedPeds.Count; a++)
                     {
-                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, attachedPeds[a].Handle, rp.Handle, true);
-                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rp.Handle, attachedPeds[a].Handle, true);
+                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, attachedPeds[a].Handle, rp.Handle, false);
+                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rp.Handle, attachedPeds[a].Handle, false);
                     }
 
                     if (rp.IsInVehicle() && rp.CurrentVehicle != null && rp.CurrentVehicle.Handle == v.Handle &&
