@@ -43,6 +43,9 @@ namespace GrandCoopV.Client
             try { snapshot = new List<SyncedPed>(dp.Values); }
             catch (Exception ex) { CoopLog.WarnThrottled("PedSync.StabilizeWeapons.SnapshotPeds", ex); return; }
 
+            if (!_isHost)
+                RemotePedAnimStabilizer.ShieldPartnerAttachedPeds(snapshot, API.Players, GetHostRemotePed, GetRemotePlayerPed, localPed);
+
             for (int i = 0; i < snapshot.Count; i++)
             {
                 SyncedPed sp = snapshot[i];

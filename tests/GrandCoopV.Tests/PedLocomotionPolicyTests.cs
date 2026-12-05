@@ -95,5 +95,27 @@ namespace GrandCoopV.Tests
             Assert.True(decision.TargetVelocity.X <= 3.05f);
             Assert.False(decision.ShouldReinforceRunOrSprintTask);
         }
+
+        [Fact]
+        public void RemoteAttachedPedShield_ProtectsUnattachedBedRidersAndAlliesOnPartnerOnly()
+        {
+            // Truck-bed suspect / Chop riding unattached near Host's vehicle on Partner -> shielded
+            Assert.True(PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+                isHost: false, isPlayerPed: false, pedInVehicle: false, isProtectedAlly: false, distToHostVehicle: 2.3f));
+            // Protected story ally (Chop, Michael, Franklin, Trevor, etc.) on Partner -> shielded even further out
+            Assert.True(PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+                isHost: false, isPlayerPed: false, pedInVehicle: false, isProtectedAlly: true, distToHostVehicle: 30f));
+
+            // Faraway normal enemy on Partner -> NOT shielded so Partner can run them over
+            Assert.False(PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+                isHost: false, isPlayerPed: false, pedInVehicle: false, isProtectedAlly: false, distToHostVehicle: 18f));
+            // Never shields on Host, never shields remote players, never shields already-seated peds
+            Assert.False(PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+                isHost: true, isPlayerPed: false, pedInVehicle: false, isProtectedAlly: true, distToHostVehicle: 1.5f));
+            Assert.False(PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+                isHost: false, isPlayerPed: true, pedInVehicle: false, isProtectedAlly: true, distToHostVehicle: 1.5f));
+            Assert.False(PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+                isHost: false, isPlayerPed: false, pedInVehicle: true, isProtectedAlly: true, distToHostVehicle: 0.5f));
+        }
     }
 }
