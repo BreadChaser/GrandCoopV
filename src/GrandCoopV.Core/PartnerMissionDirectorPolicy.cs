@@ -158,11 +158,11 @@ namespace GrandCoopV.Core
         {
             if (intensity == DirectorIntensity.Off || mode == DirectorScalingMode.None ||
                 mode == DirectorScalingMode.AerialEscort || mode == DirectorScalingMode.WildlifeHunt ||
-                mode == DirectorScalingMode.BonusStash)
+                mode == DirectorScalingMode.BonusStash || mode == DirectorScalingMode.HybridEscort)
                 return 0;
             if (connectedPlayerCount < 2 || !anyPlayerInGroundVehicle)
                 return 0;
-            if (requiresCombatToScale && existingMissionHostiles <= 0)
+            if (requiresCombatToScale && existingMissionHostiles < 2)
                 return 0;
 
             int desired = intensity == DirectorIntensity.Heavy ? 2 : 1;
