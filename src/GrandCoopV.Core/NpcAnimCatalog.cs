@@ -117,6 +117,30 @@ namespace GrandCoopV.Core
             return !float.IsNaN(distFromVehicleToSyncPos) && distFromVehicleToSyncPos <= UnseatedRecoverMaxVehicleDistMeters;
         }
 
+        /// <summary>
+        /// True when Host's own player ped is eligible for Story Mode in-engine scripted animation sync
+        /// (e.g. non-mocap mission intros/outros and synchronized scenes where IS_CUTSCENE_PLAYING is false).
+        /// </summary>
+        public static bool ShouldSyncHostPlayerStoryAnim(
+            bool inVehicle,
+            bool isDead,
+            bool isRagdoll,
+            bool inMocapCutscene)
+        {
+            return !inVehicle && !isDead && !isRagdoll && !inMocapCutscene;
+        }
+
+        /// <summary>
+        /// Restricts player-ped animation overrides on Partner strictly to Story/Scripted/Scenario
+        /// playback so vehicle seats and NPC flee/stealth behaviors are never forced onto players.
+        /// </summary>
+        public static bool IsPlayerAllowedNpcAnimKind(NpcAnimKind kind)
+        {
+            return kind == NpcAnimKind.StoryAnim ||
+                   kind == NpcAnimKind.ScriptedAnim ||
+                   kind == NpcAnimKind.Scenario;
+        }
+
         private const int FlagLoop = 1;
         private const int FlagHoldLast = 2;
         private const int FlagUpperLoop = 49;

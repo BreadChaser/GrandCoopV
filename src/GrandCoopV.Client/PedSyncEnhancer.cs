@@ -320,6 +320,13 @@ namespace GrandCoopV.Client
                 return;
             }
 
+            // When Host's player ped is playing a synced Story Mode scripted scene/outro animation,
+            // let NpcAnimationSync drive it cleanly without ApplyOnFoot overwriting the clip.
+            if (ownerId != 0 && _npcAnims.IsActiveForPed(ownerId))
+            {
+                return;
+            }
+
             bool explicitCover = false;
             bool explicitCoverAim = false;
             float explicitCoverHdg = p.Heading;
