@@ -120,6 +120,34 @@ namespace GrandCoopV.Core
         public const string BoatAlertPrefix = "boat:";
         public const string StashStatePrefix = "stash:";
         public const string PayBonusPrefix = "pay:";
+        public const string ProgressPrefix = "prog:";
+
+        public static string EncodeProgressPacket(int completed, int target, string unitTag)
+        {
+            string tag = string.IsNullOrWhiteSpace(unitTag) ? "KILLS" : unitTag.Trim().ToUpperInvariant();
+            if (tag.Length > 10) tag = tag.Substring(0, 10);
+            return PacketDict + "|" + ProgressPrefix + completed + "/" + target + ":" + tag;
+        }
+
+        public static bool TryDecodeProgressPacket(string dict, string clip, out int completed, out int target, out string unitTag)
+        {
+            completed = 0;
+            target = 0;
+            unitTag = "";
+            if (!string.Equals(dict, PacketDict, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clip))
+                return false;
+            string trimmed = clip.Trim();
+            if (!trimmed.StartsWith(ProgressPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            string body = trimmed.Substring(ProgressPrefix.Length);
+            int colon = body.IndexOf(':');
+            if (colon <= 0) return false;
+            string[] frac = body.Substring(0, colon).Split('/');
+            if (frac.Length != 2 || !int.TryParse(frac[0], out completed) || !int.TryParse(frac[1], out target))
+                return false;
+            unitTag = body.Substring(colon + 1).Trim().ToUpperInvariant();
+            return target > 0;
+        }
 
         public static string EncodePursuitAlertPacket(EnemyFaction faction)
         {
@@ -815,7 +843,8 @@ namespace GrandCoopV.Core
                 trimmed.StartsWith(HuntAlertPrefix, StringComparison.OrdinalIgnoreCase) ||
                 trimmed.StartsWith(BoatAlertPrefix, StringComparison.OrdinalIgnoreCase) ||
                 trimmed.StartsWith(StashStatePrefix, StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith(PayBonusPrefix, StringComparison.OrdinalIgnoreCase))
+                trimmed.StartsWith(PayBonusPrefix, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(ProgressPrefix, StringComparison.OrdinalIgnoreCase))
                 return false;
             if (string.Equals(trimmed, ClearClip, StringComparison.OrdinalIgnoreCase))
             {
