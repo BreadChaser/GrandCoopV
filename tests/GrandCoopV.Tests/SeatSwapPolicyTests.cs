@@ -91,5 +91,22 @@ namespace GrandCoopV.Tests
                 mySeat: -1, targetSeat: 2, passengerCapacity: 1,
                 targetSeatIsFree: true, targetSeatOccupiedBySender: false));
         }
+
+        [Fact]
+        public void PickSafePassengerSeat_SkipsFrontPassengerWhenChopOrAttachedCompanionIsPresent()
+        {
+            Assert.True(SeatSwapPolicy.IsAttachedVehicleCompanionModel(SeatSwapPolicy.ChopModelHash));
+            Assert.False(SeatSwapPolicy.IsAttachedVehicleCompanionModel(0x705E61F2));
+
+            // 4-seater Baller (3 passenger seats: 0, 1, 2): normally picks 0, skips to 1 when Chop is riding shotgun
+            bool[] ballerSeats = new[] { true, true, true };
+            Assert.Equal(0, SeatSwapPolicy.PickSafePassengerSeat(3, ballerSeats, reserveFrontPassenger: false));
+            Assert.Equal(1, SeatSwapPolicy.PickSafePassengerSeat(3, ballerSeats, reserveFrontPassenger: true));
+
+            // 2-seater (only 1 passenger seat: 0): returns NoSeat when front passenger is reserved for Chop
+            bool[] twoSeaterSeats = new[] { true };
+            Assert.Equal(0, SeatSwapPolicy.PickSafePassengerSeat(1, twoSeaterSeats, reserveFrontPassenger: false));
+            Assert.Equal(SeatSwapPolicy.NoSeat, SeatSwapPolicy.PickSafePassengerSeat(1, twoSeaterSeats, reserveFrontPassenger: true));
+        }
     }
 }

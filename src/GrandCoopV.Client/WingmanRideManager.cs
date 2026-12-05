@@ -77,47 +77,8 @@ namespace GrandCoopV.Client
         private bool _lastHostHasObj = false;
         private string _lastHostObjHint = "";
 
-        private static readonly VehicleSeat[] AllPassengerSeats = new VehicleSeat[]
-        {
-            VehicleSeat.Passenger,
-            VehicleSeat.LeftRear,
-            VehicleSeat.RightRear,
-            VehicleSeat.ExtraSeat1,
-            VehicleSeat.ExtraSeat2,
-            VehicleSeat.ExtraSeat3,
-            VehicleSeat.ExtraSeat4
-        };
-
         private static bool TryFindFreePassengerSeat(Vehicle v, out VehicleSeat freeSeat)
-        {
-            freeSeat = VehicleSeat.None;
-            if (v == null || !v.Exists()) return false;
-            int maxPass = v.PassengerCapacity;
-            try
-            {
-                int modelSeats = Function.Call<int>(Hash.GET_VEHICLE_MODEL_NUMBER_OF_SEATS, v.Model.Hash) - 1;
-                if (modelSeats > maxPass) maxPass = modelSeats;
-            }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.TryFindFreePassengerSeat", coopEx); }
-            if (maxPass <= 0) return false;
-
-            for (int i = 0; i < AllPassengerSeats.Length; i++)
-            {
-                int seatIdx = (int)AllPassengerSeats[i];
-                if (seatIdx >= maxPass) continue;
-                VehicleSeat seat = AllPassengerSeats[i];
-                if (v.IsSeatFree(seat))
-                {
-                    Ped occ = v.GetPedOnSeat(seat);
-                    if (occ == null || !occ.Exists() || occ.IsDead)
-                    {
-                        freeSeat = seat;
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
+            => VehicleSeatSwapper.TryFindSafePassengerSeat(v, out freeSeat);
 
         private bool TrySeatLocalPedInVehicle(Ped me, Vehicle targetVeh, VehicleSeat targetSeat)
         {
@@ -341,6 +302,9 @@ namespace GrandCoopV.Client
 
             TrySpawnNextQueuedWingman(now);
             FlushWaitingWingmanSyncs(now);
+            VehicleSeatSwapper.TickAttachedCompanionSeatGuard(
+                true, now, GetRemotePlayerPed, _radioHud.GetVehicleSyncIdForRadio,
+                (sid, seatIdx, vp, reqId) => API.SendCustomEvent(EVT_COOP_CMD, "SEAT_IN_HOST_VEH", sid, seatIdx, vp.X, vp.Y, vp.Z, reqId));
         }
 
         private bool IsSpawnedWingmanVehicle(int handle)

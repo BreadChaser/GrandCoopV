@@ -241,7 +241,11 @@ namespace GrandCoopV.Client
 
             ulong ticked = GetRageCoopTicked();
             DateTime now = DateTime.UtcNow;
-            if (meValid) _vehCosmetics.TickLocal(me, now, RageCoopBridge.LookupSyncedVehicle, p => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, p, 0));
+            if (meValid)
+            {
+                _vehCosmetics.TickLocal(me, now, RageCoopBridge.LookupSyncedVehicle, p => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, p, 0));
+                if (!_isHost) VehicleSeatSwapper.TickAttachedCompanionSeatGuard(false, now, null, null, null);
+            }
             bool tickDoors = meValid && _vehDoorStabilizer.ShouldTick(now);
             bool myVehDoorsTicked = false;
 
