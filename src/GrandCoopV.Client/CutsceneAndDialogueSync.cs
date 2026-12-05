@@ -321,7 +321,7 @@ namespace GrandCoopV.Client
                                     Function.Call(Hash.SET_ENTITY_ALPHA, rv.Handle, 0, false);
                                     Function.Call(Hash.SET_ENTITY_COLLISION, rv.Handle, false, false);
                                     Function.Call(Hash.SET_ENTITY_PROOFS, rv.Handle, true, true, true, true, true, true, true, true);
-                                    if (!_hostPreCutsceneRemoteVehIds.Contains(sv.ID) && !_activeWingmanSyncIds.Contains(sv.ID))
+                                    if (!_hostPreCutsceneRemoteVehIds.Contains(sv.ID) && !_playTogether.Wingman.Protects(0, sv.ID))
                                     {
                                         // Spawned BY Buddy's cutscene -> guaranteed duplicate! Freeze & banish immediately; NEVER restore collision!
                                         _hostCutsceneSpawnedRemoteVehIds.Add(sv.ID);

@@ -31,7 +31,7 @@ namespace GrandCoopV.Protocol
                 case "CLEAN_WORLD":
                 case "MEDIA_SYNC":
                 case "SEAT_IN_HOST_VEH":
-                case "WINGMAN_READY":
+                case WingmanReadyMessage.Command:
                 case "HOST_SWITCH_REGROUP":
                 case "HOST_CONTROL_REGROUP":
                 case "CS_OUTFIT":

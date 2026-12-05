@@ -62,6 +62,8 @@ namespace GrandCoopV.Protocol
                 case PlayTogetherOp.Contact:
                     return Single(rows, 4) && In(a[0], 1, 65535) && Point(a, 1);
                 case PlayTogetherOp.Result: return ValidResult(rows);
+                case PlayTogetherOp.Recap: return PlayTogetherRecapCodec.Valid(rows);
+                case PlayTogetherOp.PartnerDowned: return Single(rows, 1) && a[0] == 0;
                 case PlayTogetherOp.Recover:
                     return Single(rows, 2) && ((a[0] == 0 && a[1] == 0) ||
                         (In(a[0], 1, Gates) && In(a[1], 1, 8) && a[0] + a[1] - 1 <= Gates));

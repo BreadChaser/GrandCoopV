@@ -411,6 +411,7 @@ namespace GrandCoopV.Core
                 return;
             }
 
+            if (cmd == WingmanReadyMessage.Command && !WingmanReadyMessage.TryDecode(args, out _)) return;
             object[] payload = args;
             if (CommandPermissions.OverwritesSenderIdAtArg1(cmd))
             {

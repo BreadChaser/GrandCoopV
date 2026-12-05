@@ -48,6 +48,7 @@ namespace GrandCoopV.Client
                 if (_isHost || !_running) return;
                 if (hasHostPos) _lastSeenHostPos = new Vector3(hx, hy, hz);
                 _lastHostInMission = hostMission;
+                _lastHostFullRideAt = msg.NeedsWingmanRide ? DateTime.UtcNow : DateTime.MinValue;
                 _lastHostHpPct = hostHpPct;
                 _lastHostArmorVal = Math.Max(0, hostArmor);
                 _lastHostHasObj = hasObj;
@@ -141,9 +142,7 @@ namespace GrandCoopV.Client
                     }
                 }
 
-                // 6. Auto-regroup disabled during live missions (use F11 or F7 -> Summon Buddy when wanted!)
-
-                // 7. Sync ALL Mission Blips
+                // Sync all mission blips.
                 if (!string.IsNullOrEmpty(encodedBlips))
                 {
                     ApplyEncodedBlips(encodedBlips, hostMission);
@@ -638,6 +637,9 @@ namespace GrandCoopV.Client
             int maxWanted = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
             int hpPct = Math.Max(0, Math.Min(100, (int)(((me.Health - 100f) / Math.Max(1f, me.MaxHealth - 100f)) * 100f)));
 
+            Vehicle ride = me.IsInVehicle() ? me.CurrentVehicle : null;
+            bool needsWingmanRide = ride != null && ride.Exists() && !WingmanVehicleRuntime.Blocked(me, false) &&
+                !TryFindFreePassengerSeat(ride, out _);
             var hostMsg = new HostStateMessage(
                 wanted,
                 money,
@@ -658,7 +660,8 @@ namespace GrandCoopV.Client
                 hostPos.Z,
                 maxWanted,
                 hpPct,
-                objHint
+                objHint,
+                needsWingmanRide
             );
             API.SendCustomEvent(EVT_HOST_STATE, hostMsg.Encode());
         }

@@ -11,6 +11,9 @@ namespace GrandCoopV.Core
         private readonly HashSet<int> _capable = new HashSet<int>();
         private readonly Dictionary<(int, PlayTogetherOp, bool), Bucket> _rates = new Dictionary<(int, PlayTogetherOp, bool), Bucket>();
         private readonly Dictionary<(int, PlayTogetherOp), int> _sequences = new Dictionary<(int, PlayTogetherOp), int>();
+        private readonly Dictionary<int, int> _downedSequences = new Dictionary<int, int>();
+        private int _recapSequence;
+        private int _raceRecapAttempt;
         private readonly HashSet<int> _eligible = new HashSet<int>();
         private readonly Dictionary<int, PlayTogetherMessage> _grid = new Dictionary<int, PlayTogetherMessage>();
         private readonly Dictionary<int, long> _gridUntil = new Dictionary<int, long>();
@@ -51,6 +54,7 @@ namespace GrandCoopV.Core
         public void RemovePeer(int peer)
         {
             _capable.Remove(peer);
+            _downedSequences.Remove(peer);
             _eligible.Remove(peer);
             _grid.Remove(peer);
             _gridUntil.Remove(peer);
@@ -72,7 +76,8 @@ namespace GrandCoopV.Core
         {
             _mode = mode;
             _revision = revision;
-            _attempt = 0;
+            _attempt = _recapSequence = _raceRecapAttempt = 0;
+            _downedSequences.Clear();
             ClearAttempt();
         }
 
@@ -148,7 +153,8 @@ namespace GrandCoopV.Core
             }
 
             if (isHost == PlayTogetherSessionPolicy.PartnerOperation(msg.Op)) return;
-            if (!isHost && !_eligible.Contains(sender) && msg.Op != PlayTogetherOp.Contact) return;
+            if (!isHost && !_eligible.Contains(sender) && msg.Op != PlayTogetherOp.Contact &&
+                msg.Op != PlayTogetherOp.PartnerDowned) return;
             if (msg.Op == PlayTogetherOp.SetMode)
             {
                 if (!Acquire(sender, msg.Op, now) || !AcceptSequence(sender, msg)) return;
@@ -164,6 +170,11 @@ namespace GrandCoopV.Core
 
             bool terminal = msg.Op == PlayTogetherOp.Attempt && !PlayTogetherSessionPolicy.Active(msg.Attempt.Phase);
             if (_mode != MissionParticipationMode.PlayTogether || !Acquire(sender, msg.Op, now, terminal)) return;
+            if (msg.Op == PlayTogetherOp.Recap || msg.Op == PlayTogetherOp.PartnerDowned)
+            {
+                RelayMissionContribution(sender, msg, peers, outgoing);
+                return;
+            }
             if (msg.Op == PlayTogetherOp.Attempt)
             {
                 if (ApplyAttempt(sender, msg, peers, now)) Send(outgoing, peers, msg, sender);
@@ -182,6 +193,44 @@ namespace GrandCoopV.Core
             if (recipients.Length == 0) return;
             if (msg.Op != PlayTogetherOp.Gates) AcceptSequence(sender, msg);
             Send(outgoing, recipients, msg, sender);
+        }
+
+        private void RelayMissionContribution(int sender, PlayTogetherMessage msg, int[] peers,
+            List<ServerSessionDelivery> outgoing)
+        {
+            if (msg.Op == PlayTogetherOp.PartnerDowned)
+            {
+                if (_downedSequences.TryGetValue(sender, out int previous) && msg.Sequence <= previous) return;
+                _downedSequences[sender] = msg.Sequence;
+                Send(outgoing, new[] { _host }, msg, sender);
+                return;
+            }
+
+            if (msg.Sequence <= _recapSequence || msg[1][0] != _host || !ValidRecapPlacement(msg)) return;
+            _recapSequence = msg.Sequence;
+            if (msg.Scope.Attempt != 0) _raceRecapAttempt = msg.Scope.Attempt;
+            Send(outgoing, peers, msg, sender);
+        }
+
+        private bool ValidRecapPlacement(PlayTogetherMessage msg)
+        {
+            var official = new Dictionary<int, IReadOnlyList<int>>();
+            int attempt = msg.Scope.Attempt;
+            if (attempt != 0)
+            {
+                if (attempt != _attempt || attempt == _raceRecapAttempt ||
+                    !PlayTogetherMessage.TryDecode(_resultReceipt, out var result) || result[0][0] != 0) return false;
+                for (int i = 1; i < result.RowCount; i++)
+                    if (result[i][1] != 0) official.Add(result[i][1], result[i]);
+            }
+
+            for (int i = 1; i < msg.RowCount; i++)
+            {
+                var row = msg[i];
+                official.TryGetValue(row[0], out var receipt);
+                if (row[5] != (receipt?[2] ?? 0) || row[6] != (receipt?[4] ?? 0)) return false;
+            }
+            return true;
         }
 
         private bool ApplyAttempt(int sender, PlayTogetherMessage msg, int[] peers, long now)

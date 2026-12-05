@@ -66,6 +66,6 @@ namespace GrandCoopV.Core
         }
 
         public static bool PartnerOperation(PlayTogetherOp op) =>
-            op == PlayTogetherOp.Progress || op == PlayTogetherOp.Contact;
+            op == PlayTogetherOp.Progress || op == PlayTogetherOp.Contact || op == PlayTogetherOp.PartnerDowned;
     }
 }

@@ -24,6 +24,7 @@ namespace GrandCoopV.Client
             if (_isHost || !_running || _buddyDowned || _playTogether.SuppressRegroup) return;
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
+            if (hostInVeh && freeSeatIdx < 0 && TryRequestWingmanRegroup(null, knownFull: true)) return;
 
             _smoothRegroupTargetPos = targetPos.LengthSquared() > 1f ? targetPos : _lastSeenHostPos;
             _smoothRegroupHostInVeh = hostInVeh;
@@ -181,8 +182,7 @@ namespace GrandCoopV.Client
             //    arm the F8-style passenger-seat catcher for 2.5s!
             if (_smoothRegroupHostInVeh && _smoothRegroupFreeSeatIdx >= 0)
             {
-                HandleBuddySeatInHostVeh(_smoothRegroupHostVehSyncId, _smoothRegroupFreeSeatIdx, destPos);
-                _buddyWarpedForSeat = true;
+                HandleBuddySeatInHostVeh(_smoothRegroupHostVehSyncId, _smoothRegroupFreeSeatIdx);
                 _buddyWaitWingmanUntil = DateTime.UtcNow.AddSeconds(2.5);
             }
         }
@@ -373,7 +373,7 @@ namespace GrandCoopV.Client
                 }
             }
 
-            if (HandleBuddyDownedAndRevive(me, now)) return;
+            if (HandleBuddyDownedAndRevive(me, now) || _playTogether.Wingman.Transit.Active) return;
 
             if (!_playTogether.SuppressRegroup) TrySnapAirbornePartnerAfterCutscene(me, now);
             TryFallbackPostCutsceneRegroup(me, now);
@@ -408,6 +408,7 @@ namespace GrandCoopV.Client
                 }
                 if (!_buddyDowned)
                 {
+                    _playTogether.ReportDowned();
                     _buddyDowned = true;
                     _buddyDownedAt = now;
                     SendTelemetry("BUDDY_DOWNED (instant-revive) -> regrouping at host in 2s");
@@ -415,6 +416,7 @@ namespace GrandCoopV.Client
             }
             else if (!_buddyDowned && me.Health <= 118)
             {
+                _playTogether.ReportDowned();
                 _buddyDowned = true;
                 _buddyDownedAt = now;
                 me.Health = 125;
@@ -452,9 +454,9 @@ namespace GrandCoopV.Client
                 _buddySpawnProtectUntil = now.AddSeconds(3.0);
             }
 
-            TeleportToBuddy(false);
-            Notification.PostTicker("~g~Co-op Revive:~w~ Back beside Host! (3s shield)", false);
-            SendTelemetry("BUDDY_RESPAWNED cleanly at host");
+            TeleportToBuddy(true);
+            Notification.PostTicker("~g~Co-op Revive:~w~ Revived with a 3s shield", false);
+            SendTelemetry("BUDDY_RESPAWNED regroup initiated");
             return true;
         }
 
@@ -510,7 +512,7 @@ namespace GrandCoopV.Client
         {
             if (_buddyRegroupAt == DateTime.MinValue || now < _buddyRegroupAt) return;
             _buddyRegroupAt = DateTime.MinValue;
-            if (me.IsInVehicle() || _smoothRegroupPhase != SmoothRegroupPhase.Idle) return;
+            if (me.IsInVehicle() || _smoothRegroupPhase != SmoothRegroupPhase.Idle || _playTogether.SuppressRegroup) return;
 
             try
             {
@@ -538,6 +540,9 @@ namespace GrandCoopV.Client
                 bool badHeight = myHeightAbove > 3.5f || (hostPos.Length() > 1f && Math.Abs(me.Position.Z - hostPos.Z) > 2.5f);
                 if (hostPos.Length() > 1f && (me.Position.DistanceTo(hostPos) > 10f || badHeight))
                 {
+                    Ped host = GetHostRemotePed();
+                    Vehicle source = host != null && host.Exists() && host.IsInVehicle() ? host.CurrentVehicle : null;
+                    if (TryRequestWingmanRegroup(source, source == null && HostRecentlyNeededWingman)) return;
                     BeginSmoothRegroup(hostPos, false, 0, -1, "cutscene_fallback");
                 }
             }

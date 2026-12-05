@@ -350,6 +350,7 @@ namespace GrandCoopV.Protocol
         public int MaxWanted { get; }
         public int HpPct { get; }
         public string ObjHint { get; }
+        public bool NeedsWingmanRide { get; }
 
         public HostStateMessage(
             int wanted, int money, int weaponHash, int ammo,
@@ -357,7 +358,7 @@ namespace GrandCoopV.Protocol
             bool inMission, int armor, bool inCutscene,
             string encodedBlips, string encodedDoors,
             bool hasHostPos, float hostX, float hostY, float hostZ,
-            int maxWanted, int hpPct, string objHint)
+            int maxWanted, int hpPct, string objHint, bool needsWingmanRide = false)
         {
             Wanted = wanted;
             Money = money;
@@ -379,6 +380,7 @@ namespace GrandCoopV.Protocol
             MaxWanted = maxWanted;
             HpPct = hpPct;
             ObjHint = objHint ?? string.Empty;
+            NeedsWingmanRide = needsWingmanRide;
         }
 
         public static bool TryDecode(object[] args, out HostStateMessage message)
@@ -408,6 +410,7 @@ namespace GrandCoopV.Protocol
             int maxWanted = SafeArgs.TryGetInt(args, 16, out int mw, 0, 5) ? mw : 5;
             int hpPct = SafeArgs.TryGetInt(args, 17, out int hp, 0, 100) ? hp : 100;
             SafeArgs.TryGetString(args, 18, out string objHint, 256);
+            SafeArgs.TryGetBool(args, 20, out bool needsWingmanRide);
 
             message = new HostStateMessage(
                 wanted, money, weaponHash, ammo,
@@ -415,20 +418,29 @@ namespace GrandCoopV.Protocol
                 inMission, armor, inCutscene,
                 blips, doors,
                 hasHostPos, hx, hy, hz,
-                maxWanted, hpPct, objHint);
+                maxWanted, hpPct, objHint, needsWingmanRide);
             return true;
         }
 
-        public object[] Encode() => new object[]
+        public object[] Encode()
         {
-            Wanted, Money, WeaponHash, Ammo,
-            HasObjective, ObjX, ObjY, ObjZ,
-            InMission, Armor, InCutscene,
-            EncodedBlips, EncodedDoors,
-            HostX, HostY, HostZ,
-            MaxWanted, HpPct, ObjHint,
-            HasHostPos
-        };
+            var args = new object[]
+            {
+                Wanted, Money, WeaponHash, Ammo,
+                HasObjective, ObjX, ObjY, ObjZ,
+                InMission, Armor, InCutscene,
+                EncodedBlips, EncodedDoors,
+                HostX, HostY, HostZ,
+                MaxWanted, HpPct, ObjHint,
+                HasHostPos
+            };
+            if (NeedsWingmanRide)
+            {
+                Array.Resize(ref args, 21);
+                args[20] = true;
+            }
+            return args;
+        }
     }
 
     public readonly struct DialogueStartMessage
