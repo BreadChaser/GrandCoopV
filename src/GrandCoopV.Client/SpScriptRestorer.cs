@@ -77,7 +77,8 @@ namespace GrandCoopV.Client
 
                 for (int i = 0; i < triggerers.Length; i++)
                 {
-                    Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, triggerers[i]);
+                    Function.Call(Hash.FORCE_CLEANUP_FOR_ALL_THREADS_WITH_THIS_NAME,
+                        triggerers[i], WantedSyncPolicy.SpToMpForceCleanupFlag);
                 }
                 return true;
             }
@@ -85,6 +86,35 @@ namespace GrandCoopV.Client
             {
                 CoopLog.WarnThrottled("SpScriptRestorer.CleanupDuplicateMissionTriggerers", ex);
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Suppresses local SP ambient/mission scripts on Partner clients. Uses GTA V's graceful
+        /// FORCE_CLEANUP_FLAG_SP_TO_MP (2) for mission_triggerer_{a..d} after a short grace window
+        /// so Story Mode trigger globals never wedge if this player later switches Partner -> Host.
+        /// </summary>
+        public static void SuppressPartnerSpScripts(DateTime partnerEnteredAt, DateTime now)
+        {
+            double secondsInPartner = partnerEnteredAt == DateTime.MinValue
+                ? WantedSyncPolicy.PartnerMissionTriggerGraceSeconds
+                : (now - partnerEnteredAt).TotalSeconds;
+            bool suppressTriggerers = WantedSyncPolicy.ShouldSuppressMissionTriggerersNow(secondsInPartner);
+
+            string[] scripts = WantedSyncPolicy.PartnerSuppressedSpScripts;
+            for (int i = 0; i < scripts.Length; i++)
+            {
+                string name = scripts[i];
+                if (WantedSyncPolicy.RequiresGracefulForceCleanup(name))
+                {
+                    if (!suppressTriggerers) continue;
+                    Function.Call(Hash.FORCE_CLEANUP_FOR_ALL_THREADS_WITH_THIS_NAME,
+                        name, WantedSyncPolicy.SpToMpForceCleanupFlag);
+                }
+                else
+                {
+                    Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, name);
+                }
             }
         }
 

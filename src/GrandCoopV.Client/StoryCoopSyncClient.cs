@@ -83,6 +83,7 @@ namespace GrandCoopV.Client
         private readonly CompanionProtagonistSync _companions = new CompanionProtagonistSync();
         private readonly PartnerMissionDirector _missionDirector = new PartnerMissionDirector();
         private readonly SpScriptRestorer _spScriptRestorer = new SpScriptRestorer();
+        private DateTime _partnerRoleEnteredAt = DateTime.MinValue;
         private int _delPedsCount = 0;
         private int _delVehsCount = 0;
 
@@ -561,6 +562,7 @@ namespace GrandCoopV.Client
         private void ApplyHostRoleTransition(Ped me, bool roleChanged)
         {
             // Restore Partner's original story state if swapping from Partner -> Host
+            _partnerRoleEnteredAt = DateTime.MinValue;
             _partnerSession.ExitPartnerSession(skipRestore: false);
             _spScriptRestorer.BeginRestore(notifyIfRestored: true);
 
@@ -633,6 +635,8 @@ namespace GrandCoopV.Client
         private void ApplyPartnerRoleTransition(bool roleChanged)
         {
             _spScriptRestorer.Cancel();
+            if (roleChanged || _partnerRoleEnteredAt == DateTime.MinValue)
+                _partnerRoleEnteredAt = DateTime.UtcNow;
             // Snapshot Partner's original story protagonist, money, and weapons so we restore them cleanly on disconnect
             _partnerSession.EnterPartnerSession(DateTime.UtcNow);
 
@@ -686,11 +690,7 @@ namespace GrandCoopV.Client
         private void SuppressLocalMissionTriggers()
         {
             if (_isHost || Game.IsMissionActive) return;
-            string[] scripts = WantedSyncPolicy.PartnerSuppressedSpScripts;
-            for (int i = 0; i < scripts.Length; i++)
-            {
-                Function.Call(Hash.TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME, scripts[i]);
-            }
+            SpScriptRestorer.SuppressPartnerSpScripts(_partnerRoleEnteredAt, DateTime.UtcNow);
         }
 
     }

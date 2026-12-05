@@ -81,9 +81,40 @@ namespace GrandCoopV.Core
         public const int FallbackSpScriptStackSize = 1424;
 
         /// <summary>
+        /// GTA V FORCE_CLEANUP_FLAG_SP_TO_MP (bit 1 = 2). Matches HAS_FORCE_CLEANUP_OCCURRED(115)
+        /// in mission_triggerer_{a..d} with cause 2 != 1, causing GTA's own cleanup routine to clear
+        /// Global_98596 bit 0, active candidate IDs, blips, and SET_THIS_IS_A_TRIGGER_SCRIPT(false)
+        /// before exiting. Hard-killing mission_triggerer_* with TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME
+        /// skips cleanup and permanently wedges Story mission triggers until a save is reloaded.
+        /// </summary>
+        public const int SpToMpForceCleanupFlag = 2;
+
+        /// <summary>
+        /// Grace window after entering Partner mode before suppressing mission_triggerer_{a..d},
+        /// so a Host who reconnects briefly and reclaims Host never even disturbs Story triggers.
+        /// </summary>
+        public const double PartnerMissionTriggerGraceSeconds = 8.0;
+
+        public static bool RequiresGracefulForceCleanup(string scriptName)
+        {
+            if (string.IsNullOrEmpty(scriptName)) return false;
+            for (int i = 0; i < MissionTriggererScripts.Length; i++)
+            {
+                if (string.Equals(MissionTriggererScripts[i], scriptName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool ShouldSuppressMissionTriggerersNow(double secondsInPartnerRole)
+        {
+            return secondsInPartnerRole >= PartnerMissionTriggerGraceSeconds;
+        }
+
+        /// <summary>
         /// GTA V's main.c runs exactly one mission_triggerer_{a..d} for the current Story Act.
-        /// If more than one is active (e.g. from an older build), terminating all four once in
-        /// freeroam lets main.c cleanly relaunch only the single right triggerer on the next frame.
+        /// If more than one is active (e.g. from an older build), gracefully cleaning up all four
+        /// once in freeroam lets main.c cleanly relaunch only the single right triggerer on the next frame.
         /// </summary>
         public static bool ShouldResetMissionTriggerers(int activeTriggererThreadCount)
         {
