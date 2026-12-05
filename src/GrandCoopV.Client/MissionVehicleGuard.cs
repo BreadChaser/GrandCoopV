@@ -333,18 +333,9 @@ namespace GrandCoopV.Client
                 bool inSquad = Function.Call<bool>(Hash.IS_PED_IN_GROUP, p.Handle) &&
                                Function.Call<int>(Hash.GET_PED_GROUP_INDEX, p.Handle) == mySquadGroup;
                 int relMe = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
+                RemotePedAnimStabilizer.BoostHostMissionCriticalAlly(p, me, Game.IsMissionActive, inSquad, pGrp, myGroup, relMe);
                 bool isAlly = (pGrp == myGroup) || inSquad || ProtectedStoryAllyModels.Contains(p.Model.Hash) || (relMe >= 0 && relMe <= 2);
                 if (!isAlly) continue;
-
-                // Protect on-foot friendly story allies (Floyd, Wade, Lamar, Lester, Ron, etc.) against accidental
-                // Co-op vehicle/container/fire/explosion collisions during active missions (bullets still allowed).
-                if (Game.IsMissionActive && ProtectedStoryAllyModels.Contains(p.Model.Hash) &&
-                    (inSquad || pGrp == myGroup || (relMe >= 0 && relMe <= 2)))
-                {
-                    Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, true, true, false, false, false, false);
-                    if (p.MaxHealth < 500) p.MaxHealth = 500;
-                    if (p.Health > 0 && p.Health < 350) p.Health = 500;
-                }
 
                 Function.Call(Hash.CLEAR_RELATIONSHIP_BETWEEN_GROUPS, 5, pGrp, buddyGroupHash);
                 Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, pGrp, buddyGroupHash);

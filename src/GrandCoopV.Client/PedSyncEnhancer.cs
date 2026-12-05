@@ -45,6 +45,8 @@ namespace GrandCoopV.Client
 
             if (!_isHost)
                 RemotePedAnimStabilizer.ShieldPartnerAttachedPeds(snapshot, API.Players, GetHostRemotePed, GetRemotePlayerPed, localPed);
+            else
+                RemotePedAnimStabilizer.PruneHostRemoteStoryAllyClones(snapshot, API.Players, GetRemotePlayerPed);
 
             for (int i = 0; i < snapshot.Count; i++)
             {

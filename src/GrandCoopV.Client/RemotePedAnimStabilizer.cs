@@ -20,9 +20,16 @@ namespace GrandCoopV.Client
             "player_zero", "player_one", "player_two",
             "ig_michael", "ig_franklin", "ig_trevor",
             "ig_brad", "cs_brad", "csb_prolsec", "ig_prolsec_02",
-            "ig_lamardavis", "ig_nervousron", "ig_wade", "ig_lestercrest", "ig_chef", "ig_floyd", "a_c_chop",
-            "ig_davenorton", "ig_stretch", "ig_jimmy", "ig_amandatownley", "ig_tracey",
+            "ig_lamardavis", "ig_nervousron", "cs_nervousron", "ig_patricia", "cs_patricia",
+            "ig_wade", "ig_lestercrest", "ig_chef", "ig_floyd", "a_c_chop",
+            "ig_davenorton", "ig_stretch", "ig_jimmy", "ig_jimmydisanto", "ig_amandatownley", "ig_tracey", "ig_denise", "ig_tanisha",
             "ig_packie", "ig_gustavo", "ig_talina", "ig_karim", "ig_norm", "ig_eddie", "ig_paige", "ig_rickie", "ig_daryl", "ig_hugh", "ig_karl"
+        });
+
+        private static readonly HashSet<int> PlayableProtagonistModels = BuildHashSet(new string[]
+        {
+            "player_zero", "player_one", "player_two",
+            "ig_michael", "ig_franklin", "ig_trevor"
         });
 
         // Shopkeeper / service NPC model hashes that Clean World MUST NEVER delete on Partners
@@ -79,6 +86,85 @@ namespace GrandCoopV.Client
             }
         }
 
+        public static void PruneHostRemoteStoryAllyClones(
+            List<SyncedPed> snapshot,
+            Dictionary<int, RageCoop.Client.Player> players,
+            Func<int, Ped> getRemotePlayerPed)
+        {
+            if (snapshot == null || snapshot.Count == 0) return;
+            HashSet<int> playerHandles = CollectRemotePlayerHandles(players, getRemotePlayerPed);
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                SyncedPed sp = snapshot[i];
+                if (sp == null || sp.IsLocal) continue;
+                Ped p = sp.MainPed;
+                if (p == null || !p.Exists() || playerHandles.Contains(p.Handle)) continue;
+                int modelHash = p.Model.Hash;
+                if (!ProtectedStoryAllyModels.Contains(modelHash) || PlayableProtagonistModels.Contains(modelHash))
+                    continue;
+                try
+                {
+                    if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle))
+                        Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, p.Handle, true, true);
+                    p.Delete();
+                }
+                catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.PruneHostRemoteStoryAllyClones", ex); }
+            }
+        }
+
+        // Gives friendly mission NPCs (escorts, squadmates, detained suspects, safehouse allies)
+        // a 1000 HP buffer + collision/fire/explosion protection so stray physics or co-op chaos
+        // never triggers an unexpected mission fail state.
+        public static void BoostHostMissionCriticalAlly(Ped p, Ped hostPed, bool isMissionActive, bool inSquad, int pGrp, int hostGrp, int relMe)
+        {
+            if (p == null || !p.Exists() || p.IsDead || relMe >= 4) return;
+            int modelHash = p.Model.Hash;
+            bool isProtectedAlly = ProtectedStoryAllyModels.Contains(modelHash) && !PlayableProtagonistModels.Contains(modelHash);
+            bool isMissionEntity = isMissionActive && Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle);
+            bool friendlyToHost = inSquad || pGrp == hostGrp || (relMe >= 0 && relMe <= 2);
+            bool ridingWithHost = isMissionEntity && (
+                Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, p.Handle) ||
+                (hostPed != null && hostPed.Exists() && hostPed.IsInVehicle() && p.IsInVehicle() && p.CurrentVehicle == hostPed.CurrentVehicle));
+
+            if (!isProtectedAlly && !(isMissionEntity && (friendlyToHost || ridingWithHost)))
+                return;
+
+            try
+            {
+                Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, true, true, false, false, false, false);
+                if (p.MaxHealth < 1000)
+                {
+                    p.MaxHealth = 1000;
+                    p.Health = 1000;
+                }
+                else if (isProtectedAlly && p.Health > 0 && p.Health < 700)
+                {
+                    p.Health = 1000;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.BoostHostMissionCriticalAlly", ex); }
+        }
+
+        private static HashSet<int> CollectRemotePlayerHandles(
+            Dictionary<int, RageCoop.Client.Player> players,
+            Func<int, Ped> getRemotePlayerPed)
+        {
+            HashSet<int> playerHandles = new HashSet<int>();
+            try
+            {
+                if (players != null && getRemotePlayerPed != null)
+                {
+                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                    {
+                        Ped rp = getRemotePlayerPed(kv.Key);
+                        if (rp != null && rp.Exists()) playerHandles.Add(rp.Handle);
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.CollectRemotePlayerHandles", ex); }
+            return playerHandles;
+        }
+
         public static void ShieldPartnerAttachedPeds(
             List<SyncedPed> snapshot,
             Dictionary<int, RageCoop.Client.Player> players,
@@ -96,19 +182,7 @@ namespace GrandCoopV.Client
             }
             catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ShieldPartnerAttachedPeds.HostVeh", ex); }
 
-            HashSet<int> playerHandles = new HashSet<int>();
-            try
-            {
-                if (players != null && getRemotePlayerPed != null)
-                {
-                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
-                    {
-                        Ped rp = getRemotePlayerPed(kv.Key);
-                        if (rp != null && rp.Exists()) playerHandles.Add(rp.Handle);
-                    }
-                }
-            }
-            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ShieldPartnerAttachedPeds.Players", ex); }
+            HashSet<int> playerHandles = CollectRemotePlayerHandles(players, getRemotePlayerPed);
 
             for (int i = 0; i < snapshot.Count; i++)
             {
@@ -121,8 +195,8 @@ namespace GrandCoopV.Client
         }
 
         // Shields Host-synced NPCs riding attached to Host's vehicle (Chop, truck-bed suspects, hostages)
-        // from Partner-side vehicle collision / WEAPON_FALL ragdoll deaths that RAGECOOP otherwise syncs
-        // back to Host and fails the mission.
+        // and key non-protagonist story allies (Ron, Patricia, Chop, Lamar, Wade, etc.) on Partner
+        // from accidental friendly fire or unattached vehicle physics deaths.
         public static void ShieldRemoteAttachedPedOnPartner(
             Ped p,
             bool isHost,
@@ -131,19 +205,31 @@ namespace GrandCoopV.Client
             Ped localPlayer)
         {
             if (p == null || !p.Exists() || p.IsDead) return;
+            int modelHash = p.Model.Hash;
             bool inVeh = p.IsInVehicle();
-            bool isProtectedAlly = ProtectedStoryAllyModels.Contains(p.Model.Hash);
+            bool isProtectedAlly = ProtectedStoryAllyModels.Contains(modelHash);
+            bool isNonProtagonistAlly = isProtectedAlly && !PlayableProtagonistModels.Contains(modelHash);
             bool hasHostVeh = hostVeh != null && hostVeh.Exists();
             float distToHostVeh = hasHostVeh ? p.Position.DistanceTo(hostVeh.Position) : float.MaxValue;
 
-            if (!PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+            if (!isNonProtagonistAlly && !PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
                 isHost, isPlayerPed, inVeh, isProtectedAlly, distToHostVeh))
                 return;
+            if (isHost || isPlayerPed) return;
 
             try
             {
-                Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, true, true, false, false, false, false);
-                if (hasHostVeh && distToHostVeh <= PedLocomotionPolicy.RemoteAttachedPedShieldRadius)
+                if (isNonProtagonistAlly)
+                {
+                    Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, true, true, true, true, true, true, true, true);
+                    if (p.Health > 0 && p.Health < p.MaxHealth) p.Health = p.MaxHealth;
+                }
+                else
+                {
+                    Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, true, true, false, false, false, false);
+                }
+
+                if (!inVeh && hasHostVeh && distToHostVeh <= PedLocomotionPolicy.RemoteAttachedPedShieldRadius)
                 {
                     Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, p.Handle, hostVeh.Handle, false);
                     Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, hostVeh.Handle, p.Handle, false);
@@ -151,7 +237,7 @@ namespace GrandCoopV.Client
                     if (p.IsRagdoll) p.CancelRagdoll();
                 }
 
-                if (p.Health > 0 && p.Health < p.MaxHealth)
+                if (!isNonProtagonistAlly && p.Health > 0 && p.Health < p.MaxHealth)
                 {
                     bool hurtByLocal = localPlayer != null && localPlayer.Exists() &&
                         Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, p.Handle, localPlayer.Handle, true);

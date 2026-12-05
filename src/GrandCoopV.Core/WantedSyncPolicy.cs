@@ -22,11 +22,19 @@ namespace GrandCoopV.Core
     /// </summary>
     public static class WantedSyncPolicy
     {
+        public static readonly string[] MissionTriggererScripts = new string[]
+        {
+            "mission_triggerer_a",
+            "mission_triggerer_b",
+            "mission_triggerer_c",
+            "mission_triggerer_d"
+        };
+
         /// <summary>
         /// Single-player ambient/mission trigger and restricted-area scripts that must be
         /// terminated on Partner clients so Partner's freeroam save never starts local
-        /// missions or unilaterally slaps both players with restricted-area stars when Host
-        /// has mission clearance or property access (e.g., LSIA hangar, Fort Zancudo, Prison).
+        /// missions, spawns duplicate safehouse family NPCs (e.g. Ron clones from family_scene_t0),
+        /// or unilaterally slaps both players with restricted-area stars when Host has clearance.
         /// </summary>
         public static readonly string[] PartnerSuppressedSpScripts = new string[]
         {
@@ -39,8 +47,10 @@ namespace GrandCoopV.Core
             "respawn_controller",
             "vehicle_gen_controller",
             "family_scene_m",
-            "family_scene_f",
-            "family_scene_t",
+            "family_scene_f0",
+            "family_scene_f1",
+            "family_scene_t0",
+            "family_scene_t1",
             "controller_taxi",
             "controller_towing",
             "controller_trafficking",
@@ -51,16 +61,13 @@ namespace GrandCoopV.Core
         };
 
         /// <summary>
-        /// Persistent Story Mode controller scripts that must be restarted whenever a player
-        /// transitions from Partner -> Host (or disconnects from Partner mode), otherwise
-        /// Story Mode mission markers remain dead until the save is reloaded.
+        /// Persistent Story Mode background controllers to restart when switching Partner -> Host.
+        /// Note: mission_triggerer_a..d are intentionally NOT started here because GTA V's main.c
+        /// runs exactly one active-act triggerer at stack size 5050 automatically; starting all four
+        /// simultaneously corrupts shared mission-trigger globals.
         /// </summary>
         public static readonly RestorableSpScript[] HostRestorableSpScripts = new RestorableSpScript[]
         {
-            new RestorableSpScript("mission_triggerer_a", 3100),
-            new RestorableSpScript("mission_triggerer_b", 3100),
-            new RestorableSpScript("mission_triggerer_c", 3100),
-            new RestorableSpScript("mission_triggerer_d", 3100),
             new RestorableSpScript("randomchar_controller", 1424),
             new RestorableSpScript("re_controller", 1424),
             new RestorableSpScript("respawn_controller", 1424),
@@ -72,6 +79,16 @@ namespace GrandCoopV.Core
         };
 
         public const int FallbackSpScriptStackSize = 1424;
+
+        /// <summary>
+        /// GTA V's main.c runs exactly one mission_triggerer_{a..d} for the current Story Act.
+        /// If more than one is active (e.g. from an older build), terminating all four once in
+        /// freeroam lets main.c cleanly relaunch only the single right triggerer on the next frame.
+        /// </summary>
+        public static bool ShouldResetMissionTriggerers(int activeTriggererThreadCount)
+        {
+            return activeTriggererThreadCount > 1;
+        }
 
         public const double BuddyWantedCooldownSeconds = 2.0;
 
