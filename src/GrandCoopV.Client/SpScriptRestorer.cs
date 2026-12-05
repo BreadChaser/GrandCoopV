@@ -209,31 +209,6 @@ namespace GrandCoopV.Client
             }
         }
 
-        public static void RestoreImmediatelyBestEffort()
-        {
-            if (Game.IsMissionActive) return;
-            RestorableSpScript[] list = WantedSyncPolicy.HostRestorableSpScripts;
-            for (int i = 0; i < list.Length; i++)
-            {
-                try
-                {
-                    if (Function.Call<int>(Hash.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, list[i].Hash) > 0)
-                        continue;
-                    Function.Call(Hash.REQUEST_SCRIPT, list[i].Name);
-                    if (Function.Call<bool>(Hash.HAS_SCRIPT_LOADED, list[i].Name))
-                    {
-                        int tid = Function.Call<int>(Hash.START_NEW_SCRIPT, list[i].Name, list[i].StackSize);
-                        if (tid == 0 && list[i].StackSize != WantedSyncPolicy.FallbackSpScriptStackSize)
-                        {
-                            Function.Call<int>(Hash.START_NEW_SCRIPT, list[i].Name, WantedSyncPolicy.FallbackSpScriptStackSize);
-                        }
-                        Function.Call(Hash.SET_SCRIPT_AS_NO_LONGER_NEEDED, list[i].Name);
-                    }
-                }
-                catch (Exception ex) { CoopLog.WarnThrottled("SpScriptRestorer.RestoreImmediately", ex); }
-            }
-        }
-
         private void FinishIfEmpty()
         {
             if (_pending.Count == 0 && !_current.HasValue && _notifyOnComplete)
