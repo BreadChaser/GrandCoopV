@@ -885,6 +885,12 @@ namespace GrandCoopV.Client
                 }
                 if (isVehCosmetics) { _vehCosmetics.HandleRelayPacket(msg.Dict, msg.Clip); return; }
                 if (isNpcAnim) { if (!_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId)) _npcAnims.HandleRelayPacket(msg.Dict, msg.Clip); return; }
+                if (PartnerMissionCatalog.IsPacket(msg.Dict))
+                {
+                    bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);
+                    _missionDirector.HandleRelayPacket(msg.Dict, msg.Clip, fromHost);
+                    return;
+                }
                 if (isMetaFxOrAct)
                 {
                     bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);

@@ -264,7 +264,8 @@ namespace GrandCoopV.Client
                 }
             }
 
-            int targetHash = ChooseWingmanModelHash(hostVeh);
+            int missionPreferred = _missionDirector.PreferredWingmanVehicleHash;
+            int targetHash = missionPreferred != 0 ? missionPreferred : ChooseWingmanModelHash(hostVeh);
             // Avoid queuing duplicate pending spawns for the exact same player
             foreach (PendingWingmanReq existing in _pendingWingmanQueue)
             {
