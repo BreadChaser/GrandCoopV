@@ -24,20 +24,35 @@ namespace GrandCoopV.Client
 
         public static bool IsFrontPassengerReservedForAttachedPed(Vehicle v)
         {
+            return IsFrontPassengerReservedForAttachedPed(v, out _);
+        }
+
+        public static bool IsFrontPassengerReservedForAttachedPed(Vehicle v, out bool chopPresent)
+        {
+            chopPresent = false;
             if (v == null || !v.Exists()) return false;
             try
             {
+                Ped me = Game.Player.Character;
+                int myHandle = (me != null && me.Exists()) ? me.Handle : 0;
+                bool missionActive = Game.IsMissionActive;
                 bool isMissionVeh = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle);
-                Ped[] near = World.GetNearbyPeds(v.Position, isMissionVeh ? 65f : 6f);
+                Ped[] near = World.GetNearbyPeds(v.Position, isMissionVeh ? SeatSwapPolicy.ChopReserveRadiusMeters : 6f);
                 if (near == null) return false;
                 for (int i = 0; i < near.Length; i++)
                 {
                     Ped p = near[i];
                     if (p == null || !p.Exists() || p.IsDead) continue;
-                    if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, p.Handle, v.Handle))
+                    bool isPlayer = (myHandle != 0 && p.Handle == myHandle) || p.IsPlayer;
+                    bool seated = p.IsInVehicle();
+                    bool attached = !seated && Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, p.Handle, v.Handle);
+                    bool isChop = SeatSwapPolicy.IsAttachedVehicleCompanionModel(p.Model.Hash);
+                    float dist = p.Position.DistanceTo(v.Position);
+                    if (SeatSwapPolicy.ShouldReserveFrontSeatForPed(isPlayer, seated, attached, isChop, dist, missionActive || isMissionVeh))
+                    {
+                        if (isChop) chopPresent = true;
                         return true;
-                    if (isMissionVeh && SeatSwapPolicy.IsAttachedVehicleCompanionModel(p.Model.Hash))
-                        return true;
+                    }
                 }
             }
             catch (Exception ex) { CoopLog.WarnThrottled("VehicleSeatSwapper.IsFrontPassengerReservedForAttachedPed", ex); }
@@ -97,41 +112,62 @@ namespace GrandCoopV.Client
 
             if (!isHost)
             {
-                if ((int)me.SeatIndex == SeatSwapPolicy.FrontPassengerSeat && IsFrontPassengerReservedForAttachedPed(v))
+                if ((int)me.SeatIndex == SeatSwapPolicy.FrontPassengerSeat && IsFrontPassengerReservedForAttachedPed(v, out bool chopPresent))
                 {
                     if (TryFindSafePassengerSeat(v, out VehicleSeat rearSeat) && (int)rearSeat != SeatSwapPolicy.FrontPassengerSeat)
                     {
                         Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, v.Handle, (int)rearSeat);
-                        Notification.PostTicker("~y~Co-op:~w~ Shifted to rear seat so Chop keeps shotgun!", false);
+                        Notification.PostTicker(chopPresent
+                            ? "~y~Co-op:~w~ Shifted to rear seat so Chop keeps shotgun!"
+                            : "~y~Co-op:~w~ Shifted to rear seat for mission passenger!", false);
                     }
                 }
                 return;
             }
 
-            // Host side: protect any ped attached to Host's vehicle (like Chop in Predator) from Partner collision/replacement.
+            // Host side: protect any non-seated ped attached to Host's vehicle (like Chop in Predator) from Partner collision/replacement.
+            HashSet<int> remotePlayerHandles = new HashSet<int>();
+            try
+            {
+                Dictionary<int, RageCoop.Client.Player> players = API.Players;
+                if (players != null && getRemotePlayerPed != null)
+                {
+                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                    {
+                        if (kv.Key == API.LocalPlayerID) continue;
+                        Ped rp = getRemotePlayerPed(kv.Key);
+                        if (rp != null && rp.Exists()) remotePlayerHandles.Add(rp.Handle);
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("VehicleSeatSwapper.CollectRemotePlayers", ex); }
+
             List<Ped> attachedPeds = null;
             try
             {
                 bool isMissionVeh = Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, v.Handle);
-                Ped[] near = World.GetNearbyPeds(v.Position, isMissionVeh ? 18f : 6f);
+                Ped[] near = World.GetNearbyPeds(v.Position, isMissionVeh ? SeatSwapPolicy.ChopReserveRadiusMeters : 6f);
                 if (near != null)
                 {
                     for (int i = 0; i < near.Length; i++)
                     {
                         Ped p = near[i];
                         if (p == null || !p.Exists() || p.IsDead || p.Handle == me.Handle) continue;
-                        bool nearAndAttached = Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, p.Handle, v.Handle) ||
-                            (p.Position.DistanceTo(v.Position) <= 6.5f && Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, p.Handle));
-                        if (nearAndAttached ||
-                            SeatSwapPolicy.IsAttachedVehicleCompanionModel(p.Model.Hash))
+                        bool isRemotePlayer = remotePlayerHandles.Contains(p.Handle) || p.IsPlayer;
+                        bool seated = p.IsInVehicle();
+                        float dist = p.Position.DistanceTo(v.Position);
+                        bool nearAndAttached = !seated && (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, p.Handle, v.Handle) ||
+                            (dist <= 6.5f && Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, p.Handle)));
+                        bool isChop = SeatSwapPolicy.IsAttachedVehicleCompanionModel(p.Model.Hash);
+                        if (SeatSwapPolicy.ShouldReserveFrontSeatForPed(isRemotePlayer, seated, nearAndAttached, isChop, dist, Game.IsMissionActive))
                         {
                             if (attachedPeds == null) attachedPeds = new List<Ped>(2);
                             attachedPeds.Add(p);
                             if (Game.IsMissionActive)
                             {
                                 Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, true, true, false, false, false, false);
-                                if (p.MaxHealth < 500) p.MaxHealth = 500;
-                                if (p.Health > 0 && p.Health < 350) p.Health = 500;
+                                if (p.MaxHealth < 1000) p.MaxHealth = 1000;
+                                if (p.Health > 0 && p.Health < 700) p.Health = 1000;
                             }
                         }
                     }

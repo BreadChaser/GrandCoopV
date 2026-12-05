@@ -33,9 +33,31 @@ namespace GrandCoopV.Core
         public const int FrontPassengerSeat = 0;
         public const int NoSeat = -2;
         public const int ChopModelHash = 0x14EC17EA; // a_c_chop (attached to front passenger seat in Story missions like Predator)
+        public const float ChopReserveRadiusMeters = 18.0f;
 
         public static bool IsAttachedVehicleCompanionModel(int modelHash)
             => modelHash == ChopModelHash;
+
+        /// <summary>
+        /// Decides whether a nearby ped requires reserving the front passenger seat (e.g. Chop in
+        /// Predator or a non-seated mission NPC attached to the vehicle). Seated drivers/passengers
+        /// (which GTA V also reports as IS_ENTITY_ATTACHED_TO_ENTITY on open-top/pickup vehicles
+        /// like Trevor's Bodhi) and remote players MUST NEVER trigger front-seat reservation.
+        /// </summary>
+        public static bool ShouldReserveFrontSeatForPed(
+            bool isSelfOrRemotePlayer,
+            bool isSeatedInVehicle,
+            bool isAttachedToVehicle,
+            bool isChopModel,
+            float distanceToVehicle,
+            bool isMissionActive)
+        {
+            if (isSelfOrRemotePlayer || isSeatedInVehicle) return false;
+            if (isAttachedToVehicle) return true;
+            if (isChopModel && isMissionActive && !float.IsNaN(distanceToVehicle) && distanceToVehicle <= ChopReserveRadiusMeters)
+                return true;
+            return false;
+        }
 
         public static int PickSafePassengerSeat(int maxPassengerSeats, bool[] seatFree, bool reserveFrontPassenger)
         {
