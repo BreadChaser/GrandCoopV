@@ -298,7 +298,6 @@ namespace GrandCoopV.Client
                 if (!_isHost)
                 {
                     _partnerSession.ExitPartnerSession(skipRestore);
-                    if (!skipRestore) SpScriptRestorer.RestoreImmediatelyBestEffort();
                     Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
                     Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);

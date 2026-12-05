@@ -43,9 +43,7 @@ namespace GrandCoopV.Core
             "mission_triggerer_c",
             "mission_triggerer_d",
             "randomchar_controller",
-            "re_controller",
             "respawn_controller",
-            "vehicle_gen_controller",
             "family_scene_m",
             "family_scene_f0",
             "family_scene_f1",
@@ -61,21 +59,16 @@ namespace GrandCoopV.Core
         };
 
         /// <summary>
-        /// Persistent Story Mode background controllers to restart when switching Partner -> Host.
-        /// Note: mission_triggerer_a..d are intentionally NOT started here because GTA V's main.c
-        /// runs exactly one active-act triggerer at stack size 5050 automatically; starting all four
-        /// simultaneously corrupts shared mission-trigger globals.
+        /// Persistent Story Mode controllers with verified stack sizes in GTA V's main.c
+        /// (randomchar_controller: 1424, respawn_controller: 1424) that are safe to restart
+        /// asynchronously on Partner -> Host transitions. Scripts with large stacks such as
+        /// vehicle_gen_controller (>1037 locals) or mission_triggerer_{a..d} (5050, auto-started
+        /// by main.c) must never be started manually with small stacks.
         /// </summary>
         public static readonly RestorableSpScript[] HostRestorableSpScripts = new RestorableSpScript[]
         {
             new RestorableSpScript("randomchar_controller", 1424),
-            new RestorableSpScript("re_controller", 1424),
-            new RestorableSpScript("respawn_controller", 1424),
-            new RestorableSpScript("vehicle_gen_controller", 1424),
-            new RestorableSpScript("restrictedareas", 1424),
-            new RestorableSpScript("controller_taxi", 1424),
-            new RestorableSpScript("controller_towing", 1424),
-            new RestorableSpScript("controller_trafficking", 1424)
+            new RestorableSpScript("respawn_controller", 1424)
         };
 
         public const int FallbackSpScriptStackSize = 1424;

@@ -30,6 +30,8 @@ namespace GrandCoopV.Tests
             Assert.DoesNotContain("mission_triggerer_b", names);
             Assert.DoesNotContain("mission_triggerer_c", names);
             Assert.DoesNotContain("mission_triggerer_d", names);
+            Assert.DoesNotContain("vehicle_gen_controller", names);
+            Assert.DoesNotContain("vehicle_gen_controller", WantedSyncPolicy.PartnerSuppressedSpScripts);
             Assert.Contains("randomchar_controller", names);
             Assert.Contains("respawn_controller", names);
             foreach (RestorableSpScript s in WantedSyncPolicy.HostRestorableSpScripts)
