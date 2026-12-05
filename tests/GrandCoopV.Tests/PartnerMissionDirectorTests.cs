@@ -175,6 +175,18 @@ namespace GrandCoopV.Tests
             Assert.True(PartnerMissionCatalog.TryDecodePursuitAlertPacket(parts[0], parts[1], out EnemyFaction decodedFaction));
             Assert.Equal(EnemyFaction.ONeil, decodedFaction);
             Assert.False(PartnerMissionCatalog.TryDecodeRolePacket(parts[0], parts[1], out _));
+
+            // Fair Game (hunting2) gives Partner their own trophy elk target
+            Assert.True(PartnerMissionCatalog.TryGetByScriptName("hunting2", out PartnerMissionSpec huntSpec));
+            Assert.Equal(DirectorScalingMode.WildlifeHunt, huntSpec.ScalingMode);
+            Assert.Equal(EnemyFaction.Wildlife, huntSpec.Faction);
+            Assert.Equal(1, PartnerMissionDirectorPolicy.ComputeDesiredWildlifeTargets(DirectorScalingMode.WildlifeHunt, DirectorIntensity.Normal, 2));
+            Assert.Equal(2, PartnerMissionDirectorPolicy.ComputeDesiredWildlifeTargets(DirectorScalingMode.WildlifeHunt, DirectorIntensity.Heavy, 2));
+            Assert.Equal(0, PartnerMissionDirectorPolicy.ComputeDesiredExtraGroundEnemies(DirectorScalingMode.WildlifeHunt, DirectorIntensity.Normal, 2, 3, false));
+            Assert.Equal(350, PartnerMissionDirectorPolicy.ComputeKillBonusCash(EnemyFaction.Wildlife, false));
+            string[] huntParts = PartnerMissionCatalog.EncodeHuntAlertPacket().Split('|');
+            Assert.True(PartnerMissionCatalog.TryDecodeHuntAlertPacket(huntParts[0], huntParts[1]));
+            Assert.False(PartnerMissionCatalog.TryDecodeRolePacket(huntParts[0], huntParts[1], out _));
         }
     }
 }

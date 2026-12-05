@@ -18,7 +18,8 @@ namespace GrandCoopV.Core
         Cartel = 10,
         FibIaa = 11,
         Security = 12,
-        Aztecas = 13
+        Aztecas = 13,
+        Wildlife = 14
     }
 
     public enum DirectorScalingMode
@@ -27,7 +28,8 @@ namespace GrandCoopV.Core
         Light = 1,
         Standard = 2,
         Heavy = 3,
-        AerialEscort = 4
+        AerialEscort = 4,
+        WildlifeHunt = 5
     }
 
     public sealed class PartnerMissionSpec
@@ -103,10 +105,23 @@ namespace GrandCoopV.Core
         public const string PacketDict = "MROLE";
         public const string ClearClip = "clear";
         public const string PursuitAlertPrefix = "pursuit:";
+        public const string HuntAlertPrefix = "hunt:";
 
         public static string EncodePursuitAlertPacket(EnemyFaction faction)
         {
             return PacketDict + "|" + PursuitAlertPrefix + ((int)faction).ToString();
+        }
+
+        public static string EncodeHuntAlertPacket()
+        {
+            return PacketDict + "|" + HuntAlertPrefix + "elk";
+        }
+
+        public static bool TryDecodeHuntAlertPacket(string dict, string clip)
+        {
+            if (!string.Equals(dict, PacketDict, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clip))
+                return false;
+            return clip.Trim().StartsWith(HuntAlertPrefix, StringComparison.OrdinalIgnoreCase);
         }
 
         public static bool TryDecodePursuitAlertPacket(string dict, string clip, out EnemyFaction faction)
@@ -489,9 +504,9 @@ namespace GrandCoopV.Core
             new PartnerMissionSpec("hunting1", "Target Practice", "Spotter & Flanker",
                 "Spot targets alongside Cletus and Trevor.",
                 EnemyFaction.None, DirectorScalingMode.None),
-            new PartnerMissionSpec("hunting2", "Fair Game", "Hunting Tracker",
-                "Help track elk through the Chiliad woods.",
-                EnemyFaction.None, DirectorScalingMode.None, VehSanchez),
+            new PartnerMissionSpec("hunting2", "Fair Game", "Co-op Elk Hunter",
+                "Track and bag your own trophy elk in the woods (red blip) for a $350 hunting bonus!",
+                EnemyFaction.Wildlife, DirectorScalingMode.WildlifeHunt, VehSanchez, requiresCombatToScale: false),
             new PartnerMissionSpec("fanatic1", "Exercising Demons (Michael)", "Pace Wingman",
                 "Pace Michael through the race.",
                 EnemyFaction.None, DirectorScalingMode.None),
@@ -654,7 +669,9 @@ namespace GrandCoopV.Core
             scriptName = null;
             if (!IsPacket(dict) || string.IsNullOrWhiteSpace(clip)) return false;
             string trimmed = clip.Trim();
-            if (trimmed.StartsWith(PursuitAlertPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+            if (trimmed.StartsWith(PursuitAlertPrefix, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(HuntAlertPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
             if (string.Equals(trimmed, ClearClip, StringComparison.OrdinalIgnoreCase))
             {
                 scriptName = "";
@@ -779,6 +796,13 @@ namespace GrandCoopV.Core
                         new[] { 0x68709618, unchecked((int)0x837B64DE) },
                         new[] { WepMicroSmg, WepAssaultRifle },
                         WepMicroSmg, VehEmperor, VehBuzzard2);
+
+                case EnemyFaction.Wildlife:
+                    return new FactionLoadout(
+                        "Trophy Elk",
+                        new[] { unchecked((int)0xD86B5A95) }, // a_c_deer (elk/deer in Paleto Forest)
+                        new[] { WepPistol },
+                        WepPistol, VehRancherXl, VehBuzzard2);
 
                 case EnemyFaction.Security:
                 default:
