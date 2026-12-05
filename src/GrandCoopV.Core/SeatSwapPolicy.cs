@@ -30,7 +30,24 @@ namespace GrandCoopV.Core
     public static class SeatSwapPolicy
     {
         public const int DriverSeat = -1;
+        public const int FrontPassengerSeat = 0;
         public const int NoSeat = -2;
+        public const int ChopModelHash = 0x14EC17EA; // a_c_chop (attached to front passenger seat in Story missions like Predator)
+
+        public static bool IsAttachedVehicleCompanionModel(int modelHash)
+            => modelHash == ChopModelHash;
+
+        public static int PickSafePassengerSeat(int maxPassengerSeats, bool[] seatFree, bool reserveFrontPassenger)
+        {
+            if (maxPassengerSeats <= 0 || seatFree == null) return NoSeat;
+            int start = reserveFrontPassenger ? 1 : 0;
+            int limit = maxPassengerSeats < seatFree.Length ? maxPassengerSeats : seatFree.Length;
+            for (int s = start; s < limit; s++)
+            {
+                if (seatFree[s]) return s;
+            }
+            return NoSeat;
+        }
 
         public static SeatSwapPlan PlanLocalInitiatedSwap(
             int mySeat,
