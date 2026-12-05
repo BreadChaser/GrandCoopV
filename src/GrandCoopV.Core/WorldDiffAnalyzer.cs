@@ -168,7 +168,9 @@ namespace GrandCoopV.Core
             if (string.IsNullOrWhiteSpace(text)) return false;
 
             var s = new WorldTelemetrySnapshot();
-            string[] parts = text.Split('|');
+            int detailStart = text.IndexOfAny(new[] { '\r', '\n' });
+            string header = detailStart >= 0 ? text.Substring(0, detailStart) : text;
+            string[] parts = header.Split('|');
             int parsed = 0;
             for (int i = 0; i < parts.Length; i++)
             {
@@ -457,8 +459,7 @@ namespace GrandCoopV.Core
                 alerts.Add(new WorldDiffAlert(WorldDiffSeverity.Medium, "CUTSCENE_MISMATCH", $"Host cs={hostCs}({host.CutsceneName}) vs Partner cs={partnerCs}({partner.CutsceneName})"));
 
             bool hostTalking = host.ScriptedConvOngoing || host.SubtitleDisplayed;
-            bool partnerTalking = partner.ScriptedConvOngoing || partner.SubtitleDisplayed ||
-                                  (!string.IsNullOrEmpty(host.LastDialogueTag) && host.LastDialogueTag == partner.LastDialogueTag);
+            bool partnerTalking = partner.ScriptedConvOngoing || partner.SubtitleDisplayed || partner.SpeechPlaying;
             if (!inCutscene && host.MissionActive && hostTalking && !partnerTalking)
                 alerts.Add(new WorldDiffAlert(WorldDiffSeverity.Medium, "DIALOGUE_MISMATCH", $"Host dialogue active (conv={(host.ScriptedConvOngoing ? 1 : 0)},sub={(host.SubtitleDisplayed ? 1 : 0)},tag={host.LastDialogueTag}) but Partner silent (tag={partner.LastDialogueTag})"));
 

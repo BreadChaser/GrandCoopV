@@ -954,7 +954,8 @@ namespace GrandCoopV.Client
             _mediaSyncEnabled = enabled;
             if (!_mediaSyncEnabled)
             {
-                _pendingDlg = false;
+                _partnerDialogue.Scope.Invalidate();
+                _partnerDialogue.Clear();
                 _pendingCutscene = "";
             }
             RefreshMenuState();

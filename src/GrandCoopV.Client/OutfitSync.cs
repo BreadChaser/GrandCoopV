@@ -5,6 +5,7 @@ using System.Text;
 using GTA;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Core;
 using GrandCoopV.Protocol;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
@@ -76,7 +77,7 @@ namespace GrandCoopV.Client
             if (_isHost() || !_isRunning() || ped == null || !ped.Exists()) return false;
             try
             {
-                if (!_hostOutfitsByModel.TryGetValue(ped.Model.Hash, out StoredPedOutfit outfit) || outfit == null)
+                if (!_hostOutfitsByModel.TryGetValue(ped.Model.Hash, out PedOutfit outfit) || outfit == null)
                     return false;
                 ApplyComponentsToPed(ped, outfit.Draw, outfit.Tex, outfit.Pal);
                 ApplyPropsToPed(ped, outfit.PropIdx, outfit.PropTex);
@@ -119,17 +120,6 @@ namespace GrandCoopV.Client
         private string _lastLocalOutfitSig = "";
         private bool _syncHostOutfitToBuddy = true;
 
-        // Cached Host outfit for Buddy cutscene actor clothes + optional gameplay outfit sync
-        private sealed class StoredPedOutfit
-        {
-            public int ModelHash;
-            public int[] Draw = new int[12];
-            public int[] Tex = new int[12];
-            public int[] Pal = new int[12];
-            public int[] PropIdx = new int[] { -1, -1, -1, -1, -1 };
-            public int[] PropTex = new int[5];
-        }
-
         private static readonly string[] MichaelCutsceneSlots = new string[] { "Michael", "Player_Zero", "Michael_1", "Zero" };
         private static readonly string[] FranklinCutsceneSlots = new string[] { "Franklin", "Player_One", "Franklin_1", "One" };
         private static readonly string[] TrevorCutsceneSlots = new string[] { "Trevor", "Player_Two", "Trevor_1", "Two" };
@@ -143,21 +133,15 @@ namespace GrandCoopV.Client
         private bool _hasHostOutfit = false;
 
         // Per-protagonist outfit cache (so Michael, Franklin, AND Trevor all wear their exact Host clothes in cutscenes!)
-        private readonly Dictionary<int, StoredPedOutfit> _hostOutfitsByModel = new Dictionary<int, StoredPedOutfit>();
-        private readonly Dictionary<string, StoredPedOutfit> _cutsceneSlotOutfits = new Dictionary<string, StoredPedOutfit>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<int, PedOutfit> _hostOutfitsByModel = new Dictionary<int, PedOutfit>();
+        private readonly Dictionary<string, PedOutfit> _cutsceneSlotOutfits = new Dictionary<string, PedOutfit>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _lastHostCutsceneOutfitSigs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<int, string> _lastHostNearbyProtagSigs = new Dictionary<int, string>();
         private DateTime _lastHostCutsceneOutfitScan = DateTime.MinValue;
         private DateTime _lastBuddyLiveCutsceneOutfitApply = DateTime.MinValue;
         private readonly List<int> _cutsceneStandInPedHandles = new List<int>();
 
-        // Cached remote player outfits & props (applied to remote non-Freemode SyncedPed so clothes + hats/glasses always match!)
-        private readonly Dictionary<int, int> _remoteModel = new Dictionary<int, int>();
-        private readonly Dictionary<int, int[]> _remoteDraw = new Dictionary<int, int[]>();
-        private readonly Dictionary<int, int[]> _remoteTex = new Dictionary<int, int[]>();
-        private readonly Dictionary<int, int[]> _remotePal = new Dictionary<int, int[]>();
-        private readonly Dictionary<int, int[]> _remotePropIdx = new Dictionary<int, int[]>();
-        private readonly Dictionary<int, int[]> _remotePropTex = new Dictionary<int, int[]>();
+        private readonly Dictionary<int, PedOutfit> _remoteOutfits = new Dictionary<int, PedOutfit>();
 
         private static bool IsFreemodePedModel(int modelHash)
         {
@@ -191,7 +175,7 @@ namespace GrandCoopV.Client
         private static void CapturePedHandleOutfitStrings(int pedHandle, out string compStr, out string propStr)
         {
             StringBuilder compSb = new StringBuilder();
-            for (int c = 0; c < 12; c++)
+            for (int c = 0; c < PedOutfit.ComponentCount; c++)
             {
                 int d = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, pedHandle, c);
                 int t = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, pedHandle, c);
@@ -212,34 +196,6 @@ namespace GrandCoopV.Client
 
             compStr = compSb.ToString();
             propStr = propSb.ToString();
-        }
-
-        private static StoredPedOutfit ParseStoredPedOutfit(int modelHash, string compStr, string propStr)
-        {
-            StoredPedOutfit o = new StoredPedOutfit { ModelHash = modelHash };
-            string[] cParts = (compStr ?? "").Split(';');
-            for (int i = 0; i < 12 && i < cParts.Length; i++)
-            {
-                string[] vals = cParts[i].Split(',');
-                if (vals.Length >= 3)
-                {
-                    int.TryParse(vals[0], out o.Draw[i]);
-                    int.TryParse(vals[1], out o.Tex[i]);
-                    int.TryParse(vals[2], out o.Pal[i]);
-                }
-            }
-
-            string[] pParts = (propStr ?? "").Split(';');
-            for (int i = 0; i < SyncedPropSlots.Length && i < pParts.Length; i++)
-            {
-                string[] vals = pParts[i].Split(',');
-                if (vals.Length >= 2)
-                {
-                    int.TryParse(vals[0], out o.PropIdx[i]);
-                    int.TryParse(vals[1], out o.PropTex[i]);
-                }
-            }
-            return o;
         }
 
         private static string[] GetCutsceneSlotAliasesForModel(int modelHash)
@@ -404,7 +360,7 @@ namespace GrandCoopV.Client
             if (_isHost() || !_isRunning()) return;
             if (IsFreemodePedModel(modelHash)) return;
 
-            StoredPedOutfit outfit = ParseStoredPedOutfit(modelHash, compStr, propStr);
+            if (!PedOutfit.TryParse(modelHash, compStr, propStr, out PedOutfit outfit)) return;
             if (modelHash != 0)
             {
                 _hostOutfitsByModel[modelHash] = outfit;
@@ -427,47 +383,23 @@ namespace GrandCoopV.Client
             if (!_isRunning() || !OutfitSyncMessage.TryDecode(e?.Args, out OutfitSyncMessage msg)) return;
             int senderId = msg.SenderId;
             int modelHash = msg.ModelHash;
-            string compStr = msg.CompStr;
-            string propStr = msg.PropStr;
             bool fromHost = msg.FromHost;
+            if (!PedOutfit.TryParse(modelHash, msg.CompStr, msg.PropStr, out PedOutfit outfit)) return;
 
             API.QueueAction(() =>
             {
                 if (!_isRunning()) return;
 
-                StoredPedOutfit parsed = ParseStoredPedOutfit(modelHash, compStr, propStr);
-                int[] draw = parsed.Draw;
-                int[] tex = parsed.Tex;
-                int[] pal = parsed.Pal;
-                int[] pIdx = parsed.PropIdx;
-                int[] pTex = parsed.PropTex;
-
-                // If sender uses a custom Freemode character, CharacterCreator owns their full look — yield cleanly!
+                // Character Studio owns Freemode appearance.
                 Ped remotePed = _getRemotePlayerPed(senderId);
                 if (IsFreemodePedModel(modelHash) || IsPlayerUsingFreemodeProfile(senderId, remotePed))
                 {
-                    _remoteModel.Remove(senderId);
-                    _remoteDraw.Remove(senderId);
-                    _remoteTex.Remove(senderId);
-                    _remotePal.Remove(senderId);
-                    _remotePropIdx.Remove(senderId);
-                    _remotePropTex.Remove(senderId);
+                    _remoteOutfits.Remove(senderId);
                 }
                 else
                 {
-                    _remoteModel[senderId] = modelHash;
-                    _remoteDraw[senderId] = draw;
-                    _remoteTex[senderId] = tex;
-                    _remotePal[senderId] = pal;
-                    _remotePropIdx[senderId] = pIdx;
-                    _remotePropTex[senderId] = pTex;
-
-                    // Apply sender's full clothes + hats/glasses/helmets onto their remote SyncedPed immediately!
-                    if (remotePed != null && remotePed.Exists() && remotePed.Model.Hash == modelHash)
-                    {
-                        ApplyComponentsToPed(remotePed, draw, tex, pal);
-                        ApplyPropsToPed(remotePed, pIdx, pTex);
-                    }
+                    _remoteOutfits[senderId] = outfit;
+                    ApplyMatchingRemoteOutfit(remotePed, outfit);
                 }
 
                 // Cache Host's full outfit for Buddy cutscenes & optional Buddy outfit mirroring
@@ -475,13 +407,13 @@ namespace GrandCoopV.Client
                 if (fromHost && !_isHost() && !IsFreemodePedModel(modelHash) && !IsPlayerUsingFreemodeProfile(senderId, remotePed))
                 {
                     _hostModelHash = modelHash;
-                    _hostDraw = draw;
-                    _hostTex = tex;
-                    _hostPal = pal;
-                    _hostPropIdx = pIdx;
-                    _hostPropTex = pTex;
+                    _hostDraw = outfit.Draw;
+                    _hostTex = outfit.Tex;
+                    _hostPal = outfit.Pal;
+                    _hostPropIdx = outfit.PropIdx;
+                    _hostPropTex = outfit.PropTex;
                     _hasHostOutfit = true;
-                    _hostOutfitsByModel[modelHash] = parsed;
+                    _hostOutfitsByModel[modelHash] = outfit;
 
                     // If Buddy currently shares the same Story protagonist as Host (never override Online Freemode!), mirror Host's outfit automatically!
                     if (_syncHostOutfitToBuddy)
@@ -505,34 +437,30 @@ namespace GrandCoopV.Client
 
         public void ReapplyRemotePlayerProps()
         {
-            foreach (KeyValuePair<int, int[]> kv in _remotePropIdx)
+            foreach (KeyValuePair<int, PedOutfit> entry in _remoteOutfits)
             {
-                Ped rp = _getRemotePlayerPed(kv.Key);
-                if (rp != null && rp.Exists() && !IsPlayerUsingFreemodeProfile(kv.Key, rp))
-                {
-                    if (_remoteModel.TryGetValue(kv.Key, out int expectedModel) && expectedModel == rp.Model.Hash &&
-                        _remoteDraw.TryGetValue(kv.Key, out int[] dr) &&
-                        _remoteTex.TryGetValue(kv.Key, out int[] tx) &&
-                        _remotePal.TryGetValue(kv.Key, out int[] pl))
-                    {
-                        ApplyComponentsToPed(rp, dr, tx, pl);
-                    }
-                    if (_remotePropTex.ContainsKey(kv.Key))
-                    {
-                        ApplyPropsToPed(rp, kv.Value, _remotePropTex[kv.Key]);
-                    }
-                }
+                Ped ped = _getRemotePlayerPed(entry.Key);
+                if (!IsPlayerUsingFreemodeProfile(entry.Key, ped))
+                    ApplyMatchingRemoteOutfit(ped, entry.Value);
             }
+        }
+
+        private static void ApplyMatchingRemoteOutfit(Ped ped, PedOutfit outfit)
+        {
+            if (ped == null || !ped.Exists() || ped.Model.Hash != outfit.ModelHash) return;
+            ApplyComponentsToPed(ped, outfit.Draw, outfit.Tex, outfit.Pal);
+            ApplyPropsToPed(ped, outfit.PropIdx, outfit.PropTex);
         }
 
         private static void ApplyComponentsToPedHandle(int pedHandle, int[] draw, int[] tex, int[] pal)
         {
             if (pedHandle == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle)) return;
-            for (int c = 0; c < 12; c++)
+            for (int c = 0; c < PedOutfit.ComponentCount; c++)
             {
                 int curD = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, pedHandle, c);
                 int curT = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, pedHandle, c);
-                if (curD != draw[c] || curT != tex[c])
+                int curP = Function.Call<int>(Hash.GET_PED_PALETTE_VARIATION, pedHandle, c);
+                if (PedOutfit.ComponentChanged(curD, curT, curP, draw[c], tex[c], pal[c]))
                 {
                     if (Function.Call<bool>(Hash.IS_PED_COMPONENT_VARIATION_VALID, pedHandle, c, draw[c], tex[c]))
                     {
@@ -572,11 +500,11 @@ namespace GrandCoopV.Client
             ApplyPropsToPedHandle(ped.Handle, pIdx, pTex);
         }
 
-        private static void ApplyPreStartCutsceneOutfitToSlot(string slotName, StoredPedOutfit outfit)
+        private static void ApplyPreStartCutsceneOutfitToSlot(string slotName, PedOutfit outfit)
         {
             if (string.IsNullOrEmpty(slotName) || outfit == null) return;
             Function.Call(Hash.SET_CUTSCENE_ENTITY_STREAMING_FLAGS, slotName, 0, 1);
-            for (int c = 0; c < 12; c++)
+            for (int c = 0; c < PedOutfit.ComponentCount; c++)
             {
                 Function.Call(Hash.SET_CUTSCENE_PED_COMPONENT_VARIATION, slotName, c, outfit.Draw[c], outfit.Tex[c], outfit.ModelHash);
             }
@@ -592,7 +520,7 @@ namespace GrandCoopV.Client
         public void ApplyHostOutfitToCutsceneProtagonist()
         {
             // Apply cached outfits for ALL 3 protagonists across all common Rockstar cutscene slot names
-            foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
+            foreach (KeyValuePair<int, PedOutfit> kv in _hostOutfitsByModel)
             {
                 string[] aliases = GetCutsceneSlotAliasesForModel(kv.Key);
                 if (aliases == null) continue;
@@ -602,7 +530,7 @@ namespace GrandCoopV.Client
                 }
             }
 
-            foreach (KeyValuePair<string, StoredPedOutfit> kv in _cutsceneSlotOutfits)
+            foreach (KeyValuePair<string, PedOutfit> kv in _cutsceneSlotOutfits)
             {
                 ApplyPreStartCutsceneOutfitToSlot(kv.Key, kv.Value);
             }
@@ -619,9 +547,9 @@ namespace GrandCoopV.Client
 
             HashSet<int> appliedHandles = new HashSet<int>();
 
-            foreach (KeyValuePair<string, StoredPedOutfit> kv in _cutsceneSlotOutfits)
+            foreach (KeyValuePair<string, PedOutfit> kv in _cutsceneSlotOutfits)
             {
-                StoredPedOutfit o = kv.Value;
+                PedOutfit o = kv.Value;
                 if (o == null) continue;
                 int ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, kv.Key, o.ModelHash);
                 if (ent == 0) ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, kv.Key, 0);
@@ -636,9 +564,9 @@ namespace GrandCoopV.Client
                 }
             }
 
-            foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
+            foreach (KeyValuePair<int, PedOutfit> kv in _hostOutfitsByModel)
             {
-                StoredPedOutfit o = kv.Value;
+                PedOutfit o = kv.Value;
                 string[] aliases = GetCutsceneSlotAliasesForModel(kv.Key);
                 if (o == null || aliases == null) continue;
                 for (int a = 0; a < aliases.Length; a++)
@@ -672,7 +600,7 @@ namespace GrandCoopV.Client
                             if (np == null || !np.Exists() || np.Handle == me.Handle || appliedHandles.Contains(np.Handle)) continue;
                             int mh = np.Model.Hash;
                             if (!_isStoryProtagonistModel(mh)) continue;
-                            if (_hostOutfitsByModel.TryGetValue(mh, out StoredPedOutfit o) && o != null)
+                            if (_hostOutfitsByModel.TryGetValue(mh, out PedOutfit o) && o != null)
                             {
                                 appliedHandles.Add(np.Handle);
                                 ApplyComponentsToPedHandle(np.Handle, o.Draw, o.Tex, o.Pal);
@@ -687,7 +615,7 @@ namespace GrandCoopV.Client
 
         public void PreloadCutsceneStandInModels()
         {
-            foreach (KeyValuePair<int, StoredPedOutfit> kv in _hostOutfitsByModel)
+            foreach (KeyValuePair<int, PedOutfit> kv in _hostOutfitsByModel)
             {
                 if (_isStoryProtagonistModel(kv.Key))
                 {
@@ -738,7 +666,7 @@ namespace GrandCoopV.Client
             {
                 int mh = models[i];
                 string primaryName = names[i];
-                StoredPedOutfit outfit = null;
+                PedOutfit outfit = null;
                 _cutsceneSlotOutfits.TryGetValue(primaryName, out outfit);
                 if (outfit == null) _hostOutfitsByModel.TryGetValue(mh, out outfit);
 

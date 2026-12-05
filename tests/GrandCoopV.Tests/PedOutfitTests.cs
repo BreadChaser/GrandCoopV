@@ -1,0 +1,75 @@
+using System.Linq;
+using GrandCoopV.Core;
+using Xunit;
+
+namespace GrandCoopV.Tests
+{
+    public sealed class PedOutfitTests
+    {
+        private static readonly string Components = string.Join(";", Enumerable.Repeat("256,2,3", PedOutfit.ComponentCount));
+        private static readonly string Props = string.Join(";", Enumerable.Repeat("-1,0", PedOutfit.PropCount));
+
+        [Fact]
+        public void ParsesV56TuplesIncludingHighDrawablesAndClearedProps()
+        {
+            Assert.True(PedOutfit.TryParse(123, Components, Props, out PedOutfit outfit));
+            Assert.Equal(123, outfit.ModelHash);
+            Assert.All(outfit.Draw, item => Assert.Equal(256, item));
+            Assert.All(outfit.Tex, item => Assert.Equal(2, item));
+            Assert.All(outfit.Pal, item => Assert.Equal(3, item));
+            Assert.All(outfit.PropIdx, item => Assert.Equal(-1, item));
+            Assert.All(outfit.PropTex, item => Assert.Equal(0, item));
+        }
+
+        [Theory]
+        [InlineData("12x,0,0")]
+        [InlineData("12,0.1,0")]
+        [InlineData("12,0,")]
+        [InlineData("12,,0")]
+        [InlineData("12,0")]
+        [InlineData("12,0,0,0")]
+        [InlineData("2147483648,0,0")]
+        [InlineData("12,0,0\0")]
+        [InlineData(" 12,0,0")]
+        public void RejectsAnyMalformedComponentWithoutProducingAnOutfit(string badTuple)
+        {
+            string components = Components.Substring(0, Components.LastIndexOf(';') + 1) + badTuple;
+            Assert.False(PedOutfit.TryParse(123, components, Props, out PedOutfit outfit));
+            Assert.Null(outfit);
+        }
+
+        [Theory]
+        [InlineData("junk,0")]
+        [InlineData("-1,junk")]
+        [InlineData("0,")]
+        [InlineData("0")]
+        [InlineData("0,0,3")]
+        public void RejectsAnyMalformedPropWithoutProducingAnOutfit(string badTuple)
+        {
+            string props = Props.Substring(0, Props.LastIndexOf(';') + 1) + badTuple;
+            Assert.False(PedOutfit.TryParse(123, Components, props, out PedOutfit outfit));
+            Assert.Null(outfit);
+        }
+
+        [Fact]
+        public void RejectsMissingOrExtraSlots()
+        {
+            Assert.False(PedOutfit.TryParse(123, null, Props, out _));
+            Assert.False(PedOutfit.TryParse(123, Components, "", out _));
+            Assert.False(PedOutfit.TryParse(123, Components.Substring(0, Components.LastIndexOf(';')), Props, out _));
+            Assert.False(PedOutfit.TryParse(123, Components + ";0,0,0", Props, out _));
+            Assert.False(PedOutfit.TryParse(123, Components, Props.Substring(0, Props.LastIndexOf(';')), out _));
+            Assert.False(PedOutfit.TryParse(123, Components, Props + ";-1,0", out _));
+        }
+
+        [Theory]
+        [InlineData(256, 2, 3, false)]
+        [InlineData(257, 2, 3, true)]
+        [InlineData(256, 1, 3, true)]
+        [InlineData(256, 2, 0, true)]
+        public void DetectsPaletteOnlyChanges(int drawable, int texture, int palette, bool expected)
+        {
+            Assert.Equal(expected, PedOutfit.ComponentChanged(256, 2, 3, drawable, texture, palette));
+        }
+    }
+}

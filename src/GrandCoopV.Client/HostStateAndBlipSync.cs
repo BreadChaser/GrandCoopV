@@ -310,6 +310,7 @@ namespace GrandCoopV.Client
             SetMutualRel(hostWantedNow > 0 ? 5 : 3, copGroup, buddyGroupHash);
             SetMutualRel(hostWantedNow >= 4 ? 5 : 3, armyGroup, buddyGroupHash);
 
+            NativeAudioState audio = NativeAudioState.Read();
             Ped[] peds = World.GetNearbyPeds(me, 220f);
             HashSet<int> activeHostileGroups = CollectActiveHostileGroups(
                 peds, me, myGroup, buddyGroupHash, copGroup, armyGroup, mySquadGroup, remotePlayerHandles);
@@ -353,7 +354,7 @@ namespace GrandCoopV.Client
                             }
                         }
                     }
-                    if (targetingBuddy)
+                    if (targetingBuddy && audio.CanClearAllyTasks(p.Handle))
                     {
                         p.Task.ClearAll();
                         Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);
@@ -373,7 +374,8 @@ namespace GrandCoopV.Client
                     if (p.IsInCombat)
                     {
                         Ped target = p.CombatTarget;
-                        if (target != null && target.Exists() && remotePlayerHandles.Contains(target.Handle))
+                        if (target != null && target.Exists() && remotePlayerHandles.Contains(target.Handle) &&
+                            audio.CanClearAllyTasks(p.Handle))
                         {
                             p.Task.ClearAll();
                         }

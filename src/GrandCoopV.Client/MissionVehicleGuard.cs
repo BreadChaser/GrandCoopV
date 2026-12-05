@@ -325,6 +325,7 @@ namespace GrandCoopV.Client
 
             if (remotePlayerHandles.Count == 0) return remotePlayerHandles;
 
+            NativeAudioState audio = NativeAudioState.Read();
             Ped[] nearPeds = World.GetNearbyPeds(me, 85f);
             for (int i = 0; i < nearPeds.Length; i++)
             {
@@ -354,7 +355,7 @@ namespace GrandCoopV.Client
                         }
                     }
                 }
-                if (targetingBuddy)
+                if (targetingBuddy && audio.CanClearAllyTasks(p.Handle))
                 {
                     p.Task.ClearAll();
                     Function.Call(Hash.CLEAR_PED_SECONDARY_TASK, p.Handle);

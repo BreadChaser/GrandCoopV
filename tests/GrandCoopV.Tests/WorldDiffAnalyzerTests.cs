@@ -103,6 +103,46 @@ namespace GrandCoopV.Tests
             Assert.Contains("WANTED_MISMATCH", codes);
         }
 
+        [Theory]
+        [InlineData("\n", 0)]
+        [InlineData("\n", 3)]
+        [InlineData("\r\n", 7)]
+        public void DetailRowsCannotCorruptOrOverwriteTopLevelFields(string newline, int openDoors)
+        {
+            var snapshot = BaseSnapshot("HOST", "PlayerA");
+            snapshot.NearbyOpenDoorCount = openDoors;
+            string wire = snapshot.Serialize() + newline + "SELF_DET|door=99|hp=1" +
+                newline + "PEER_DET|pos=0,0,0|mod=FFFFFFFF|role=PARTNER";
+
+            Assert.True(WorldTelemetrySnapshot.TryDeserialize(wire, out WorldTelemetrySnapshot parsed));
+            Assert.Equal(openDoors, parsed.NearbyOpenDoorCount);
+            Assert.Equal(snapshot.Health, parsed.Health);
+            Assert.Equal(snapshot.PosX, parsed.PosX);
+            Assert.Equal(snapshot.ModelHash, parsed.ModelHash);
+            Assert.Equal(snapshot.Role, parsed.Role);
+        }
+
+        [Theory]
+        [InlineData(false, false, false, true)]
+        [InlineData(true, false, false, false)]
+        [InlineData(false, true, false, false)]
+        [InlineData(false, false, true, false)]
+        public void MatchingHistoricalTagsDoNotHideASilentPartner(bool conversation, bool subtitle, bool speech, bool alertExpected)
+        {
+            var host = BaseSnapshot("HOST", "PlayerA");
+            host.MissionActive = true;
+            host.ScriptedConvOngoing = true;
+            host.LastDialogueTag = "BANK:ROOT";
+            var partner = BaseSnapshot("PARTNER", "PlayerB");
+            partner.LastDialogueTag = host.LastDialogueTag;
+            partner.ScriptedConvOngoing = conversation;
+            partner.SubtitleDisplayed = subtitle;
+            partner.SpeechPlaying = speech;
+
+            WorldDiffReport report = WorldDiffAnalyzer.Compare(host, partner);
+            Assert.Equal(alertExpected, report.Alerts.Any(alert => alert.Code == "DIALOGUE_MISMATCH"));
+        }
+
         [Fact]
         public void StaleSkew_ReturnsNull()
         {
