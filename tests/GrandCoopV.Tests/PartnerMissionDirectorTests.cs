@@ -109,7 +109,7 @@ namespace GrandCoopV.Tests
             // Cleanup on mission end, cutscene, far distance, or stale corpse
             Assert.True(PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(false, false, 10f, false, 0));
             Assert.True(PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(true, true, 10f, false, 0));
-            Assert.True(PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(true, false, 200f, false, 0));
+            Assert.True(PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(true, false, 250f, false, 0));
             Assert.True(PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(true, false, 10f, true, 12.0));
             Assert.False(PartnerMissionDirectorPolicy.ShouldCleanupDirectorEntity(true, false, 50f, false, 0));
 
@@ -127,6 +127,45 @@ namespace GrandCoopV.Tests
             Assert.Equal(DirectorIntensity.Heavy, PartnerMissionDirectorPolicy.CycleIntensity(DirectorIntensity.Normal));
             Assert.Equal(DirectorIntensity.Off, PartnerMissionDirectorPolicy.CycleIntensity(DirectorIntensity.Heavy));
             Assert.Equal(DirectorIntensity.Normal, PartnerMissionDirectorPolicy.CycleIntensity(DirectorIntensity.Off));
+        }
+
+        [Fact]
+        public void DirectorPolicy_PursuitCarsElevationSafetyAndAlertPacketsWorkCleanly()
+        {
+            Assert.Equal(0, PartnerMissionDirectorPolicy.ComputeDesiredPursuitVehicles(
+                DirectorScalingMode.Standard, DirectorIntensity.Normal, connectedPlayerCount: 2,
+                anyPlayerInGroundVehicle: false, existingMissionHostiles: 4, requiresCombatToScale: true));
+            Assert.Equal(0, PartnerMissionDirectorPolicy.ComputeDesiredPursuitVehicles(
+                DirectorScalingMode.Standard, DirectorIntensity.Normal, connectedPlayerCount: 2,
+                anyPlayerInGroundVehicle: true, existingMissionHostiles: 0, requiresCombatToScale: true));
+            Assert.Equal(1, PartnerMissionDirectorPolicy.ComputeDesiredPursuitVehicles(
+                DirectorScalingMode.Standard, DirectorIntensity.Normal, connectedPlayerCount: 2,
+                anyPlayerInGroundVehicle: true, existingMissionHostiles: 4, requiresCombatToScale: true));
+            Assert.Equal(2, PartnerMissionDirectorPolicy.ComputeDesiredPursuitVehicles(
+                DirectorScalingMode.Heavy, DirectorIntensity.Heavy, connectedPlayerCount: 2,
+                anyPlayerInGroundVehicle: true, existingMissionHostiles: 6, requiresCombatToScale: true));
+
+            Assert.False(PartnerMissionDirectorPolicy.CanSpawnPursuitVehicle(
+                missionActive: true, inCutsceneOrSwitch: false, partnerDistToHost: 35f,
+                currentPedPoolUsed: 40, currentVehPoolUsed: 40, secondsSinceLastPursuit: 10.0, DirectorIntensity.Normal));
+            Assert.True(PartnerMissionDirectorPolicy.CanSpawnPursuitVehicle(
+                missionActive: true, inCutsceneOrSwitch: false, partnerDistToHost: 35f,
+                currentPedPoolUsed: 40, currentVehPoolUsed: 40, secondsSinceLastPursuit: 25.0, DirectorIntensity.Normal));
+
+            Assert.True(PartnerMissionDirectorPolicy.IsSpawnElevationSafe(18f, 10f));
+            Assert.False(PartnerMissionDirectorPolicy.IsSpawnElevationSafe(101f, 10f));
+
+            FactionLoadout oneil = PartnerMissionCatalog.GetFactionLoadout(EnemyFaction.ONeil);
+            Assert.NotEqual(0, oneil.PursuitVehicleHash);
+            Assert.NotEqual(0, oneil.DriveByWeaponHash);
+            Assert.Equal("O'Neil Brothers", oneil.DisplayName);
+            Assert.Equal("Armed Buzzard", PartnerMissionCatalog.GetWingmanVehicleShortName(PartnerMissionCatalog.VehBuzzard));
+
+            string alertPayload = PartnerMissionCatalog.EncodePursuitAlertPacket(EnemyFaction.ONeil);
+            string[] parts = alertPayload.Split('|');
+            Assert.True(PartnerMissionCatalog.TryDecodePursuitAlertPacket(parts[0], parts[1], out EnemyFaction decodedFaction));
+            Assert.Equal(EnemyFaction.ONeil, decodedFaction);
+            Assert.False(PartnerMissionCatalog.TryDecodeRolePacket(parts[0], parts[1], out _));
         }
     }
 }

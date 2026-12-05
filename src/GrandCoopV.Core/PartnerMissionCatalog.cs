@@ -69,14 +69,26 @@ namespace GrandCoopV.Core
 
     public sealed class FactionLoadout
     {
+        public string DisplayName { get; }
         public int[] PedModelHashes { get; }
         public int[] WeaponHashes { get; }
+        public int DriveByWeaponHash { get; }
+        public int PursuitVehicleHash { get; }
         public int EscortAircraftHash { get; }
 
-        public FactionLoadout(int[] pedModelHashes, int[] weaponHashes, int escortAircraftHash)
+        public FactionLoadout(
+            string displayName,
+            int[] pedModelHashes,
+            int[] weaponHashes,
+            int driveByWeaponHash,
+            int pursuitVehicleHash,
+            int escortAircraftHash)
         {
+            DisplayName = displayName ?? "Enemy";
             PedModelHashes = pedModelHashes;
             WeaponHashes = weaponHashes;
+            DriveByWeaponHash = driveByWeaponHash;
+            PursuitVehicleHash = pursuitVehicleHash;
             EscortAircraftHash = escortAircraftHash;
         }
     }
@@ -90,6 +102,48 @@ namespace GrandCoopV.Core
     {
         public const string PacketDict = "MROLE";
         public const string ClearClip = "clear";
+        public const string PursuitAlertPrefix = "pursuit:";
+
+        public static string EncodePursuitAlertPacket(EnemyFaction faction)
+        {
+            return PacketDict + "|" + PursuitAlertPrefix + ((int)faction).ToString();
+        }
+
+        public static bool TryDecodePursuitAlertPacket(string dict, string clip, out EnemyFaction faction)
+        {
+            faction = EnemyFaction.None;
+            if (!string.Equals(dict, PacketDict, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clip))
+                return false;
+            string trimmed = clip.Trim();
+            if (!trimmed.StartsWith(PursuitAlertPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (int.TryParse(trimmed.Substring(PursuitAlertPrefix.Length), out int val) &&
+                Enum.IsDefined(typeof(EnemyFaction), val))
+            {
+                faction = (EnemyFaction)val;
+                return faction != EnemyFaction.None;
+            }
+            return false;
+        }
+
+        public static string GetWingmanVehicleShortName(int vehHash)
+        {
+            switch (vehHash)
+            {
+                case VehBuzzard: return "Armed Buzzard";
+                case VehBuzzard2: return "Buzzard";
+                case VehLazer: return "Lazer";
+                case VehSanchez: return "Sanchez";
+                case VehSeashark: return "Seashark";
+                case VehDinghy: return "Dinghy";
+                case VehForklift: return "Forklift";
+                case VehBuffalo2: return "Buffalo";
+                case VehSultan: return "Sultan";
+                case VehBati: return "Bati";
+                case VehMesa3: return "Mesa";
+                default: return "Ride";
+            }
+        }
 
         // Vanilla GTA V Story Mode vehicle hashes for mission-matched F8 Wingman rides
         public const int VehBuzzard = 0x2F03547B;    // buzzard (armed rockets/miniguns)
@@ -378,6 +432,7 @@ namespace GrandCoopV.Core
             scriptName = null;
             if (!IsPacket(dict) || string.IsNullOrWhiteSpace(clip)) return false;
             string trimmed = clip.Trim();
+            if (trimmed.StartsWith(PursuitAlertPrefix, StringComparison.OrdinalIgnoreCase)) return false;
             if (string.Equals(trimmed, ClearClip, StringComparison.OrdinalIgnoreCase))
             {
                 scriptName = "";
@@ -396,7 +451,7 @@ namespace GrandCoopV.Core
 
         public static FactionLoadout GetFactionLoadout(EnemyFaction faction)
         {
-            // All hashes are vanilla GTA V Story Mode peds and weapons (never DLC-dependent).
+            // All hashes are vanilla GTA V Story Mode peds, weapons, and vehicles (never DLC-dependent).
             const int WepPistol = 0x1B06D571;
             const int WepSmg = 0x2BE6766B;
             const int WepMicroSmg = 0x13532244;
@@ -404,86 +459,112 @@ namespace GrandCoopV.Core
             const int WepAssaultRifle = unchecked((int)0xBFEFFF6D);
             const int WepPumpShotgun = 0x1D073A89;
 
+            const int VehRancherXl = 0x6210CBB0;
+            const int VehGBurrito = unchecked((int)0x97FA4F36);
+            const int VehCrusader = 0x132D5A1A;
+            const int VehPolice3 = 0x71FA16EA;
+            const int VehPoliceOld2 = unchecked((int)0x95F4C618);
+            const int VehBuccaneer = unchecked((int)0xD756460C);
+            const int VehTornado = 0x1BB290BC;
+            const int VehDubsta = 0x462FE277;
+            const int VehCavalcade2 = unchecked((int)0xD0EB2BE5);
+            const int VehFbi2 = unchecked((int)0x9DC66994);
+            const int VehEmperor = unchecked((int)0xD7278283);
+            const int VehGranger = unchecked((int)0x9628879C);
+
             switch (faction)
             {
                 case EnemyFaction.NorthYanktonPolice:
                     return new FactionLoadout(
-                        new[] { unchecked((int)0x5E3DA4A4), unchecked((int)0x72C0CAD2) }, // s_m_y_cop_01, s_m_m_snowcop_01
+                        "Police",
+                        new[] { unchecked((int)0x5E3DA4A4), unchecked((int)0x72C0CAD2) },
                         new[] { WepPistol, WepPumpShotgun },
-                        VehBuzzard);
+                        WepPistol, VehPoliceOld2, VehBuzzard);
 
                 case EnemyFaction.PoliceSwat:
                     return new FactionLoadout(
-                        new[] { unchecked((int)0x8D8F1B10), 0x5E3DA4A4 }, // s_m_y_swat_01, s_m_y_cop_01
+                        "LSPD / NOOSE",
+                        new[] { unchecked((int)0x8D8F1B10), 0x5E3DA4A4 },
                         new[] { WepCarbine, WepPumpShotgun, WepSmg },
-                        VehBuzzard);
+                        WepMicroSmg, VehPolice3, VehBuzzard);
 
                 case EnemyFaction.Military:
                     return new FactionLoadout(
-                        new[] { unchecked((int)0xF2DAA2ED), 0x72C0CAD2 }, // s_m_y_marine_01, s_m_y_marine_03 fallback
+                        "Military",
+                        new[] { unchecked((int)0xF2DAA2ED), 0x72C0CAD2 },
                         new[] { WepCarbine, WepAssaultRifle },
-                        VehBuzzard);
+                        WepMicroSmg, VehCrusader, VehBuzzard);
 
                 case EnemyFaction.Merryweather:
                     return new FactionLoadout(
-                        new[] { 0x613E626C, unchecked((int)0x8D8F1B10) }, // s_m_y_blackops_01, s_m_y_swat_01
+                        "Merryweather",
+                        new[] { 0x613E626C, unchecked((int)0x8D8F1B10) },
                         new[] { WepCarbine, WepSmg, WepAssaultRifle },
-                        VehBuzzard);
+                        WepMicroSmg, VehMesa3, VehBuzzard);
 
                 case EnemyFaction.Ballas:
                     return new FactionLoadout(
-                        new[] { 0x231AF63F, 0x242C34A7 }, // g_m_y_ballaeast_01, g_m_y_ballaorig_01
+                        "Ballas",
+                        new[] { 0x231AF63F, 0x242C34A7 },
                         new[] { WepMicroSmg, WepPistol, WepAssaultRifle },
-                        VehBuzzard2);
+                        WepMicroSmg, VehBuccaneer, VehBuzzard2);
 
                 case EnemyFaction.Vagos:
                     return new FactionLoadout(
-                        new[] { unchecked((int)0x837B64DE), 0x5AA42C21 }, // g_m_y_mexgoon_01, g_m_y_mexgoon_02
+                        "Vagos",
+                        new[] { unchecked((int)0x837B64DE), 0x5AA42C21 },
                         new[] { WepMicroSmg, WepPistol, WepPumpShotgun },
-                        VehBuzzard2);
+                        WepMicroSmg, VehTornado, VehBuzzard2);
 
                 case EnemyFaction.LostMC:
                     return new FactionLoadout(
-                        new[] { 0x4F46D607, 0x32B11CDC }, // g_m_y_lost_01, g_m_y_lost_02
+                        "Lost MC",
+                        new[] { 0x4F46D607, 0x32B11CDC },
                         new[] { WepPumpShotgun, WepMicroSmg, WepAssaultRifle },
-                        VehBuzzard2);
+                        WepMicroSmg, VehGBurrito, VehBuzzard2);
 
                 case EnemyFaction.ONeil:
                     return new FactionLoadout(
-                        new[] { 0x6C9B2849, 0x709220C7 }, // a_m_m_hillbilly_01, a_m_m_hillbilly_02
+                        "O'Neil Brothers",
+                        new[] { 0x6C9B2849, 0x709220C7 },
                         new[] { WepPumpShotgun, WepAssaultRifle, WepPistol },
-                        VehBuzzard2);
+                        WepMicroSmg, VehRancherXl, VehBuzzard2);
 
                 case EnemyFaction.Triads:
                     return new FactionLoadout(
-                        new[] { 0x5265F707, unchecked((int)0x90769A8F) }, // g_m_m_chigoon_01, g_m_m_chigoon_02
+                        "Triads",
+                        new[] { 0x5265F707, unchecked((int)0x90769A8F) },
                         new[] { WepAssaultRifle, WepSmg, WepPistol },
-                        VehBuzzard2);
+                        WepMicroSmg, VehDubsta, VehBuzzard2);
 
                 case EnemyFaction.Cartel:
                     return new FactionLoadout(
-                        new[] { 0x7ED5AD78, unchecked((int)0x837B64DE) }, // g_m_m_mexboss_01, g_m_y_mexgoon_01
+                        "Madrazo Cartel",
+                        new[] { 0x7ED5AD78, unchecked((int)0x837B64DE) },
                         new[] { WepAssaultRifle, WepMicroSmg },
-                        VehBuzzard);
+                        WepMicroSmg, VehCavalcade2, VehBuzzard);
 
                 case EnemyFaction.FibIaa:
                     return new FactionLoadout(
-                        new[] { 0x5CDEF405, 0x613E626C }, // s_m_m_fibsec_01, s_m_y_blackops_01
+                        "FIB / IAA",
+                        new[] { 0x5CDEF405, 0x613E626C },
                         new[] { WepCarbine, WepSmg },
-                        VehBuzzard);
+                        WepMicroSmg, VehFbi2, VehBuzzard);
 
                 case EnemyFaction.Aztecas:
                     return new FactionLoadout(
-                        new[] { 0x68709618, unchecked((int)0x837B64DE) }, // g_m_y_azteca_01, g_m_y_mexgoon_01
+                        "Aztecas",
+                        new[] { 0x68709618, unchecked((int)0x837B64DE) },
                         new[] { WepMicroSmg, WepAssaultRifle },
-                        VehBuzzard2);
+                        WepMicroSmg, VehEmperor, VehBuzzard2);
 
                 case EnemyFaction.Security:
                 default:
                     return new FactionLoadout(
-                        new[] { 0x2A797197, 0x5CDEF405 }, // s_m_m_security_01, s_m_m_fibsec_01
+                        "Security",
+                        new[] { 0x2A797197, 0x5CDEF405 },
                         new[] { WepPistol, WepSmg },
-                        VehBuzzard2);
+                        WepPistol, VehGranger, VehBuzzard2);
             }
         }
     }
