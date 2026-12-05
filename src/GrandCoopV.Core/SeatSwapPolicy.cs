@@ -40,9 +40,25 @@ namespace GrandCoopV.Core
         public static int PickSafePassengerSeat(int maxPassengerSeats, bool[] seatFree, bool reserveFrontPassenger)
         {
             if (maxPassengerSeats <= 0 || seatFree == null) return NoSeat;
-            int start = reserveFrontPassenger ? 1 : 0;
             int limit = maxPassengerSeats < seatFree.Length ? maxPassengerSeats : seatFree.Length;
-            for (int s = start; s < limit; s++)
+            if (reserveFrontPassenger)
+            {
+                // Keep at least one passenger seat free for Chop / attached story companions
+                // (e.g. Predator's 4-seat Frogger where Trevor/Michael/Franklin leave only seat 1 for Chop)
+                // and avoid seat 0 (front passenger) whenever multiple seats are free.
+                int freeCount = 0;
+                for (int s = 0; s < limit; s++)
+                {
+                    if (seatFree[s]) freeCount++;
+                }
+                if (freeCount <= 1) return NoSeat;
+                for (int s = 1; s < limit; s++)
+                {
+                    if (seatFree[s]) return s;
+                }
+                return NoSeat;
+            }
+            for (int s = 0; s < limit; s++)
             {
                 if (seatFree[s]) return s;
             }
