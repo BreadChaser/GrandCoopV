@@ -18,6 +18,23 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void HostRestorableSpScripts_CoversAllMissionTriggerersAndCoreControllers()
+        {
+            string[] names = WantedSyncPolicy.HostRestorableSpScripts.Select(s => s.Name).ToArray();
+            Assert.Contains("mission_triggerer_a", names);
+            Assert.Contains("mission_triggerer_b", names);
+            Assert.Contains("mission_triggerer_c", names);
+            Assert.Contains("mission_triggerer_d", names);
+            Assert.Contains("randomchar_controller", names);
+            Assert.Contains("respawn_controller", names);
+            foreach (RestorableSpScript s in WantedSyncPolicy.HostRestorableSpScripts)
+            {
+                Assert.NotEqual(0, s.Hash);
+                Assert.True(s.StackSize >= WantedSyncPolicy.FallbackSpScriptStackSize);
+            }
+        }
+
+        [Fact]
         public void PartnerWantedReport_BlocksDuringCutsceneAndAllowsNormalCrimeEscalation()
         {
             Assert.False(WantedSyncPolicy.ShouldPartnerReportWantedToHost(
