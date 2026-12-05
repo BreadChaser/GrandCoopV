@@ -1020,8 +1020,9 @@ namespace GrandCoopV.Client
                     if (p == null || !p.Exists() || p.IsDead || p.Handle == me.Handle) continue;
                     if (IsDirectorPedHandle(p.Handle) || PartnerDirectorSpawnHelpers.IsAnyPartnerHandle(p.Handle, partners)) continue;
                     if (!Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, p.Handle)) continue;
+                    bool isAlly = RemotePedAnimStabilizer.ProtectedStoryAllyModels.Contains(p.Model.Hash);
                     int rel = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
-                    if (rel >= 4 || p.IsInCombat) count++;
+                    if (PartnerMissionDirectorPolicy.IsTrueMissionHostile(isAlly, rel, p.IsInCombat)) count++;
                 }
             }
             catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.CountExistingMissionHostiles", ex); }
