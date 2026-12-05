@@ -971,13 +971,19 @@ namespace GrandCoopV.Client
 
                 Vector3 targetPos = hostPos.LengthSquared() > 1f ? hostPos : _lastSeenHostPos;
                 Ped me = Game.Player.Character;
-                bool farFromHost = me != null && me.Exists() && targetPos.LengthSquared() > 1f && me.Position.DistanceTo(targetPos) > 10f;
-                bool shouldSeat = hostInVeh && freeSeatIdx >= 0 && (me == null || !me.Exists() || !me.IsInVehicle());
+                float dist = (me != null && me.Exists() && targetPos.LengthSquared() > 1f) ? me.Position.DistanceTo(targetPos) : 0f;
+                float dz = (me != null && me.Exists() && targetPos.LengthSquared() > 1f) ? Math.Abs(me.Position.Z - targetPos.Z) : 0f;
+                bool partnerInVeh = me != null && me.Exists() && me.IsInVehicle();
 
-                if (wasInCutscene || _protectedForHostCutscene || farFromHost || shouldSeat)
+                if (CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                    RegroupTrigger.CutsceneStop, dist, dz, partnerInVeh, hostInVeh, wasInCutscene, _protectedForHostCutscene))
                 {
                     _protectedForHostCutscene = false;
                     BeginSmoothRegroup(targetPos, hostInVeh, hostVehSyncId, freeSeatIdx, "cutscene_stop");
+                }
+                else if (_protectedForHostCutscene)
+                {
+                    _protectedForHostCutscene = false;
                 }
             });
         }

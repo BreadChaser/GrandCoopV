@@ -3,6 +3,13 @@ using System.Globalization;
 
 namespace GrandCoopV.Core
 {
+    public enum RegroupTrigger
+    {
+        HostCharacterSwitch = 0,
+        HostGotControl = 1,
+        CutsceneStop = 2
+    }
+
     public enum ParticipantActivityMode
     {
         None = 0,
@@ -128,6 +135,46 @@ namespace GrandCoopV.Core
             float altCorrection = Clamp((targetZ - partnerZ) * 0.45f, -8.0f, 8.0f);
             float desiredVz = Clamp(hostVz, -28f, 4f) + altCorrection;
             return currentVz + (desiredVz - currentVz) * 0.30f;
+        }
+
+        public static bool ShouldAutoRegroupPartner(
+            RegroupTrigger trigger,
+            float distToHost,
+            float deltaZ,
+            bool partnerInVehicle,
+            bool hostInVehicle,
+            bool wasInCutscene,
+            bool protectedForCutscene)
+        {
+            if (float.IsNaN(distToHost) || float.IsInfinity(distToHost)) distToHost = 0f;
+            if (float.IsNaN(deltaZ) || float.IsInfinity(deltaZ)) deltaZ = 0f;
+
+            switch (trigger)
+            {
+                case RegroupTrigger.HostCharacterSwitch:
+                    // Partner handles moving themselves around during same-area mission switches
+                    // (e.g. Predator heli <-> ground, Paleto Score, Blitz Play). Only auto-regroup
+                    // on true cross-map character switches.
+                    return partnerInVehicle ? distToHost > 500f : distToHost > 350f;
+
+                case RegroupTrigger.HostGotControl:
+                    if (wasInCutscene || protectedForCutscene) return true;
+                    // Never yank Partner out of their own car/heli or force-seat them when already
+                    // in the same scene; only regroup if Host checkpoint-warped far away or high above.
+                    if (partnerInVehicle) return distToHost > 260f;
+                    return distToHost > 95f || deltaZ > 25f;
+
+                case RegroupTrigger.CutsceneStop:
+                    if (wasInCutscene || protectedForCutscene)
+                    {
+                        return distToHost > 12f || (hostInVehicle && !partnerInVehicle);
+                    }
+                    if (partnerInVehicle) return distToHost > 220f;
+                    return distToHost > 95f || deltaZ > 25f;
+
+                default:
+                    return false;
+            }
         }
 
         private static float Clamp(float v, float min, float max)

@@ -100,6 +100,47 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void ParticipantPolicy_AutoRegroupRespectsPartnerAutonomyOnSwitchesAndNearbyControl()
+        {
+            // Same-scene character switches (e.g. Predator heli <-> ground 200m apart) never yank Partner
+            Assert.False(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostCharacterSwitch, distToHost: 220f, deltaZ: 80f,
+                partnerInVehicle: false, hostInVehicle: true, wasInCutscene: false, protectedForCutscene: false));
+            Assert.False(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostCharacterSwitch, distToHost: 400f, deltaZ: 50f,
+                partnerInVehicle: true, hostInVehicle: true, wasInCutscene: false, protectedForCutscene: false));
+
+            // True cross-map character switches still regroup
+            Assert.True(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostCharacterSwitch, distToHost: 420f, deltaZ: 10f,
+                partnerInVehicle: false, hostInVehicle: false, wasInCutscene: false, protectedForCutscene: false));
+            Assert.True(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostCharacterSwitch, distToHost: 550f, deltaZ: 10f,
+                partnerInVehicle: true, hostInVehicle: true, wasInCutscene: false, protectedForCutscene: false));
+
+            // Host regaining control in the same area doesn't yank Partner out of their Wingman vehicle or force-seat them
+            Assert.False(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostGotControl, distToHost: 40f, deltaZ: 5f,
+                partnerInVehicle: false, hostInVehicle: true, wasInCutscene: false, protectedForCutscene: false));
+            Assert.False(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostGotControl, distToHost: 180f, deltaZ: 60f,
+                partnerInVehicle: true, hostInVehicle: true, wasInCutscene: false, protectedForCutscene: false));
+
+            // Checkpoint teleport far away or high airborne spawn when Partner is stranded on foot DOES regroup
+            Assert.True(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostGotControl, distToHost: 140f, deltaZ: 2f,
+                partnerInVehicle: false, hostInVehicle: false, wasInCutscene: false, protectedForCutscene: false));
+            Assert.True(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostGotControl, distToHost: 20f, deltaZ: 60f,
+                partnerInVehicle: false, hostInVehicle: true, wasInCutscene: false, protectedForCutscene: false));
+
+            // Cutscene stop regroups if Partner watched cutscene and ended up displaced
+            Assert.True(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.CutsceneStop, distToHost: 25f, deltaZ: 0f,
+                partnerInVehicle: false, hostInVehicle: false, wasInCutscene: true, protectedForCutscene: false));
+        }
+
+        [Fact]
         public void ScriptedAnimCatalog_RecognizesScenariosJoinableActivitiesAndWireBounds()
         {
             Assert.True(ScriptedAnimCatalog.IsScenarioSentinel(ScriptedAnimCatalog.ScenarioSentinelDict));

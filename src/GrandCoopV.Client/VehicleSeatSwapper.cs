@@ -17,16 +17,7 @@ namespace GrandCoopV.Client
     /// </summary>
     internal static class VehicleSeatSwapper
     {
-        private static readonly VehicleSeat[] AllPassengerSeats = new VehicleSeat[]
-        {
-            VehicleSeat.Passenger,
-            VehicleSeat.LeftRear,
-            VehicleSeat.RightRear,
-            VehicleSeat.ExtraSeat1,
-            VehicleSeat.ExtraSeat2,
-            VehicleSeat.ExtraSeat3,
-            VehicleSeat.ExtraSeat4
-        };
+        private const int MaxPassengerSeatsToScan = 15;
 
         private static DateTime _lastChopGuardAt = DateTime.MinValue;
         private static DateTime _lastHostSeatRedirectAt = DateTime.MinValue;
@@ -67,22 +58,23 @@ namespace GrandCoopV.Client
             catch (Exception ex) { CoopLog.WarnThrottled("VehicleSeatSwapper.TryFindSafePassengerSeat", ex); }
             if (maxPass <= 0) return false;
 
-            bool[] seatFree = new bool[AllPassengerSeats.Length];
-            for (int i = 0; i < AllPassengerSeats.Length && i < maxPass; i++)
+            int scanCount = Math.Min(maxPass, MaxPassengerSeatsToScan);
+            bool[] seatFree = new bool[scanCount];
+            for (int i = 0; i < scanCount; i++)
             {
-                VehicleSeat seat = AllPassengerSeats[i];
-                if (v.IsSeatFree(seat))
+                bool isFree = Function.Call<bool>(Hash.IS_VEHICLE_SEAT_FREE, v.Handle, i, false);
+                if (isFree)
                 {
-                    Ped occ = v.GetPedOnSeat(seat);
+                    Ped occ = Function.Call<Ped>(Hash.GET_PED_IN_VEHICLE_SEAT, v.Handle, i, false);
                     seatFree[i] = (occ == null || !occ.Exists() || occ.IsDead);
                 }
             }
 
             bool reserveFront = IsFrontPassengerReservedForAttachedPed(v);
-            int picked = SeatSwapPolicy.PickSafePassengerSeat(maxPass, seatFree, reserveFront);
-            if (picked >= 0 && picked < AllPassengerSeats.Length)
+            int picked = SeatSwapPolicy.PickSafePassengerSeat(scanCount, seatFree, reserveFront);
+            if (picked >= 0 && picked < scanCount)
             {
-                freeSeat = AllPassengerSeats[picked];
+                freeSeat = (VehicleSeat)picked;
                 return true;
             }
             return false;
