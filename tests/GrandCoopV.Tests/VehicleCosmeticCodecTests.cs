@@ -9,7 +9,8 @@ namespace GrandCoopV.Tests
         [Fact]
         public void RoundTrip_PreservesAllExtraCosmeticFields()
         {
-            var original = new VehicleCosmeticState(126277255, 111, 82, 1, 7, 3, 2, "coop 01");
+            int neonRgb = VehicleCosmeticCodec.PackRgb(35, 110, 255);
+            var original = new VehicleCosmeticState(126277255, 111, 82, 1, 7, 3, 2, "coop 01", neonMask: 0xF, neonRgb: neonRgb);
             string wire = VehicleCosmeticCodec.EncodeRelayPayload(original);
 
             Assert.True(wire.Length <= 96);
@@ -25,7 +26,17 @@ namespace GrandCoopV.Tests
             Assert.Equal(3, decoded.Livery);
             Assert.Equal(2, decoded.PlateIndex);
             Assert.Equal("COOP 01", decoded.PlateText);
+            Assert.Equal(0xF, decoded.NeonMask);
+            VehicleCosmeticCodec.UnpackRgb(decoded.NeonRgb, out int r, out int g, out int b);
+            Assert.Equal(35, r);
+            Assert.Equal(110, g);
+            Assert.Equal(255, b);
             Assert.Equal(original, decoded);
+
+            // Legacy 8-field payload (without neon fields) still decodes cleanly with neon off
+            Assert.True(VehicleCosmeticCodec.TryDecode(VehicleCosmeticCodec.PacketDict, "126277255,111,82,1,7,3,2,COOP 01", out VehicleCosmeticState legacy));
+            Assert.Equal(0, legacy.NeonMask);
+            Assert.Equal(0, legacy.NeonRgb);
         }
 
         [Fact]

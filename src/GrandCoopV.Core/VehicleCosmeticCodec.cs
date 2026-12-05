@@ -14,6 +14,8 @@ namespace GrandCoopV.Core
         public int Livery { get; }
         public int PlateIndex { get; }
         public string PlateText { get; }
+        public int NeonMask { get; }
+        public int NeonRgb { get; }
 
         public VehicleCosmeticState(
             int vehSyncId,
@@ -23,7 +25,9 @@ namespace GrandCoopV.Core
             int wheelType,
             int livery,
             int plateIndex,
-            string plateText)
+            string plateText,
+            int neonMask = 0,
+            int neonRgb = 0)
         {
             VehSyncId = vehSyncId;
             PearlColor = pearlColor;
@@ -33,6 +37,8 @@ namespace GrandCoopV.Core
             Livery = livery;
             PlateIndex = plateIndex;
             PlateText = VehicleCosmeticCodec.SanitizePlateText(plateText);
+            NeonMask = neonMask & 0xF;
+            NeonRgb = neonRgb & 0xFFFFFF;
         }
 
         public bool Equals(VehicleCosmeticState other)
@@ -44,6 +50,8 @@ namespace GrandCoopV.Core
                    WheelType == other.WheelType &&
                    Livery == other.Livery &&
                    PlateIndex == other.PlateIndex &&
+                   NeonMask == other.NeonMask &&
+                   NeonRgb == other.NeonRgb &&
                    string.Equals(PlateText, other.PlateText, StringComparison.Ordinal);
         }
 
@@ -60,6 +68,8 @@ namespace GrandCoopV.Core
                 h = (h * 397) ^ WheelType;
                 h = (h * 397) ^ Livery;
                 h = (h * 397) ^ PlateIndex;
+                h = (h * 397) ^ NeonMask;
+                h = (h * 397) ^ NeonRgb;
                 h = (h * 397) ^ (PlateText != null ? PlateText.GetHashCode() : 0);
                 return h;
             }
@@ -93,11 +103,21 @@ namespace GrandCoopV.Core
             return sb.ToString().Trim();
         }
 
+        public static int PackRgb(int r, int g, int b)
+            => (Clamp(r, 0, 255) << 16) | (Clamp(g, 0, 255) << 8) | Clamp(b, 0, 255);
+
+        public static void UnpackRgb(int rgb, out int r, out int g, out int b)
+        {
+            r = (rgb >> 16) & 0xFF;
+            g = (rgb >> 8) & 0xFF;
+            b = rgb & 0xFF;
+        }
+
         public static string EncodeRelayPayload(in VehicleCosmeticState state)
         {
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "{0}|{1},{2},{3},{4},{5},{6},{7},{8}",
+                "{0}|{1},{2},{3},{4},{5},{6},{7},{8},{9},{10}",
                 PacketDict,
                 state.VehSyncId,
                 Clamp(state.PearlColor, -1, 255),
@@ -106,7 +126,9 @@ namespace GrandCoopV.Core
                 Clamp(state.WheelType, -1, 20),
                 Clamp(state.Livery, -1, 128),
                 Clamp(state.PlateIndex, -1, 12),
-                SanitizePlateText(state.PlateText));
+                SanitizePlateText(state.PlateText),
+                state.NeonMask & 0xF,
+                (state.NeonRgb & 0xFFFFFF).ToString("X", CultureInfo.InvariantCulture));
         }
 
         public static bool TryDecode(string dict, string clip, out VehicleCosmeticState state)
@@ -115,7 +137,7 @@ namespace GrandCoopV.Core
             if (!IsPacket(dict) || string.IsNullOrEmpty(clip)) return false;
 
             string[] parts = clip.Split(',');
-            if (parts.Length < 7 || parts.Length > 8) return false;
+            if (parts.Length < 7 || parts.Length > 10) return false;
 
             if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int vSid) || vSid == 0)
                 return false;
@@ -132,7 +154,17 @@ namespace GrandCoopV.Core
             if (!int.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out int plateIdx))
                 return false;
 
-            string plate = parts.Length == 8 ? SanitizePlateText(parts[7]) : string.Empty;
+            string plate = parts.Length >= 8 ? SanitizePlateText(parts[7]) : string.Empty;
+            int neonMask = 0;
+            int neonRgb = 0;
+            if (parts.Length >= 9 && int.TryParse(parts[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedMask))
+            {
+                neonMask = parsedMask & 0xF;
+            }
+            if (parts.Length >= 10 && int.TryParse(parts[9], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int parsedRgb))
+            {
+                neonRgb = parsedRgb & 0xFFFFFF;
+            }
             state = new VehicleCosmeticState(
                 vSid,
                 Clamp(pearl, -1, 255),
@@ -141,7 +173,9 @@ namespace GrandCoopV.Core
                 Clamp(wheelType, -1, 20),
                 Clamp(livery, -1, 128),
                 Clamp(plateIdx, -1, 12),
-                plate);
+                plate,
+                neonMask,
+                neonRgb);
             return true;
         }
 

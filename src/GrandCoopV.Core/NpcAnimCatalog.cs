@@ -78,6 +78,38 @@ namespace GrandCoopV.Core
         public const int MaxHostScannedNpcs = 24;
         public const int MaxPacketsPerScan = 8;
         public const int MaxPartnerTrackedNpcs = 48;
+        public const float StuckSeatedSyncPosDivergenceMeters = 4.5f;
+        public const float UnseatedRecoverMaxVehicleDistMeters = 6.5f;
+
+        /// <summary>
+        /// True when a remote NPC is still physically seated inside a vehicle on Partner even though
+        /// Host says they exited (no active VehicleSeat override and either sync CurrentVehicle is null
+        /// or Host's live synced position has moved away from the parked vehicle).
+        /// </summary>
+        public static bool ShouldForceDismountStuckRemoteNpc(
+            bool localInVehicle,
+            bool hasActiveVehicleSeatOverride,
+            bool syncHasCurrentVehicle,
+            float distFromVehicleToSyncPos)
+        {
+            if (!localInVehicle || hasActiveVehicleSeatOverride) return false;
+            if (!syncHasCurrentVehicle) return true;
+            return !float.IsNaN(distFromVehicleToSyncPos) && distFromVehicleToSyncPos >= StuckSeatedSyncPosDivergenceMeters;
+        }
+
+        /// <summary>
+        /// True when an unseated remote NPC should be recovered into sp.CurrentVehicle:
+        /// only if Host's synced position is actually near that vehicle (never pull an NPC back onto
+        /// a parked vehicle they already dismounted on Host).
+        /// </summary>
+        public static bool ShouldRecoverUnseatedRemoteNpc(
+            bool localInVehicle,
+            bool syncHasCurrentVehicle,
+            float distFromVehicleToSyncPos)
+        {
+            if (localInVehicle || !syncHasCurrentVehicle) return false;
+            return !float.IsNaN(distFromVehicleToSyncPos) && distFromVehicleToSyncPos <= UnseatedRecoverMaxVehicleDistMeters;
+        }
 
         private const int FlagLoop = 1;
         private const int FlagHoldLast = 2;

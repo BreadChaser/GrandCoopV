@@ -133,7 +133,22 @@ namespace GrandCoopV.Client
             int livery = Function.Call<int>(Hash.GET_VEHICLE_LIVERY, h);
             int plateIdx = Function.Call<int>(Hash.GET_VEHICLE_NUMBER_PLATE_TEXT_INDEX, h);
             string plate = Function.Call<string>(Hash.GET_VEHICLE_NUMBER_PLATE_TEXT, h) ?? string.Empty;
-            return new VehicleCosmeticState(vehSyncId, pearl, rim, tint, wheelType, livery, plateIdx, plate);
+            int neonMask = 0;
+            for (int side = 0; side < 4; side++)
+            {
+                if (Function.Call<bool>(Hash.GET_VEHICLE_NEON_ENABLED, h, side))
+                    neonMask |= (1 << side);
+            }
+            int neonRgb = 0;
+            if (neonMask != 0)
+            {
+                var nr = new OutputArgument();
+                var ng = new OutputArgument();
+                var nb = new OutputArgument();
+                Function.Call(Hash.GET_VEHICLE_NEON_COLOUR, h, nr, ng, nb);
+                neonRgb = VehicleCosmeticCodec.PackRgb(nr.GetResult<int>(), ng.GetResult<int>(), nb.GetResult<int>());
+            }
+            return new VehicleCosmeticState(vehSyncId, pearl, rim, tint, wheelType, livery, plateIdx, plate, neonMask, neonRgb);
         }
 
         private static void ApplyCosmeticsToHandle(int h, in VehicleCosmeticState target)
@@ -193,6 +208,29 @@ namespace GrandCoopV.Client
                 if (!string.Equals(curPlate, target.PlateText, StringComparison.Ordinal))
                 {
                     Function.Call(Hash.SET_VEHICLE_NUMBER_PLATE_TEXT, h, target.PlateText);
+                }
+            }
+
+            for (int side = 0; side < 4; side++)
+            {
+                bool wantSide = (target.NeonMask & (1 << side)) != 0;
+                bool curSide = Function.Call<bool>(Hash.GET_VEHICLE_NEON_ENABLED, h, side);
+                if (curSide != wantSide)
+                {
+                    Function.Call(Hash.SET_VEHICLE_NEON_ENABLED, h, side, wantSide);
+                }
+            }
+
+            if (target.NeonMask != 0)
+            {
+                VehicleCosmeticCodec.UnpackRgb(target.NeonRgb, out int tr, out int tg, out int tb);
+                var cr = new OutputArgument();
+                var cg = new OutputArgument();
+                var cb = new OutputArgument();
+                Function.Call(Hash.GET_VEHICLE_NEON_COLOUR, h, cr, cg, cb);
+                if (cr.GetResult<int>() != tr || cg.GetResult<int>() != tg || cb.GetResult<int>() != tb)
+                {
+                    Function.Call(Hash.SET_VEHICLE_NEON_COLOUR, h, tr, tg, tb);
                 }
             }
         }
