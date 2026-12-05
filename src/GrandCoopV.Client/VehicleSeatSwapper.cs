@@ -120,7 +120,9 @@ namespace GrandCoopV.Client
                     {
                         Ped p = near[i];
                         if (p == null || !p.Exists() || p.IsDead || p.Handle == me.Handle) continue;
-                        if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, p.Handle, v.Handle) ||
+                        bool nearAndAttached = Function.Call<bool>(Hash.IS_ENTITY_ATTACHED_TO_ENTITY, p.Handle, v.Handle) ||
+                            (p.Position.DistanceTo(v.Position) <= 6.5f && Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, p.Handle));
+                        if (nearAndAttached ||
                             SeatSwapPolicy.IsAttachedVehicleCompanionModel(p.Model.Hash))
                         {
                             if (attachedPeds == null) attachedPeds = new List<Ped>(2);

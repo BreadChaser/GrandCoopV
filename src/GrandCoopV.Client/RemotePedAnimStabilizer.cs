@@ -79,6 +79,91 @@ namespace GrandCoopV.Client
             }
         }
 
+        public static void ShieldPartnerAttachedPeds(
+            List<SyncedPed> snapshot,
+            Dictionary<int, RageCoop.Client.Player> players,
+            Func<Ped> getHostRemotePed,
+            Func<int, Ped> getRemotePlayerPed,
+            Ped localPlayer)
+        {
+            if (snapshot == null || snapshot.Count == 0) return;
+            Vehicle hostVeh = null;
+            try
+            {
+                Ped hp = getHostRemotePed != null ? getHostRemotePed() : null;
+                if (hp != null && hp.Exists() && hp.IsInVehicle() && hp.CurrentVehicle != null && hp.CurrentVehicle.Exists())
+                    hostVeh = hp.CurrentVehicle;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ShieldPartnerAttachedPeds.HostVeh", ex); }
+
+            HashSet<int> playerHandles = new HashSet<int>();
+            try
+            {
+                if (players != null && getRemotePlayerPed != null)
+                {
+                    foreach (KeyValuePair<int, RageCoop.Client.Player> kv in players)
+                    {
+                        Ped rp = getRemotePlayerPed(kv.Key);
+                        if (rp != null && rp.Exists()) playerHandles.Add(rp.Handle);
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ShieldPartnerAttachedPeds.Players", ex); }
+
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                SyncedPed sp = snapshot[i];
+                if (sp == null || sp.IsLocal) continue;
+                Ped p = sp.MainPed;
+                if (p == null || !p.Exists() || p.IsDead) continue;
+                ShieldRemoteAttachedPedOnPartner(p, isHost: false, playerHandles.Contains(p.Handle), hostVeh, localPlayer);
+            }
+        }
+
+        // Shields Host-synced NPCs riding attached to Host's vehicle (Chop, truck-bed suspects, hostages)
+        // from Partner-side vehicle collision / WEAPON_FALL ragdoll deaths that RAGECOOP otherwise syncs
+        // back to Host and fails the mission.
+        public static void ShieldRemoteAttachedPedOnPartner(
+            Ped p,
+            bool isHost,
+            bool isPlayerPed,
+            Vehicle hostVeh,
+            Ped localPlayer)
+        {
+            if (p == null || !p.Exists() || p.IsDead) return;
+            bool inVeh = p.IsInVehicle();
+            bool isProtectedAlly = ProtectedStoryAllyModels.Contains(p.Model.Hash);
+            bool hasHostVeh = hostVeh != null && hostVeh.Exists();
+            float distToHostVeh = hasHostVeh ? p.Position.DistanceTo(hostVeh.Position) : float.MaxValue;
+
+            if (!PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
+                isHost, isPlayerPed, inVeh, isProtectedAlly, distToHostVeh))
+                return;
+
+            try
+            {
+                Function.Call(Hash.SET_ENTITY_PROOFS, p.Handle, false, true, true, true, false, false, false, false);
+                if (hasHostVeh && distToHostVeh <= PedLocomotionPolicy.RemoteAttachedPedShieldRadius)
+                {
+                    Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, p.Handle, hostVeh.Handle, false);
+                    Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, hostVeh.Handle, p.Handle, false);
+                    Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, false);
+                    if (p.IsRagdoll) p.CancelRagdoll();
+                }
+
+                if (p.Health > 0 && p.Health < p.MaxHealth)
+                {
+                    bool hurtByLocal = localPlayer != null && localPlayer.Exists() &&
+                        Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, p.Handle, localPlayer.Handle, true);
+                    if (!hurtByLocal)
+                    {
+                        p.Health = p.MaxHealth;
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.ShieldRemoteAttachedPedOnPartner", ex); }
+        }
+
         private static readonly Dictionary<int, bool> WasSyncRagdollByPedId = new Dictionary<int, bool>();
         private static readonly Dictionary<int, bool> WasDeadByPedId = new Dictionary<int, bool>();
 

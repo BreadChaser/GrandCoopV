@@ -394,6 +394,28 @@ namespace GrandCoopV.Core
             return new Vec3F(vx, vy, vz);
         }
 
+        public const float RemoteAttachedPedShieldRadius = 6.5f;
+
+        /// <summary>
+        /// Decides whether Partner should shield a Host-synced non-player ped against local vehicle
+        /// collision / fall / ragdoll damage. RAGECOOP does not sync ATTACH_ENTITY_TO_ENTITY, so
+        /// mission peds attached to Host's vehicle (Chop in Predator, Josef &amp; detained suspects in
+        /// Civil Border Patrol truck bed, etc.) appear unattached on Partner and get slammed by Host's
+        /// moving vehicle until they hit 0 HP and sync death back to Host.
+        /// </summary>
+        public static bool ShouldShieldRemoteAttachedPedOnPartner(
+            bool isHost,
+            bool isPlayerPed,
+            bool pedInVehicle,
+            bool isProtectedAlly,
+            float distToHostVehicle)
+        {
+            if (isHost || isPlayerPed || pedInVehicle) return false;
+            if (isProtectedAlly) return true;
+            return !float.IsNaN(distToHostVehicle) && !float.IsInfinity(distToHostVehicle) &&
+                   distToHostVehicle >= 0f && distToHostVehicle <= RemoteAttachedPedShieldRadius;
+        }
+
         private static float HorizLength(Vec3F v) => (float)Math.Sqrt((double)v.X * v.X + (double)v.Y * v.Y);
     }
 }
