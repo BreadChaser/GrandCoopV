@@ -384,12 +384,14 @@ namespace GrandCoopV.Client
                 float distToVeh = (curVeh != null && curVeh.Exists() && syncPos.LengthSquared() > 1f)
                     ? curVeh.Position.DistanceTo(syncPos)
                     : 0f;
+                float vehSpeed = (curVeh != null && curVeh.Exists()) ? curVeh.Speed : 0f;
 
                 if (NpcAnimCatalog.ShouldForceDismountStuckRemoteNpc(
                     localInVehicle: true,
                     hasActiveVehicleSeatOverride: false,
                     syncHasCurrentVehicle: syncSv != null,
-                    distFromVehicleToSyncPos: distToVeh))
+                    distFromVehicleToSyncPos: distToVeh,
+                    vehicleSpeedMps: vehSpeed))
                 {
                     ForceEjectNpcToSyncPos(sp, p);
                 }
@@ -426,7 +428,7 @@ namespace GrandCoopV.Client
                     ? (Vector3)RageCoopBridge.SvPosProp.GetValue(sp, null)
                     : targetVeh.Position;
                 float distToVeh = syncPos.LengthSquared() > 1f ? targetVeh.Position.DistanceTo(syncPos) : 0f;
-                if (!NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, distToVeh))
+                if (!NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, distToVeh, targetVeh.Speed))
                 {
                     RageCoopBridge.SpCurrentVehProp.SetValue(sp, null, null);
                     if (RageCoopBridge.SpSeatProp != null) RageCoopBridge.SpSeatProp.SetValue(sp, VehicleSeat.None, null);

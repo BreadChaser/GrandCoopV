@@ -119,21 +119,25 @@ namespace GrandCoopV.Tests
         {
             // Seated locally, no VehicleSeat override, Host says CurrentVehicle=null -> force dismount
             Assert.True(NpcAnimCatalog.ShouldForceDismountStuckRemoteNpc(
-                localInVehicle: true, hasActiveVehicleSeatOverride: false, syncHasCurrentVehicle: false, distFromVehicleToSyncPos: 0.5f));
-            // Seated locally, stale sync CurrentVehicle still set, but Host pos ran 35m away -> force dismount
+                localInVehicle: true, hasActiveVehicleSeatOverride: false, syncHasCurrentVehicle: false, distFromVehicleToSyncPos: 0.5f, vehicleSpeedMps: 0.0f));
+            // Seated locally in PARKED vehicle, stale sync CurrentVehicle still set, Host pos ran 35m away -> force dismount
             Assert.True(NpcAnimCatalog.ShouldForceDismountStuckRemoteNpc(
-                localInVehicle: true, hasActiveVehicleSeatOverride: false, syncHasCurrentVehicle: true, distFromVehicleToSyncPos: 35.0f));
+                localInVehicle: true, hasActiveVehicleSeatOverride: false, syncHasCurrentVehicle: true, distFromVehicleToSyncPos: 35.0f, vehicleSpeedMps: 0.2f));
+            // Seated locally in FAST MOVING highway car (24 m/s) with 12m interpolation lag -> NEVER eject driver!
+            Assert.False(NpcAnimCatalog.ShouldForceDismountStuckRemoteNpc(
+                localInVehicle: true, hasActiveVehicleSeatOverride: false, syncHasCurrentVehicle: true, distFromVehicleToSyncPos: 12.0f, vehicleSpeedMps: 24.0f));
             // Seated locally WITH active VehicleSeat override -> stay seated
             Assert.False(NpcAnimCatalog.ShouldForceDismountStuckRemoteNpc(
-                localInVehicle: true, hasActiveVehicleSeatOverride: true, syncHasCurrentVehicle: true, distFromVehicleToSyncPos: 10.0f));
-            // Seated locally, still near vehicle and sync says inside -> stay seated
+                localInVehicle: true, hasActiveVehicleSeatOverride: true, syncHasCurrentVehicle: true, distFromVehicleToSyncPos: 10.0f, vehicleSpeedMps: 0.0f));
+            // Seated locally, still near parked vehicle and sync says inside -> stay seated
             Assert.False(NpcAnimCatalog.ShouldForceDismountStuckRemoteNpc(
-                localInVehicle: true, hasActiveVehicleSeatOverride: false, syncHasCurrentVehicle: true, distFromVehicleToSyncPos: 1.2f));
+                localInVehicle: true, hasActiveVehicleSeatOverride: false, syncHasCurrentVehicle: true, distFromVehicleToSyncPos: 1.2f, vehicleSpeedMps: 0.0f));
 
-            // Unseated recovery only pulls ped back into vehicle when Host pos is actually near that vehicle
-            Assert.True(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, 1.5f));
-            Assert.False(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, 24.0f));
-            Assert.False(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(true, true, 0.5f));
+            // Unseated recovery: always seat into moving highway vehicles, only seat into parked vehicles when nearby
+            Assert.True(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, 1.5f, 0.0f));
+            Assert.True(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, 12.0f, 22.0f));
+            Assert.False(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(false, true, 24.0f, 0.0f));
+            Assert.False(NpcAnimCatalog.ShouldRecoverUnseatedRemoteNpc(true, true, 0.5f, 0.0f));
         }
 
         [Fact]
