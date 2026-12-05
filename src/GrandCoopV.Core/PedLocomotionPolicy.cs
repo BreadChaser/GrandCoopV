@@ -416,6 +416,33 @@ namespace GrandCoopV.Core
                    distToHostVehicle >= 0f && distToHostVehicle <= RemoteAttachedPedShieldRadius;
         }
 
+        public const double PostCutsceneWeaponSweepGraceSeconds = 2.0;
+
+        /// <summary>
+        /// Never sweep world weapon props while a cutscene is active/playing or right after it ends,
+        /// because GTA V cutscenes animate character guns as standalone Prop entities that are not
+        /// attached via CurrentWeaponObject and would otherwise be deleted out of actors' hands.
+        /// </summary>
+        public static bool ShouldSweepOrphanedWorldWeaponProps(
+            bool isCutsceneActive,
+            bool isCutscenePlaying,
+            double secondsSinceCutsceneEnded)
+        {
+            if (isCutsceneActive || isCutscenePlaying) return false;
+            return secondsSinceCutsceneEnded >= PostCutsceneWeaponSweepGraceSeconds;
+        }
+
+        public static bool IsProtectedWeaponPropScript(string scriptName)
+        {
+            if (string.IsNullOrEmpty(scriptName)) return false;
+            return scriptName.IndexOf("shop", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   scriptName.IndexOf("gunclub", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   scriptName.IndexOf("ammu", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   scriptName.IndexOf("family_scene", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   scriptName.IndexOf("mission_triggerer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   scriptName.IndexOf("cutscene", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private static float HorizLength(Vec3F v) => (float)Math.Sqrt((double)v.X * v.X + (double)v.Y * v.Y);
     }
 }

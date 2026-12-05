@@ -117,5 +117,19 @@ namespace GrandCoopV.Tests
             Assert.False(PedLocomotionPolicy.ShouldShieldRemoteAttachedPedOnPartner(
                 isHost: false, isPlayerPed: false, pedInVehicle: true, isProtectedAlly: true, distToHostVehicle: 0.5f));
         }
+
+        [Fact]
+        public void OrphanWeaponSweep_PausesDuringCutscenesAndProtectsScriptedProps()
+        {
+            Assert.False(PedLocomotionPolicy.ShouldSweepOrphanedWorldWeaponProps(isCutsceneActive: true, isCutscenePlaying: false, secondsSinceCutsceneEnded: 10.0));
+            Assert.False(PedLocomotionPolicy.ShouldSweepOrphanedWorldWeaponProps(isCutsceneActive: false, isCutscenePlaying: true, secondsSinceCutsceneEnded: 10.0));
+            Assert.False(PedLocomotionPolicy.ShouldSweepOrphanedWorldWeaponProps(isCutsceneActive: false, isCutscenePlaying: false, secondsSinceCutsceneEnded: 1.0));
+            Assert.True(PedLocomotionPolicy.ShouldSweepOrphanedWorldWeaponProps(isCutsceneActive: false, isCutscenePlaying: false, secondsSinceCutsceneEnded: 2.5));
+
+            Assert.True(PedLocomotionPolicy.IsProtectedWeaponPropScript("family_scene_t0"));
+            Assert.True(PedLocomotionPolicy.IsProtectedWeaponPropScript("mission_triggerer_c"));
+            Assert.True(PedLocomotionPolicy.IsProtectedWeaponPropScript("gunclub_shop"));
+            Assert.False(PedLocomotionPolicy.IsProtectedWeaponPropScript(""));
+        }
     }
 }

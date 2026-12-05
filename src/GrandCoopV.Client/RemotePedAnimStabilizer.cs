@@ -860,6 +860,8 @@ namespace GrandCoopV.Client
             return heldHandles;
         }
 
+        private static DateTime _lastCutsceneSeenAt = DateTime.MinValue;
+
         private static bool IsProtectedWorldWeaponProp(Prop prop, int handle)
         {
             if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, handle)) return true;
@@ -869,10 +871,7 @@ namespace GrandCoopV.Client
             {
                 OutputArgument outScript = new OutputArgument();
                 string scriptName = Function.Call<string>(Hash.GET_ENTITY_SCRIPT, handle, outScript);
-                if (!string.IsNullOrEmpty(scriptName) &&
-                    (scriptName.IndexOf("shop", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     scriptName.IndexOf("gunclub", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     scriptName.IndexOf("ammu", StringComparison.OrdinalIgnoreCase) >= 0))
+                if (PedLocomotionPolicy.IsProtectedWeaponPropScript(scriptName))
                 {
                     return true;
                 }
@@ -884,6 +883,8 @@ namespace GrandCoopV.Client
         // Read-only count of unattached, non-protected world weapon/component props near `center` (for telemetry).
         public static int CountOrphanedWorldWeaponProps(Vector3 center, Func<int, bool> isManagedMissionProp)
         {
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING))
+                return 0;
             HashSet<int> wepModels = GetWeaponModelHashes();
             if (wepModels.Count == 0) return 0;
             int count = 0;
@@ -912,6 +913,17 @@ namespace GrandCoopV.Client
         public static int SweepOrphanedWorldWeaponProps(Vector3 center, Func<int, bool> isManagedMissionProp)
         {
             DateTime now = DateTime.UtcNow;
+            bool csActive = Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE);
+            bool csPlaying = Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+            if (csActive || csPlaying)
+            {
+                _lastCutsceneSeenAt = now;
+                return 0;
+            }
+            double sinceCs = _lastCutsceneSeenAt == DateTime.MinValue ? 999.0 : (now - _lastCutsceneSeenAt).TotalSeconds;
+            if (!PedLocomotionPolicy.ShouldSweepOrphanedWorldWeaponProps(csActive, csPlaying, sinceCs))
+                return 0;
+
             if ((now - _lastOrphanWeaponSweep).TotalMilliseconds < 250.0) return 0;
             _lastOrphanWeaponSweep = now;
 
