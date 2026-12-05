@@ -61,6 +61,15 @@ namespace GrandCoopV.Tests
             Assert.Equal(DirectorScalingMode.Heavy, paleto.ScalingMode);
             Assert.True(PartnerMissionCatalog.TryGetByScriptName("finale_c1", out PartnerMissionSpec thirdWay));
             Assert.Equal(DirectorScalingMode.Heavy, thirdWay.ScalingMode);
+
+            // Lester Assassinations, Rampages, Strangers & Freaks, and Generic fallback
+            Assert.True(PartnerMissionCatalog.TryGetByScriptName("assassin_construction", out PartnerMissionSpec constr));
+            Assert.Equal(PartnerMissionCatalog.VehBuzzard, constr.PreferredWingmanVehicleHash);
+            Assert.True(PartnerMissionCatalog.TryGetByScriptName("assassin_hooker", out _));
+            Assert.True(PartnerMissionCatalog.TryGetByScriptName("rampage1", out _));
+            Assert.True(PartnerMissionCatalog.TryGetByScriptName("epsilon8", out _));
+            Assert.True(PartnerMissionCatalog.TryGetByScriptName("generic_mission", out PartnerMissionSpec genericSpec));
+            Assert.Same(PartnerMissionCatalog.GenericMissionSpec, genericSpec);
         }
 
         [Fact]

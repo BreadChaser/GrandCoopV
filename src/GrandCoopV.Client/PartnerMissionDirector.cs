@@ -345,6 +345,7 @@ namespace GrandCoopV.Client
             {
                 int existingHostiles = CountExistingMissionHostiles(me, partners);
                 bool anyGroundVeh = IsInGroundVehicle(me) || IsInGroundVehicle(primaryPartner);
+                EnemyFaction activeFaction = ResolveEffectiveFaction(_activeSpec);
 
                 // When Host or Partner is driving/chasing in a car, spawn a faction pursuit car to chase Partner
                 if (anyGroundVeh)
@@ -358,7 +359,7 @@ namespace GrandCoopV.Client
                         if (PartnerMissionDirectorPolicy.CanSpawnPursuitVehicle(
                             missionActive, inCutscene || inSwitchOrFade, partnerDist, pedPoolUsed, vehPoolUsed, sincePursuit, _intensity))
                         {
-                            FactionLoadout loadout = PartnerMissionCatalog.GetFactionLoadout(_activeSpec.Faction);
+                            FactionLoadout loadout = PartnerMissionCatalog.GetFactionLoadout(activeFaction);
                             int pedHash = loadout.PedModelHashes[NextRng(loadout.PedModelHashes.Length)];
                             RequestWaveModels(pedHash, loadout.PursuitVehicleHash, PendingWaveKind.PursuitCar, now);
                             return;
@@ -378,12 +379,22 @@ namespace GrandCoopV.Client
                     if (PartnerMissionDirectorPolicy.CanSpawnWave(
                         missionActive, inCutscene || inSwitchOrFade, partnerDist, pedPoolUsed, vehPoolUsed, sinceGround, isAerialWave: false))
                     {
-                        FactionLoadout loadout = PartnerMissionCatalog.GetFactionLoadout(_activeSpec.Faction);
+                        FactionLoadout loadout = PartnerMissionCatalog.GetFactionLoadout(activeFaction);
                         int modelHash = loadout.PedModelHashes[NextRng(loadout.PedModelHashes.Length)];
                         RequestWaveModels(modelHash, 0, PendingWaveKind.Ground, now);
                     }
                 }
             }
+        }
+
+        private static EnemyFaction ResolveEffectiveFaction(PartnerMissionSpec spec)
+        {
+            if (spec == null) return EnemyFaction.Security;
+            if (string.Equals(spec.ScriptName, PartnerMissionCatalog.GenericMissionSpec.ScriptName, StringComparison.OrdinalIgnoreCase))
+            {
+                return Game.Player.WantedLevel > 0 ? EnemyFaction.PoliceSwat : EnemyFaction.Security;
+            }
+            return spec.Faction;
         }
 
         private PartnerMissionSpec DetectActiveStoryMission()
@@ -400,7 +411,7 @@ namespace GrandCoopV.Client
                 }
                 catch (Exception ex) { CoopLog.WarnThrottled("PartnerMissionDirector.DetectActiveStoryMission", ex); }
             }
-            return null;
+            return PartnerMissionCatalog.GenericMissionSpec;
         }
 
         private void TickPrologueHostageRescue(Ped me, DateTime now, Func<int, Ped> getRemotePlayerPed)
