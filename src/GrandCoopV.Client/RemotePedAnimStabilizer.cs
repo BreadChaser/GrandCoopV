@@ -341,35 +341,47 @@ namespace GrandCoopV.Client
             return d.SkipNormalLocomotion;
         }
 
+        private static DateTime _lastDeadNpcSweepAt = DateTime.MinValue;
+
         // Ensures dead synced enemy/ambient NPCs collapse cleanly instead of standing upright and spinning.
         public static void EnsureDeadSyncedNpcsCollapse(Dictionary<int, SyncedPed> peds)
         {
             if (peds == null || peds.Count == 0) return;
-            foreach (KeyValuePair<int, SyncedPed> kv in peds)
-            {
-                SyncedPed sp = kv.Value;
-                if (sp == null || sp.IsLocal) continue;
-                if (RageCoopBridge.SpIsPlayerProp != null && (bool)RageCoopBridge.SpIsPlayerProp.GetValue(sp, null)) continue;
-                Ped p = sp.MainPed;
-                if (p == null || !p.Exists()) continue;
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastDeadNpcSweepAt).TotalMilliseconds < 200.0) return;
+            _lastDeadNpcSweepAt = now;
 
-                int syncHp = ReadIntProp(RageCoopBridge.SpHealthProp, sp, p.IsDead ? 0 : 200);
-                if (syncHp <= 0 && !p.IsDead)
+            try
+            {
+                var snapshot = new List<SyncedPed>(peds.Values);
+                for (int i = 0; i < snapshot.Count; i++)
                 {
-                    p.IsInvincible = false;
-                    Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, true);
-                    p.Kill();
-                }
-                if (p.IsDead && !p.IsInVehicle())
-                {
-                    HoldBypass(sp);
-                    if (!p.IsRagdoll)
+                    SyncedPed sp = snapshot[i];
+                    if (sp == null || sp.IsLocal) continue;
+                    if (RageCoopBridge.SpIsPlayerProp != null &&
+                        Convert.ToBoolean(RageCoopBridge.SpIsPlayerProp.GetValue(sp, null))) continue;
+                    Ped p = sp.MainPed;
+                    if (p == null || !p.Exists()) continue;
+
+                    int syncHp = ReadIntProp(RageCoopBridge.SpHealthProp, sp, p.IsDead ? 0 : 200);
+                    if (syncHp <= 0 && !p.IsDead)
                     {
+                        p.IsInvincible = false;
                         Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, true);
-                        Function.Call(Hash.SET_PED_TO_RAGDOLL, p.Handle, 3000, 3000, 0, false, false, false);
+                        p.Kill();
+                    }
+                    if (p.IsDead && !p.IsInVehicle())
+                    {
+                        HoldBypass(sp);
+                        if (!p.IsRagdoll)
+                        {
+                            Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, true);
+                            Function.Call(Hash.SET_PED_TO_RAGDOLL, p.Handle, 3000, 3000, 0, false, false, false);
+                        }
                     }
                 }
             }
+            catch (Exception ex) { CoopLog.WarnThrottled("RemotePedAnimStabilizer.EnsureDeadSyncedNpcsCollapse", ex); }
         }
 
         // Enforces per-frame COOP_BUDDY group membership and friendly-fire flags so:
