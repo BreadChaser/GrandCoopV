@@ -349,6 +349,7 @@ namespace GrandCoopV.Client
             ped.RelationshipGroup = buddyGroup;
             Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, ped.Handle, false, false);
             Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, ped.Handle, false);
+            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED_BY_PLAYER, ped.Handle, Game.Player.Handle, false);
             ped.BlockPermanentEvents = true;
             ped.AlwaysKeepTask = true;
             ped.IsInvincible = true;

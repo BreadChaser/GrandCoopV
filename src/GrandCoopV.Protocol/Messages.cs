@@ -466,8 +466,8 @@ namespace GrandCoopV.Protocol
             message = default;
             if (!SafeArgs.TryGetString(args, 0, out string block, 128)) return false;
             if (!SafeArgs.TryGetString(args, 1, out string root, 128)) return false;
-            if (!SafeArgs.TryGetString(args, 2, out string line, 128)) return false;
-            SafeArgs.TryGetString(args, 3, out string sub, 512);
+            if (!SafeArgs.TryGetString(args, 2, out string line, 512)) return false;
+            SafeArgs.TryGetString(args, 3, out string sub, 1024);
             bool phone = SafeArgs.TryGetBool(args, 4, out bool p) && p;
             message = new DialogueStartMessage(block, root, line, sub, phone);
             return true;

@@ -193,5 +193,52 @@ namespace GrandCoopV.Tests
         {
             Assert.Empty(DialogueSyncPolicy.ResolveLines("ROOT", "", 0, _ => null, _ => false));
         }
+
+        [Fact]
+        public void CompactSpeakersPayloadPrioritizesActiveSlSpeakersWithin128ByteWireCap()
+        {
+            var speakers = new List<KeyValuePair<int, string>>
+            {
+                new KeyValuePair<int, string>(0, "MICHAEL"),
+                new KeyValuePair<int, string>(1, "FBI5A_SCIENTIST1"),
+                new KeyValuePair<int, string>(2, "FBI5A_SCIENTIST2"),
+                new KeyValuePair<int, string>(3, "DAVE_NORTON"),
+                new KeyValuePair<int, string>(4, "STEVE_HAINES"),
+                new KeyValuePair<int, string>(5, "FBI5A_GUARD_ALPHA"),
+                new KeyValuePair<int, string>(6, "FBI5A_GUARD_BETA"),
+                new KeyValuePair<int, string>(7, "FBI5A_INTERCOM_VOICE"),
+                new KeyValuePair<int, string>(8, "FBI5A_PILOT_ONE"),
+                new KeyValuePair<int, string>(9, "TREVOR")
+            };
+
+            // SL references slots 9 (Trevor) and 0 (Michael) as speakers.
+            string compact = DialogueSyncPolicy.CompactSpeakersPayload(speakers, "901091", 128);
+            Assert.True(compact.Length <= 128, "Speaker payload exceeded 128 chars: " + compact.Length);
+            Assert.Contains("9:TREVOR", compact);
+            Assert.Contains("0:MICHAEL", compact);
+        }
+
+        [Fact]
+        public void CompactLinesPayloadTruncatesCleanlyOnLabelBoundary()
+        {
+            var labels = new List<string>();
+            for (int i = 0; i < 40; i++) labels.Add("fbi5a_chat_line_" + i);
+            string compact = DialogueSyncPolicy.CompactLinesPayload(labels, 100);
+            Assert.True(compact.Length <= 100);
+            Assert.DoesNotContain("||", compact);
+            Assert.False(compact.EndsWith("|"));
+        }
+
+        [Fact]
+        public void DialogueStartMessageAcceptsExpandedSpeakerListUpTo512Chars()
+        {
+            string longSpeakers = "0:MICHAEL|1:SCI1|2:SCI2|3:DAVE|4:STEVE|5:GUARD1|6:GUARD2|7:INTERCOM|8:PILOT1|9:TREVOR|10:FRANKLIN|11:LESTER|12:LAMAR|13:EXTRA_SPEAKER";
+            Assert.True(longSpeakers.Length > 128);
+            bool ok = GrandCoopV.Protocol.DialogueStartMessage.TryDecode(
+                new object[] { "fbi5aAU", "fbi5a_chat", longSpeakers, "fbi5a_chat_1|fbi5a_chat_2" },
+                out GrandCoopV.Protocol.DialogueStartMessage msg);
+            Assert.True(ok);
+            Assert.Equal(longSpeakers, msg.LineName);
+        }
     }
 }

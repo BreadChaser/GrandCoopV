@@ -193,8 +193,9 @@ namespace GrandCoopV.Client
 
         private void SendHostDialogueStart(string textBlock, string rootLabel, bool isPhoneCall)
         {
-            // Gather active speakers (slots 0..15)
-            StringBuilder spkSb = new StringBuilder();
+            // Gather active speakers (slots 0..15) and prioritize speakers referenced by SL so long multi-cast
+            // missions never overflow the 128-char speaker payload cap on live servers.
+            var speakers = new List<KeyValuePair<int, string>>();
             for (int i = 0; i <= 15; i++)
             {
                 int entry = _dialogueBase + 1 + i * 10;
@@ -202,28 +203,30 @@ namespace GrandCoopV.Client
                 {
                     string voice = ReadGlobalString(entry + 1, 24);
                     if (!string.IsNullOrEmpty(voice))
-                    {
-                        if (spkSb.Length > 0) spkSb.Append('|');
-                        spkSb.Append(i).Append(':').Append(voice);
-                    }
+                        speakers.Add(new KeyValuePair<int, string>(i, voice));
                 }
             }
+            string slLabel = rootLabel + "SL";
+            string slData = Function.Call<bool>(Hash.DOES_TEXT_LABEL_EXIST, slLabel)
+                ? Function.Call<string>(Hash.GET_FILENAME_FOR_AUDIO_CONVERSATION, slLabel)
+                : string.Empty;
+            string spkPayload = DialogueSyncPolicy.CompactSpeakersPayload(speakers, slData, 128);
 
             // Gather resolved line labels from Global_21293 (base - 421)
-            StringBuilder lineSb = new StringBuilder();
+            var lineLabels = new List<string>();
             for (int j = 0; j < 40; j++)
             {
                 string lbl = ReadGlobalString(_dialogueBase - 421 + 1 + j * 6, 24);
                 if (string.IsNullOrEmpty(lbl) || lbl == "END") break;
-                if (lineSb.Length > 0) lineSb.Append('|');
-                lineSb.Append(lbl);
+                lineLabels.Add(lbl);
             }
+            string linePayload = DialogueSyncPolicy.CompactLinesPayload(lineLabels, 512);
 
             // The optional 5th argument keeps non-phone dialogue byte-compatible with older clients.
             _lastHostDialogueTag = textBlock + ":" + rootLabel;
-            if (isPhoneCall) API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString(), true);
-            else API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkSb.ToString(), lineSb.ToString());
-            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured " + (isPhoneCall ? "phone call: " : "dialogue: ") + textBlock + " / " + rootLabel + " (" + spkSb + ")");
+            if (isPhoneCall) API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkPayload, linePayload, true);
+            else API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkPayload, linePayload);
+            if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured " + (isPhoneCall ? "phone call: " : "dialogue: ") + textBlock + " / " + rootLabel + " (" + spkPayload + ")");
         }
 
         // ============================================================
