@@ -121,6 +121,7 @@ namespace GrandCoopV.Client
         private void Plan(Ped[] real, int budget, long now)
         {
             var candidates = real.Where(ped => !_clonedPeds.Contains(ped.Handle)).ToArray();
+            if (candidates.Length == 0) candidates = real;
             if (candidates.Length == 0) return;
             Vehicle chosen = null;
             (Ped Ped, int Seat)[] crew = null;

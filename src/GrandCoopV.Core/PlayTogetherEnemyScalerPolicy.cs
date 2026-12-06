@@ -4,8 +4,7 @@ namespace GrandCoopV.Core
 {
     public static class PlayTogetherEnemyScalerPolicy
     {
-        public const int MaxClonedPeds = 8;
-        public const int MaxClonedVehicles = 2;
+        public const double ExtraEnemiesPerPartner = 0.75;
         public const float MinimumPlayerClearance = 12f;
         public const int MaxSafePedPoolUsed = PartnerMissionDirectorPolicy.MaxSafePedPoolUsed;
         public const int MaxSafeVehiclePoolUsed = PartnerMissionDirectorPolicy.MaxSafeVehPoolUsed;
@@ -16,16 +15,18 @@ namespace GrandCoopV.Core
 
         public static int ComputeDesiredCloneCount(int realHostileCount, int connectedPlayerCount)
         {
-            if (realHostileCount < 2 || connectedPlayerCount < 2) return 0;
-            return (Math.Min(realHostileCount, MaxClonedPeds * 2) + 1) / 2;
+            if (realHostileCount < 1 || connectedPlayerCount < 2) return 0;
+            long partners = connectedPlayerCount - 1L;
+            double scaled = Math.Ceiling(realHostileCount * ExtraEnemiesPerPartner * partners);
+            return scaled >= int.MaxValue ? int.MaxValue : (int)scaled;
         }
 
         public static int PedBudget(int desired, int alreadySpawned, int usedPool) =>
-            Math.Max(0, Math.Min(Math.Min(desired, MaxClonedPeds) - Math.Max(0, alreadySpawned),
+            Math.Max(0, Math.Min(Math.Max(0, desired) - Math.Max(0, alreadySpawned),
                 MaxSafePedPoolUsed - Math.Max(0, usedPool)));
 
         public static int VehicleBudget(int mountedGroups, int alreadySpawned, int usedPool) =>
-            Math.Max(0, Math.Min(Math.Min(mountedGroups, MaxClonedVehicles) - Math.Max(0, alreadySpawned),
+            Math.Max(0, Math.Min(Math.Max(0, mountedGroups) - Math.Max(0, alreadySpawned),
                 MaxSafeVehiclePoolUsed - Math.Max(0, usedPool)));
     }
 }
