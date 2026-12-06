@@ -74,7 +74,7 @@ namespace GrandCoopV.Client
             float maxDistSq = NpcAnimCatalog.HostScanRadius * NpcAnimCatalog.HostScanRadius;
 
             var candidates = new List<KeyValuePair<float, SyncedPed>>(24);
-            foreach (SyncedPed sp in new List<SyncedPed>(dp.Values))
+            foreach (SyncedPed sp in RageCoopBridge.SnapshotPeds(dp))
             {
                 if (sp == null || !sp.IsLocal || sp.ID == 0 || IsSyncedPlayer(sp)) continue;
                 Ped p = sp.MainPed;
@@ -174,7 +174,7 @@ namespace GrandCoopV.Client
             Dictionary<int, SyncedPed> dp = ReadPedsDict();
             if (dp == null || dp.Count == 0) return;
 
-            foreach (SyncedPed sp in new List<SyncedPed>(dp.Values))
+            foreach (SyncedPed sp in RageCoopBridge.SnapshotPeds(dp))
             {
                 if (sp == null || sp.IsLocal || sp.ID == 0) continue;
                 Ped p = sp.MainPed;

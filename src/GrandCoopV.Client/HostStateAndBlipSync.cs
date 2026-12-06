@@ -501,7 +501,7 @@ namespace GrandCoopV.Client
                 if (_hostOriginatedVehHandles.Count > 500)
                 {
                     HashSet<int> liveHandles = new HashSet<int>();
-                    foreach (SyncedVehicle svCheck in new List<SyncedVehicle>(dv.Values))
+                    foreach (SyncedVehicle svCheck in RageCoopBridge.SnapshotVehicles(dv))
                     {
                         if (svCheck != null && svCheck.MainVehicle != null && svCheck.MainVehicle.Exists())
                             liveHandles.Add(svCheck.MainVehicle.Handle);
@@ -509,7 +509,7 @@ namespace GrandCoopV.Client
                     _hostOriginatedVehHandles.IntersectWith(liveHandles);
                     _buddyProtectedVehHandles.IntersectWith(liveHandles);
                 }
-                foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                foreach (SyncedVehicle sv in RageCoopBridge.SnapshotVehicles(dv))
                 {
                     if (sv != null && !sv.IsLocal)
                     {
@@ -566,7 +566,7 @@ namespace GrandCoopV.Client
             {
                 Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
                 if (dv == null) return;
-                foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                foreach (SyncedVehicle sv in RageCoopBridge.SnapshotVehicles(dv))
                 {
                     if (sv == null || !sv.IsLocal) continue;
                     if (_hostOriginatedVehIds.Contains(sv.ID) || sv.ID == _buddyMyWingmanSyncId) continue;

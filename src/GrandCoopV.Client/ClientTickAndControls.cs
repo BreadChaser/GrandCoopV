@@ -302,7 +302,7 @@ namespace GrandCoopV.Client
                         Ped bestByPos = null;
                         float bestPosDist = 14f;
 
-                        foreach (SyncedPed sp in new List<SyncedPed>(dp.Values))
+                        foreach (SyncedPed sp in RageCoopBridge.SnapshotPeds(dp))
                         {
                             if (sp == null || sp.IsLocal || sp.MainPed == null || !sp.MainPed.Exists()) continue;
 

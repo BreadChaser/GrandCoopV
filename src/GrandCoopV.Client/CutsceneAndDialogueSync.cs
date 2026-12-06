@@ -295,7 +295,7 @@ namespace GrandCoopV.Client
                         Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
                         if (d != null)
                         {
-                            foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                            foreach (SyncedPed sp in RageCoopBridge.SnapshotPeds(d))
                             {
                                 if (sp != null && !sp.IsLocal && sp.MainPed != null && sp.MainPed.Exists())
                                 {
@@ -314,7 +314,7 @@ namespace GrandCoopV.Client
                         Dictionary<int, SyncedVehicle> dv = _vehsByIdField.GetValue(null) as Dictionary<int, SyncedVehicle>;
                         if (dv != null)
                         {
-                            foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                            foreach (SyncedVehicle sv in RageCoopBridge.SnapshotVehicles(dv))
                             {
                                 if (sv != null && !sv.IsLocal && sv.MainVehicle != null && sv.MainVehicle.Exists())
                                 {
@@ -352,7 +352,7 @@ namespace GrandCoopV.Client
                     Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
                     if (d != null)
                     {
-                        foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                        foreach (SyncedPed sp in RageCoopBridge.SnapshotPeds(d))
                         {
                             if (sp != null && !sp.IsLocal && sp.MainPed != null && sp.MainPed.Exists())
                             {

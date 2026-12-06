@@ -709,11 +709,14 @@ namespace GrandCoopV.Client
                         }
                         if (Function.Call<bool>(Hash.HAS_MODEL_LOADED, mh))
                         {
-                            GTA.Math.Vector3 sp = spawnBase + new GTA.Math.Vector3(i * 1.5f, 0f, -15f);
+                            GTA.Math.Vector3 sp = spawnBase + new GTA.Math.Vector3(i * 1.5f, 0f, -45f);
                             int handle = Function.Call<int>(Hash.CREATE_PED, 26, mh, sp.X, sp.Y, sp.Z, 0f, false, true);
                             if (handle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, handle))
                             {
                                 Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, handle, true, true);
+                                Function.Call(Hash.SET_ENTITY_COLLISION, handle, false, false);
+                                Function.Call(Hash.FREEZE_ENTITY_POSITION, handle, true);
+                                Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, handle, sp.X, sp.Y, sp.Z, false, false, false);
                                 Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, handle, true);
                                 Function.Call(Hash.SET_ENTITY_INVINCIBLE, handle, true);
                                 ApplyComponentsToPedHandle(handle, outfit.Draw, outfit.Tex, outfit.Pal);

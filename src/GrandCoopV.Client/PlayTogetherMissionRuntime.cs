@@ -59,7 +59,8 @@ namespace GrandCoopV.Client
                 {
                     Collect(me, now);
                     _stats.RecordDeath(API.LocalPlayerID);
-                    ResetTracking();
+                    _combat.Clear();
+                    _cloner.Clear();
                 }
                 _completed = false;
                 _resumeAt = now + 1500;
@@ -69,13 +70,7 @@ namespace GrandCoopV.Client
             if (transition && !_suspendedAt.HasValue) _suspendedAt = me.Position;
             if (!transition && _suspendedAt.HasValue)
             {
-                bool checkpointJump = _suspendedAt.Value.DistanceTo(me.Position) > 65f;
                 _suspendedAt = null;
-                if (active && checkpointJump && !waitingForRace && !PassEffects.Any(IsEffectRunning))
-                {
-                    ResetTracking();
-                    _completed = false;
-                }
             }
 
             bool pass = AcceptPassSignal();

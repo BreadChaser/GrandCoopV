@@ -402,7 +402,7 @@ namespace GrandCoopV.Client
                     Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
                     if (d != null)
                     {
-                        foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                        foreach (SyncedPed sp in RageCoopBridge.SnapshotPeds(d))
                         {
                             if (sp == null) continue;
                             if (sp.IsLocal) pLoc++; else pRem++;
@@ -478,7 +478,7 @@ namespace GrandCoopV.Client
                     Dictionary<int, SyncedPed> d = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
                     if (d != null)
                     {
-                        foreach (SyncedPed sp in new List<SyncedPed>(d.Values))
+                        foreach (SyncedPed sp in RageCoopBridge.SnapshotPeds(d))
                         {
                             if (sp != null && sp.IsLocal && sp.MainPed != null && sp.MainPed.Exists())
                             {
