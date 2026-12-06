@@ -310,10 +310,43 @@ namespace GrandCoopV.Client
             _lastAnimEndAt = now.AddSeconds(2.5);
         }
 
+        private static int _briefScenarioPedHandle;
+        private static DateTime _briefScenarioStartedAt = DateTime.MinValue;
+        private static DateTime _briefScenarioEndAt = DateTime.MinValue;
+
         public static void PlayBriefActionScenario(Ped ped, string scenarioName, int durationMs)
         {
             if (ped == null || !ped.Exists() || ped.IsInVehicle() || ped.IsDead) return;
+            DateTime now = DateTime.UtcNow;
+            _briefScenarioPedHandle = ped.Handle;
+            _briefScenarioStartedAt = now;
+            _briefScenarioEndAt = now.AddMilliseconds(Math.Max(800, durationMs));
             Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, ped.Handle, scenarioName, 0, true);
+        }
+
+        public static void TickBriefActionScenario(Ped me, DateTime now)
+        {
+            if (_briefScenarioEndAt == DateTime.MinValue) return;
+            if (me == null || !me.Exists() || me.Handle != _briefScenarioPedHandle || me.IsDead || me.IsInVehicle())
+            {
+                _briefScenarioEndAt = DateTime.MinValue;
+                return;
+            }
+            bool expired = now >= _briefScenarioEndAt;
+            bool allowCancel = (now - _briefScenarioStartedAt).TotalMilliseconds >= 450.0;
+            bool wantsMove = allowCancel && (
+                Math.Abs(Function.Call<float>(Hash.GET_CONTROL_NORMAL, 0, 30)) > 0.25f ||
+                Math.Abs(Function.Call<float>(Hash.GET_CONTROL_NORMAL, 0, 31)) > 0.25f ||
+                Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 21) ||
+                Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 22) ||
+                Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 24) ||
+                Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 25) ||
+                Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 177));
+            if (expired || wantsMove)
+            {
+                _briefScenarioEndAt = DateTime.MinValue;
+                Function.Call(Hash.CLEAR_PED_TASKS, me.Handle);
+            }
         }
 
         private void BuildLscMenus()
