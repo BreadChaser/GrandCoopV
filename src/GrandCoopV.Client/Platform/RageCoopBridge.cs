@@ -476,6 +476,34 @@ namespace GrandCoopV.Client
             catch (Exception ex) { CoopLog.WarnThrottled("RageCoopBridge.LookupSyncedPedId", ex); return 0; }
         }
 
+        public static List<SyncedPed> SnapshotPeds(Dictionary<int, SyncedPed> dp)
+        {
+            if (dp == null || dp.Count == 0) return new List<SyncedPed>(0);
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try { return new List<SyncedPed>(dp.Values); }
+                catch (Exception ex)
+                {
+                    if (attempt == 2) CoopLog.WarnThrottled("RageCoopBridge.SnapshotPeds", ex);
+                }
+            }
+            return new List<SyncedPed>(0);
+        }
+
+        public static List<SyncedVehicle> SnapshotVehicles(Dictionary<int, SyncedVehicle> dv)
+        {
+            if (dv == null || dv.Count == 0) return new List<SyncedVehicle>(0);
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try { return new List<SyncedVehicle>(dv.Values); }
+                catch (Exception ex)
+                {
+                    if (attempt == 2) CoopLog.WarnThrottled("RageCoopBridge.SnapshotVehicles", ex);
+                }
+            }
+            return new List<SyncedVehicle>(0);
+        }
+
         public static void ReadEntityPoolSummary(out int pedTot, out int pedLoc, out int pedRem, out int vehTot, out int vehLoc, out int vehRem)
         {
             pedTot = pedLoc = pedRem = vehTot = vehLoc = vehRem = 0;

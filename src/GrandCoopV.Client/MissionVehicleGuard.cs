@@ -69,7 +69,7 @@ namespace GrandCoopV.Client
                 bool postCutsceneWindow = _hostCutsceneEndedAt != DateTime.MinValue &&
                                           (DateTime.UtcNow - _hostCutsceneEndedAt).TotalSeconds < 6.0;
 
-                foreach (SyncedVehicle sv in new List<SyncedVehicle>(dv.Values))
+                foreach (SyncedVehicle sv in RageCoopBridge.SnapshotVehicles(dv))
                 {
                     if (sv == null || sv.IsLocal) continue;
                     Vehicle rv = sv.MainVehicle;

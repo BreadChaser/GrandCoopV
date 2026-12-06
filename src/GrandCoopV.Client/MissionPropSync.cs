@@ -406,6 +406,20 @@ namespace GrandCoopV.Client
             return best;
         }
 
+        private Prop FindExistingWorldPropAt(int modelHash, Vector3 pos, float radius)
+        {
+            Prop[] nearby = World.GetNearbyProps(pos, radius);
+            if (nearby == null || nearby.Length == 0) return null;
+            for (int i = 0; i < nearby.Length; i++)
+            {
+                Prop p = nearby[i];
+                if (p == null || !p.Exists() || p.Model.Hash != modelHash) continue;
+                if (IsManagedHandle(p.Handle)) continue;
+                return p;
+            }
+            return null;
+        }
+
         private bool IsAlreadyWorldBound(int handle)
         {
             foreach (KeyValuePair<int, Prop> kv in _worldBindings)
@@ -428,6 +442,16 @@ namespace GrandCoopV.Client
 
             var pos = new Vector3(e.X, e.Y, e.Z);
             var rot = new Vector3(e.Rx, e.Ry, e.Rz);
+
+            // Never spawn a duplicate mirror on top of an existing world/interior prop of the same model
+            // (e.g. slaughterhouse machines that Host's mission script marked as mission entities).
+            Prop existingWorldProp = FindExistingWorldPropAt(e.ModelHash, pos, 1.8f);
+            if (existingWorldProp != null)
+            {
+                model.MarkAsNoLongerNeeded();
+                return false;
+            }
+
             Prop prop = World.CreateProp(model, pos, rot, !e.IsStationary, false);
             model.MarkAsNoLongerNeeded();
             if (prop == null) return false;

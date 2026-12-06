@@ -21,6 +21,9 @@ namespace GrandCoopV.Client
             public DateTime LastReceivedAt;
             public DateTime LastOutfitApplyAt;
             public uint LastWeaponHash;
+            public DateTime LastMoveTaskAt;
+            public Vector3 LastMoveTaskTarget;
+            public float LastMoveTaskSpeed;
         }
 
         private readonly CompanionPedState[] _hostLastSent = new CompanionPedState[CompanionProtagonistCore.SlotCount];
@@ -290,7 +293,7 @@ namespace GrandCoopV.Client
                     tryApplyCachedOutfit?.Invoke(p);
                 }
 
-                UpdateMirrorState(m, me, ResolveSyncedVehicleById, h => IsAnyRemotePlayerHandle(h, getRemotePlayerPed));
+                UpdateMirrorState(m, me, now, ResolveSyncedVehicleById, h => IsAnyRemotePlayerHandle(h, getRemotePlayerPed));
             }
 
             if (!inCutscene) _hiddenForCutscene = false;
@@ -366,6 +369,7 @@ namespace GrandCoopV.Client
         private static void UpdateMirrorState(
             MirrorSlot m,
             Ped me,
+            DateTime now,
             Func<int, Vehicle> resolveSyncedVehicleById,
             Func<int, bool> isRemotePlayerHandle)
         {
@@ -417,24 +421,39 @@ namespace GrandCoopV.Client
             }
 
             float dist = p.Position.DistanceTo(targetPos);
-            if (dist > 7.5f)
+            float dz = Math.Abs(p.Position.Z - targetPos.Z);
+            if (dist > 7.5f || dz > 3.0f)
             {
                 p.PositionNoOffset = targetPos;
                 p.Heading = s.Heading;
+                m.LastMoveTaskAt = DateTime.MinValue;
             }
-            else if (dist > 0.25f)
+            else if (dist > 0.35f)
             {
-                Vector3 next = Vector3.Lerp(p.Position, targetPos, 0.35f);
-                p.PositionNoOffset = next;
-                p.Heading = s.Heading;
-                float moveSpeed = (s.Flags & CompanionPedFlags.Sprinting) != 0 ? 3.0f
-                    : (s.Flags & CompanionPedFlags.Running) != 0 ? 2.0f
+                // Let GTA V's locomotion task actually walk/run the ped instead of resetting
+                // PositionNoOffset and re-issuing TASK_GO_STRAIGHT_TO_COORD every tick (which
+                // freezes the ped at frame 0 of its walk cycle and makes them glide).
+                float moveSpeed = (s.Flags & CompanionPedFlags.Sprinting) != 0 || dist > 4.0f ? 3.0f
+                    : (s.Flags & CompanionPedFlags.Running) != 0 || dist > 2.0f ? 2.0f
                     : (s.Flags & CompanionPedFlags.Walking) != 0 ? 1.0f : 1.5f;
-                Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, p.Handle, targetPos.X, targetPos.Y, targetPos.Z, moveSpeed, 500, s.Heading, 0.2f);
+                bool needsRetask = (now - m.LastMoveTaskAt).TotalMilliseconds >= 350.0 ||
+                                   m.LastMoveTaskTarget.DistanceTo(targetPos) > 0.65f ||
+                                   Math.Abs(m.LastMoveTaskSpeed - moveSpeed) > 0.4f;
+                if (needsRetask)
+                {
+                    m.LastMoveTaskAt = now;
+                    m.LastMoveTaskTarget = targetPos;
+                    m.LastMoveTaskSpeed = moveSpeed;
+                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, p.Handle, targetPos.X, targetPos.Y, targetPos.Z, moveSpeed, 1500, s.Heading, 0.25f);
+                }
             }
             else
             {
-                p.Heading = s.Heading;
+                float headingDiff = Math.Abs((((p.Heading - s.Heading) % 360f) + 540f) % 360f - 180f);
+                if (headingDiff > 8f)
+                {
+                    p.Heading = s.Heading;
+                }
             }
         }
 
