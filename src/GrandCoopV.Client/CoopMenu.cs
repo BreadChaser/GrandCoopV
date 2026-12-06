@@ -641,6 +641,7 @@ namespace GrandCoopV.Client
             SafeArgs.TryGetBool(args, 4, out bool inVeh);
             SafeArgs.TryGetInt(args, 5, out int vehSyncId);
             int freeSeatIdx = SafeArgs.TryGetInt(args, 6, out int seat, -2, 16) ? seat : -1;
+            bool fromMissionRespawn = SafeArgs.TryGetBool(args, 7, out bool mr) && mr;
             Vector3 destPos = new Vector3(sx, sy, sz);
             if (destPos.LengthSquared() <= 1f) return;
 
@@ -657,13 +658,14 @@ namespace GrandCoopV.Client
             float dist = me.Position.DistanceTo(destPos);
             float dz = Math.Abs(me.Position.Z - destPos.Z);
             bool partnerInVeh = me.IsInVehicle();
+            RegroupTrigger trigger = fromMissionRespawn ? RegroupTrigger.HostMissionRespawn : RegroupTrigger.HostGotControl;
             if (CoopParticipantPolicy.ShouldAutoRegroupPartner(
-                RegroupTrigger.HostGotControl, dist, dz, partnerInVeh, inVeh, wasInCutscene, _protectedForHostCutscene))
+                trigger, dist, dz, partnerInVeh, inVeh, wasInCutscene, _protectedForHostCutscene))
             {
                 _protectedForHostCutscene = false;
                 SendDiag("BUDDY_CTRL_WARP", string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "d={0:F1}m dz={1:F1}m inVeh={2}", dist, dz, inVeh ? 1 : 0), 0.5);
-                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_got_control");
+                    "d={0:F1}m dz={1:F1}m inVeh={2} respawn={3}", dist, dz, inVeh ? 1 : 0, fromMissionRespawn ? 1 : 0), 0.5);
+                BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, fromMissionRespawn ? "host_mission_respawn" : "host_got_control");
             }
         }
 

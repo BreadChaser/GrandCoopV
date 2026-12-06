@@ -7,7 +7,8 @@ namespace GrandCoopV.Core
     {
         HostCharacterSwitch = 0,
         HostGotControl = 1,
-        CutsceneStop = 2
+        CutsceneStop = 2,
+        HostMissionRespawn = 3
     }
 
     public enum ParticipantActivityMode
@@ -181,6 +182,11 @@ namespace GrandCoopV.Core
                     }
                     if (partnerInVehicle) return distToHost > 220f;
                     return distToHost > 95f || deltaZ > 25f;
+
+                case RegroupTrigger.HostMissionRespawn:
+                    // Host died or reloaded a mission checkpoint: always regroup Partner to the
+                    // checkpoint unless they are already right next to Host (<12m).
+                    return distToHost > 12f || deltaZ > 5f || (hostInVehicle && !partnerInVehicle);
 
                 default:
                     return false;
