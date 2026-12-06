@@ -12,6 +12,9 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
+  <ItemGroup Condition="'$(HOTRELOAD_NOTE)' != '' and '$(DefineConstants)' == 'GRANDCOOP_DEVTOOLS'">
+    <AssemblyMetadata Include="HotReloadSummary" Value="$(HOTRELOAD_NOTE)" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="../GrandCoopV.Protocol/*.cs" Link="Shared/Protocol/%(Filename)%(Extension)" />
     <Compile Include="../GrandCoopV.Core/*.cs" Link="Shared/Core/%(Filename)%(Extension)" />

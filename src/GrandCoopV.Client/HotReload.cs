@@ -184,7 +184,11 @@ namespace GrandCoopV.Client
                     resRef.Scripts.RemoveAll(s => s != null && s.GetType().Assembly == oldAsm);
                 }
 
-                Notification.PostTicker("~g~Grand Coop V:~w~ Hot-reloaded client live (" + CoopVersion.DisplayVersion + ")", false);
+                string summary = ReadHotReloadSummary(newAsm);
+                string ticker = string.IsNullOrWhiteSpace(summary)
+                    ? "~g~Grand Coop V:~w~ Hot-reloaded client live (" + CoopVersion.DisplayVersion + ")"
+                    : "~g~Grand Coop V:~w~ Updated live: " + summary;
+                PostReloadTicker(ticker);
             }
             catch (Exception ex)
             {
@@ -207,6 +211,43 @@ namespace GrandCoopV.Client
                 }
                 Notification.PostTicker("~r~Grand Coop V:~w~ Hot-reload failed: " + ex.Message, false);
             }
+        }
+
+        private static string ReadHotReloadSummary(Assembly asm)
+        {
+            if (asm == null) return string.Empty;
+            try
+            {
+                object[] attrs = asm.GetCustomAttributes(typeof(AssemblyMetadataAttribute), false);
+                for (int i = 0; i < attrs.Length; i++)
+                {
+                    if (attrs[i] is AssemblyMetadataAttribute meta &&
+                        string.Equals(meta.Key, "HotReloadSummary", StringComparison.Ordinal) &&
+                        !string.IsNullOrWhiteSpace(meta.Value))
+                    {
+                        return meta.Value.Trim();
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("HotReload.ReadSummary", ex); }
+            return string.Empty;
+        }
+
+        private static void PostReloadTicker(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            if (text.Length <= 95)
+            {
+                Notification.PostTicker(text, false);
+                return;
+            }
+            GTA.Native.Function.Call(GTA.Native.Hash.BEGIN_TEXT_COMMAND_THEFEED_POST, "CELL_EMAIL_BCON");
+            for (int pos = 0; pos < text.Length; pos += 95)
+            {
+                int len = Math.Min(95, text.Length - pos);
+                GTA.Native.Function.Call(GTA.Native.Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, text.Substring(pos, len));
+            }
+            GTA.Native.Function.Call(GTA.Native.Hash.END_TEXT_COMMAND_THEFEED_POST_TICKER, false, true);
         }
 #else
         public bool IsSuperseded() => false;
