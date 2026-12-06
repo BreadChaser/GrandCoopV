@@ -240,5 +240,17 @@ namespace GrandCoopV.Tests
             Assert.True(ok);
             Assert.Equal(longSpeakers, msg.LineName);
         }
+        [Fact]
+        public void LongConversationThatPausesBrieflyDoesNotLoopFromLineOneOnResume()
+        {
+            var gate = new DialogueCaptureGate();
+            Assert.True(gate.OnOngoing("fbi5aAU|fbi5a_chat", 0));
+            // Still ongoing 30 seconds later, refreshing the cooldown timestamp.
+            Assert.False(gate.OnOngoing("fbi5aAU|fbi5a_chat", 30000));
+            // Brief 3.5s pause triggers STOP, then Host resumes the same root 2s later.
+            Assert.False(gate.OnIdle(30500));
+            Assert.True(gate.OnIdle(30500 + DialogueCaptureGate.StopDebounceMs));
+            Assert.False(gate.OnOngoing("fbi5aAU|fbi5a_chat", 30500 + DialogueCaptureGate.StopDebounceMs + 2000));
+        }
     }
 }

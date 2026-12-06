@@ -99,9 +99,15 @@ namespace GrandCoopV.Client
                     return;
                 }
 
-                if (!ownsPlayback && (_activeReplay != null ||
-                    Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING) ||
-                    Function.Call<bool>(Hash.IS_MOBILE_PHONE_CALL_ONGOING))) return;
+                if (!ownsPlayback)
+                {
+                    if (_activeReplay != null || Function.Call<bool>(Hash.IS_MOBILE_PHONE_CALL_ONGOING)) return;
+                    if (Function.Call<bool>(Hash.IS_SCRIPTED_CONVERSATION_ONGOING))
+                    {
+                        if (elapsed < 1200) return;
+                        Function.Call(Hash.STOP_SCRIPTED_CONVERSATION, false);
+                    }
+                }
 
                 _pending = null;
                 var speakers = DecodeSpeakers(request.Speakers);

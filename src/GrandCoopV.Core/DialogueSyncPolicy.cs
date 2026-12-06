@@ -158,7 +158,11 @@ namespace GrandCoopV.Core
         public bool OnOngoing(string key, long nowMs)
         {
             OnActivity();
-            if (_active && key == _key) return false;
+            if (_active && key == _key)
+            {
+                if (_sentStart) _lastStartMs[key] = nowMs;
+                return false;
+            }
 
             _active = true;
             _key = key;
