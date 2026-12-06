@@ -19,11 +19,11 @@ namespace GrandCoopV.Client
             {
                 if (File.Exists(_path) && new FileInfo(_path).Length <= 32)
                     Preferred = PlayTogetherSessionPolicy.ParsePreference(File.ReadAllText(_path, Encoding.ASCII));
-                else Preferred = MissionParticipationMode.Classic;
+                else Preferred = MissionParticipationMode.PlayTogether;
             }
             catch (Exception ex)
             {
-                Preferred = MissionParticipationMode.Classic;
+                Preferred = MissionParticipationMode.PlayTogether;
                 CoopLog.WarnThrottled("MissionParticipationSettings.Load", ex);
             }
         }

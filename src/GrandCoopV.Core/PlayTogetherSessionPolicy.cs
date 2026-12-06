@@ -14,8 +14,8 @@ namespace GrandCoopV.Core
             switch (value?.Trim())
             {
                 case "off": return MissionParticipationMode.Off;
-                case "play-together": return MissionParticipationMode.PlayTogether;
-                default: return MissionParticipationMode.Classic;
+                case "classic": return MissionParticipationMode.Classic;
+                default: return MissionParticipationMode.PlayTogether;
             }
         }
 

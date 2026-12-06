@@ -7,11 +7,12 @@ namespace GrandCoopV.Tests
     public class PlayTogetherSessionPolicyTests
     {
         [Theory]
-        [InlineData(null, MissionParticipationMode.Classic)]
-        [InlineData("", MissionParticipationMode.Classic)]
-        [InlineData(" Play Together ", MissionParticipationMode.Classic)]
-        [InlineData("off\u0000", MissionParticipationMode.Classic)]
+        [InlineData(null, MissionParticipationMode.PlayTogether)]
+        [InlineData("", MissionParticipationMode.PlayTogether)]
+        [InlineData(" Play Together ", MissionParticipationMode.PlayTogether)]
+        [InlineData("off\u0000", MissionParticipationMode.PlayTogether)]
         [InlineData("off", MissionParticipationMode.Off)]
+        [InlineData("classic", MissionParticipationMode.Classic)]
         [InlineData("play-together\r\n", MissionParticipationMode.PlayTogether)]
         public void PreferencesDefaultAndRoundTrip(string token, MissionParticipationMode mode)
         {
