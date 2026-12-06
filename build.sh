@@ -9,9 +9,13 @@ LEMONUI_DLL="${LEMONUI_DLL:-$ROOT_DIR/refs/LemonUI.SHVDN3.dll}"
 PROPS_VER="$(sed -n 's:.*<GrandCoopVersion>\(.*\)</GrandCoopVersion>.*:\1:p' "$ROOT_DIR/Version.props" | head -n 1)"
 PROPS_SUFFIX="$(sed -n 's:.*<GrandCoopDllSuffix>\(.*\)</GrandCoopDllSuffix>.*:\1:p' "$ROOT_DIR/Version.props" | head -n 1)"
 CLIENT_VER="${CLIENT_VER:-$PROPS_SUFFIX}"
-DEVTOOLS_PROP=""
+DEVTOOLS_ARGS=()
+DOCKER_NOTE_FLAGS=()
 if [ "${GRANDCOOP_DEVTOOLS:-0}" = "1" ]; then
-  DEVTOOLS_PROP="-p:DefineConstants=GRANDCOOP_DEVTOOLS"
+  DEVTOOLS_ARGS+=("-p:DefineConstants=GRANDCOOP_DEVTOOLS")
+  if [ -n "${HOTRELOAD_NOTE:-}" ]; then
+    DOCKER_NOTE_FLAGS+=(-e "HOTRELOAD_NOTE=${HOTRELOAD_NOTE}")
+  fi
 fi
 
 mkdir -p /tmp/grandcoopv-nuget
@@ -30,7 +34,7 @@ if command -v dotnet >/dev/null 2>&1; then
   dotnet build "$ROOT_DIR/src/GrandCoopV.Server/GrandCoopV.Server.csproj" -c Release \
     -p:RageCoopServerRefsDir="$SERVER_REFS_DIR" -p:DebugType=none -p:DebugSymbols=false -o "$OUT_SRV"
 else
-  docker run --rm "${DOCKER_USER_FLAGS[@]}" \
+  docker run --rm "${DOCKER_USER_FLAGS[@]}" "${DOCKER_NOTE_FLAGS[@]}" \
     -v "$ROOT_DIR:/repo" \
     -v "$SERVER_REFS_DIR:/refs:ro" \
     -w /repo/src/GrandCoopV.Server \
@@ -46,15 +50,15 @@ LEMON_DIR="$(dirname "$LEMONUI_DLL")"
 LEMON_FILE="$(basename "$LEMONUI_DLL")"
 if command -v dotnet >/dev/null 2>&1; then
   dotnet build "$ROOT_DIR/src/GrandCoopV.Client/GrandCoopV.Client.csproj" -c Release \
-    -p:GtaVDir="$GTAV_DIR" -p:LemonUiDll="$LEMONUI_DLL" -p:DebugType=none -p:DebugSymbols=false $DEVTOOLS_PROP -o "$OUT_CLI"
+    -p:GtaVDir="$GTAV_DIR" -p:LemonUiDll="$LEMONUI_DLL" -p:DebugType=none -p:DebugSymbols=false "${DEVTOOLS_ARGS[@]}" -o "$OUT_CLI"
 else
-  docker run --rm "${DOCKER_USER_FLAGS[@]}" \
+  docker run --rm "${DOCKER_USER_FLAGS[@]}" "${DOCKER_NOTE_FLAGS[@]}" \
     -v "$ROOT_DIR:/repo" \
     -v "$GTAV_DIR:/gtav:ro" \
     -v "$LEMON_DIR:/lemon:ro" \
     -w /repo/src/GrandCoopV.Client \
     mcr.microsoft.com/dotnet/sdk:6.0 \
-    dotnet build -c Release -p:GtaVDir=/gtav -p:LemonUiDll="/lemon/${LEMON_FILE}" -p:DebugType=none -p:DebugSymbols=false $DEVTOOLS_PROP -o /repo/dist/Resources/Client/GrandCoopV
+    dotnet build -c Release -p:GtaVDir=/gtav -p:LemonUiDll="/lemon/${LEMON_FILE}" -p:DebugType=none -p:DebugSymbols=false "${DEVTOOLS_ARGS[@]}" -o /repo/dist/Resources/Client/GrandCoopV
 fi
 
 # Keep only the canonical client DLL in the streamed folder
