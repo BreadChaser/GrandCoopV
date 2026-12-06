@@ -290,49 +290,53 @@ namespace GrandCoopV.Client
 
             API.QueueAction(() =>
             {
-                API.Events.OnTick -= OnTick;
-                API.Events.OnKeyDown -= OnKeyDown;
-
-                // Restore normal GTA V traffic/ped budgets, police dispatch, Prologue minimap & respawn controller on disconnect
-                if (_menuPool != null) _menuPool.HideAll();
-                Function.Call(Hash.SET_MINIMAP_IN_PROLOGUE, false);
-                Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
-                Function.Call(Hash.SET_STUNT_JUMPS_CAN_TRIGGER, true);
-                Function.Call(Hash.SET_ALLOW_STUNT_JUMP_CAMERA, true);
-                if (!_isHost)
+                try
                 {
-                    _partnerSession.ExitPartnerSession(skipRestore);
-                    Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
-                    Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
-                    Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
-                    Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, false);
-                    Function.Call(Hash.SET_MAX_WANTED_LEVEL, 5);
-                    Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, true);
-                    Function.Call(Hash.SET_CREATE_RANDOM_COPS, true);
-                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, true);
-                    Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
-                }
+                    API.Events.OnTick -= OnTick;
+                    API.Events.OnKeyDown -= OnKeyDown;
 
-                if (_protectedForHostCutscene)
-                {
-                    _protectedForHostCutscene = false;
-                    Ped me = Game.Player.Character;
-                    if (me != null && me.Exists()) me.IsInvincible = false;
-                }
+                    // Restore normal GTA V traffic/ped budgets, police dispatch, Prologue minimap & respawn controller on disconnect
+                    if (_menuPool != null) _menuPool.HideAll();
+                    Function.Call(Hash.SET_MINIMAP_IN_PROLOGUE, false);
+                    Function.Call(Hash.USE_SNOW_FOOT_VFX_WHEN_UNSHELTERED, false);
+                    Function.Call(Hash.SET_STUNT_JUMPS_CAN_TRIGGER, true);
+                    Function.Call(Hash.SET_ALLOW_STUNT_JUMP_CAMERA, true);
+                    if (!_isHost)
+                    {
+                        _partnerSession.ExitPartnerSession(skipRestore);
+                        Function.Call(Hash.SET_PED_POPULATION_BUDGET, 3);
+                        Function.Call(Hash.SET_VEHICLE_POPULATION_BUDGET, 3);
+                        Function.Call(Hash.SET_NUMBER_OF_PARKED_VEHICLES, -1);
+                        Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, false);
+                        Function.Call(Hash.SET_MAX_WANTED_LEVEL, 5);
+                        Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, true);
+                        Function.Call(Hash.SET_CREATE_RANDOM_COPS, true);
+                        Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, true);
+                        Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
+                    }
 
-                if (_buddyPlayingCutscene)
-                {
-                    _buddyPlayingCutscene = false;
+                    if (_protectedForHostCutscene)
+                    {
+                        _protectedForHostCutscene = false;
+                        Ped me = Game.Player.Character;
+                        if (me != null && me.Exists()) me.IsInvincible = false;
+                    }
+
+                    if (_buddyPlayingCutscene)
+                    {
+                        _buddyPlayingCutscene = false;
+                        RestoreHiddenCutsceneEntities();
+                        Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
+                        Function.Call(Hash.REMOVE_CUTSCENE);
+                    }
+
                     RestoreHiddenCutsceneEntities();
-                    Function.Call(Hash.STOP_CUTSCENE_IMMEDIATELY);
-                    Function.Call(Hash.REMOVE_CUTSCENE);
+                    AbortSmoothRegroupAndEnsureFadedIn();
+                    ClearSyncedBlips();
+                    _playTogether?.Stop(PlayTogetherHud.Now);
+                    CleanupSyncStabilizer();
                 }
-
-                RestoreHiddenCutsceneEntities();
-                AbortSmoothRegroupAndEnsureFadedIn();
-                ClearSyncedBlips();
-                _playTogether?.Stop(PlayTogetherHud.Now);
-                CleanupSyncStabilizer();
+                catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.OnStop.Queued", coopEx); }
             });
         }
 

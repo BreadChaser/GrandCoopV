@@ -103,6 +103,7 @@ namespace GrandCoopV.Client
 
         public void ResetAndCleanup()
         {
+            _activities.StopAll();
             HideAllMenus();
             ClearShowroomVehicles();
             RemoveBlipSafe(ref _homeBlip);

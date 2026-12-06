@@ -130,9 +130,6 @@ namespace GrandCoopV.Client
         {
             _running = false;
             CoopSessionBus.RoleChanged -= OnRoleSessionChanged;
-            if (_studioPool != null) _studioPool.HideAll();
-            if (_shopPool != null) _shopPool.HideAll();
-            _personalGarage?.ResetAndCleanup();
             _streamingModelHash = 0;
 
             try
@@ -156,10 +153,18 @@ namespace GrandCoopV.Client
             IsLocalFreemodeActive = false;
             lock (_sharedFreemodeLock) { _sharedFreemodePlayerIds.Clear(); }
 
+            // RAGECOOP invokes OnStop from the network thread on disconnect; marshal all GTA native/menu cleanup onto the script thread.
             API.QueueAction(() =>
             {
-                API.Events.OnTick -= OnTick;
-                API.Events.OnKeyDown -= OnKeyDown;
+                try
+                {
+                    API.Events.OnTick -= OnTick;
+                    API.Events.OnKeyDown -= OnKeyDown;
+                    if (_studioPool != null) _studioPool.HideAll();
+                    if (_shopPool != null) _shopPool.HideAll();
+                    _personalGarage?.ResetAndCleanup();
+                }
+                catch (Exception ex) { CoopLog.WarnThrottled("CharacterStudio.OnStop.Queued", ex); }
             });
         }
 
