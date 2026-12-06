@@ -138,6 +138,14 @@ namespace GrandCoopV.Tests
             Assert.True(CoopParticipantPolicy.ShouldAutoRegroupPartner(
                 RegroupTrigger.CutsceneStop, distToHost: 25f, deltaZ: 0f,
                 partnerInVehicle: false, hostInVehicle: false, wasInCutscene: true, protectedForCutscene: false));
+
+            // Host dying / reloading a mission checkpoint regroups Partner even 45m away (unless already right beside Host)
+            Assert.True(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostMissionRespawn, distToHost: 45f, deltaZ: 1f,
+                partnerInVehicle: false, hostInVehicle: false, wasInCutscene: false, protectedForCutscene: false));
+            Assert.False(CoopParticipantPolicy.ShouldAutoRegroupPartner(
+                RegroupTrigger.HostMissionRespawn, distToHost: 8f, deltaZ: 1f,
+                partnerInVehicle: false, hostInVehicle: false, wasInCutscene: false, protectedForCutscene: false));
         }
 
         [Fact]

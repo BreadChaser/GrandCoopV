@@ -631,6 +631,21 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
+            DateTime nowUtc = DateTime.UtcNow;
+            if (Game.IsMissionActive) _hostLastMissionActiveAt = nowUtc;
+            bool inOrRecentMission = Game.IsMissionActive ||
+                                     (nowUtc - _hostLastMissionActiveAt).TotalSeconds <= 12.0;
+
+            // Latch mission death/fade BEFORE the dead early-return so Host dying in a mission
+            // (even if Game.IsMissionActive briefly drops on the Mission Failed screen) always
+            // triggers a checkpoint regroup once Host respawns and regains control.
+            bool hostDeadOrFaded = inOrRecentMission && !_hostCutsceneActive &&
+                                   (me.IsDead || !Game.Player.IsAlive || Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT));
+            if (hostDeadOrFaded)
+            {
+                _hostWasDeadOrFadedInMission = true;
+            }
+
             if (me.IsDead)
             {
                 _lastHostTrackPos = Vector3.Zero;
@@ -679,7 +694,9 @@ namespace GrandCoopV.Client
                         }
                         else if ((now - _hostControlRegainedAt).TotalMilliseconds >= 260.0)
                         {
+                            bool fromMissionRespawn = _hostControlRegroupIsMissionRespawn;
                             _hostWaitControlAfterCutscene = false;
+                            _hostControlRegroupIsMissionRespawn = false;
                             _hostControlRegainedAt = DateTime.MinValue;
                             Vector3 sendPos;
                             bool inVeh;
@@ -693,10 +710,10 @@ namespace GrandCoopV.Client
                                     float gz;
                                     if (TryFindSafeGroundZ(sendPos, true, out gz)) sendPos.Z = gz + 0.20f;
                                 }
-                                API.SendCustomEvent(EVT_COOP_CMD, "HOST_CONTROL_REGROUP", sendPos.X, sendPos.Y, sendPos.Z, inVeh, vehSyncId, freeSeatIdx);
+                                API.SendCustomEvent(EVT_COOP_CMD, "HOST_CONTROL_REGROUP", sendPos.X, sendPos.Y, sendPos.Z, inVeh, vehSyncId, freeSeatIdx, fromMissionRespawn);
                                 SendDiag("HOST_CTRL_REGROUP", string.Format(CultureInfo.InvariantCulture,
-                                    "pos=({0:F0},{1:F0},{2:F1}) inVeh={3} seat={4}",
-                                    sendPos.X, sendPos.Y, sendPos.Z, inVeh ? 1 : 0, freeSeatIdx), 0.5);
+                                    "pos=({0:F0},{1:F0},{2:F1}) inVeh={3} seat={4} respawn={5}",
+                                    sendPos.X, sendPos.Y, sendPos.Z, inVeh ? 1 : 0, freeSeatIdx, fromMissionRespawn ? 1 : 0), 0.5);
                             }
                         }
                     }
@@ -707,14 +724,8 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // Auto-regroup Partner whenever Host dies or reloads a mission checkpoint (even if <180m away).
-            bool hostDeadOrFaded = Game.IsMissionActive && !_hostCutsceneActive &&
-                                   (me.IsDead || !Game.Player.IsAlive || Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT));
-            if (hostDeadOrFaded)
-            {
-                _hostWasDeadOrFadedInMission = true;
-            }
-            else if (_hostWasDeadOrFadedInMission)
+            // Once Host recovers from a mission death/fade and regains gameplay control, regroup Partner to the checkpoint.
+            if (_hostWasDeadOrFadedInMission)
             {
                 bool ready = !me.IsDead && Game.Player.IsAlive &&
                              Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle) &&
@@ -727,6 +738,7 @@ namespace GrandCoopV.Client
                     _hostWasDeadOrFadedInMission = false;
                     _hostCutsceneEndedAt = DateTime.UtcNow;
                     _hostWaitControlAfterCutscene = true;
+                    _hostControlRegroupIsMissionRespawn = true;
                     _hostControlRegainedAt = DateTime.MinValue;
                 }
             }
