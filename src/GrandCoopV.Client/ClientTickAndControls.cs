@@ -209,6 +209,7 @@ namespace GrandCoopV.Client
             _fxAndParticipant.TickPartner(
                 bMe, now, _currentHostPlayerId, GetHostRemotePed(), _lastSeenHostPos,
                 _meleeSync, blockedByUiOrCut, extInvincible, _playTogether.SuppressRegroup, _lastHostInMission);
+            CoopWorldInteractions.TickBriefActionScenario(bMe, now);
             bool companionCutscene = _buddyPlayingCutscene ||
                                      Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
                                      Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
