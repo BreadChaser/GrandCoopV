@@ -84,6 +84,7 @@ namespace GrandCoopV.Client
         private PlayTogetherController _playTogether;
         private readonly PartnerMissionDirector _missionDirector = new PartnerMissionDirector();
         private readonly SpScriptRestorer _spScriptRestorer = new SpScriptRestorer();
+        private readonly MissionTriggerGuard _missionTriggerGuard = new MissionTriggerGuard();
         private DateTime _partnerRoleEnteredAt = DateTime.MinValue;
         private int _delPedsCount = 0;
         private int _delVehsCount = 0;
@@ -639,6 +640,7 @@ namespace GrandCoopV.Client
         private void ApplyPartnerRoleTransition(bool roleChanged)
         {
             _spScriptRestorer.Cancel();
+            _missionTriggerGuard.Reset();
             if (roleChanged || _partnerRoleEnteredAt == DateTime.MinValue)
                 _partnerRoleEnteredAt = DateTime.UtcNow;
             // Snapshot Partner's original story protagonist, money, and weapons so we restore them cleanly on disconnect
