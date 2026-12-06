@@ -537,7 +537,11 @@ namespace GrandCoopV.Client
                 _pendingCutscenePlainRetry = false;
                 _pendingCutsceneRequestedAt = DateTime.UtcNow;
                 _outfitSync.PreloadCutsceneStandInModels();
-                if (mask != 0) Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
+                if (mask != 0)
+                {
+                    Function.Call(Hash.REMOVE_CUTSCENE);
+                    Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
+                }
                 else Function.Call(Hash.REQUEST_CUTSCENE, cname, 8);
             });
         }
@@ -700,6 +704,30 @@ namespace GrandCoopV.Client
                     {
                         _hostControlRegainedAt = DateTime.MinValue;
                     }
+                }
+            }
+
+            // Auto-regroup Partner whenever Host dies or reloads a mission checkpoint (even if <180m away).
+            bool hostDeadOrFaded = Game.IsMissionActive && !_hostCutsceneActive &&
+                                   (me.IsDead || !Game.Player.IsAlive || Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT));
+            if (hostDeadOrFaded)
+            {
+                _hostWasDeadOrFadedInMission = true;
+            }
+            else if (_hostWasDeadOrFadedInMission)
+            {
+                bool ready = !me.IsDead && Game.Player.IsAlive &&
+                             Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle) &&
+                             !Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) &&
+                             !Function.Call<bool>(Hash.IS_SCREEN_FADING_OUT) &&
+                             !Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) &&
+                             !Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS);
+                if (ready)
+                {
+                    _hostWasDeadOrFadedInMission = false;
+                    _hostCutsceneEndedAt = DateTime.UtcNow;
+                    _hostWaitControlAfterCutscene = true;
+                    _hostControlRegainedAt = DateTime.MinValue;
                 }
             }
 
