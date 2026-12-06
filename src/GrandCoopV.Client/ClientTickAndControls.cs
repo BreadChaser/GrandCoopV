@@ -208,7 +208,7 @@ namespace GrandCoopV.Client
                                  _buddySpawnProtectUntil != DateTime.MinValue;
             _fxAndParticipant.TickPartner(
                 bMe, now, _currentHostPlayerId, GetHostRemotePed(), _lastSeenHostPos,
-                _meleeSync, blockedByUiOrCut, extInvincible, _playTogether.SuppressRegroup);
+                _meleeSync, blockedByUiOrCut, extInvincible, _playTogether.SuppressRegroup, _lastHostInMission);
             bool companionCutscene = _buddyPlayingCutscene ||
                                      Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) ||
                                      Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);

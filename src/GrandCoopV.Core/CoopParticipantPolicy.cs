@@ -74,6 +74,16 @@ namespace GrandCoopV.Core
             return heightAboveGround > 18f;
         }
 
+        public static bool ShouldEnablePartnerMissionScuba(
+            bool hostInMission,
+            bool partnerSwimming,
+            bool partnerSwimmingUnderwater,
+            bool hostSwimmingUnderwater)
+        {
+            if (!hostInMission) return false;
+            return partnerSwimming || partnerSwimmingUnderwater || hostSwimmingUnderwater;
+        }
+
         public static string EncodePayload(ParticipantActivityState state)
         {
             if (state.Mode == ParticipantActivityMode.None)

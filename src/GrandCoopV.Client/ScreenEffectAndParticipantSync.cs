@@ -2,6 +2,7 @@ using System;
 using GTA;
 using GTA.Math;
 using GTA.Native;
+using GTA.UI;
 using GrandCoopV.Core;
 using RageCoop.Client.Scripting;
 
@@ -21,6 +22,7 @@ namespace GrandCoopV.Client
         // Partner screen-effect state
         private ulong _appliedFxMask = 0UL;
         private bool _appliedDrunkShake = false;
+        private bool _partnerScubaActive = false;
         private DateTime _lastFxReceivedAt = DateTime.MinValue;
         private DateTime _lastFxVerifyAt = DateTime.MinValue;
 
@@ -56,6 +58,16 @@ namespace GrandCoopV.Client
 
             StopAllSyncedEffects();
             ExitJoinedActivity(localPed);
+            if (_partnerScubaActive)
+            {
+                _partnerScubaActive = false;
+                if (localPed != null && localPed.Exists())
+                {
+                    Function.Call(Hash.SET_ENABLE_SCUBA, localPed.Handle, false);
+                    Function.Call(Hash.SET_PED_MAX_TIME_UNDERWATER, localPed.Handle, 15.0f);
+                    Function.Call(Hash.SET_PED_DIES_IN_WATER, localPed.Handle, true);
+                }
+            }
 
             if (_skyfallProtected)
             {
@@ -154,7 +166,8 @@ namespace GrandCoopV.Client
             MeleeSwingSync animSync,
             bool blockedByUiOrCutscene,
             bool externalInvincibleActive,
-            bool independentRace = false)
+            bool independentRace = false,
+            bool hostInMission = false)
         {
             if (me == null || !me.Exists()) return;
 
@@ -170,7 +183,37 @@ namespace GrandCoopV.Client
             }
 
             TickPartnerAirborneParticipation(me, now, hostPed, blockedByUiOrCutscene || independentRace, externalInvincibleActive);
+            TickPartnerMissionScuba(me, hostPed, hostInMission && !blockedByUiOrCutscene);
             TickPartnerJoinableActivity(me, now, hostPlayerId, hostPed, lastSeenHostPos, animSync, blockedByUiOrCutscene);
+        }
+
+        private void TickPartnerMissionScuba(Ped me, Ped hostPed, bool allowScuba)
+        {
+            bool hostUnderwater = hostPed != null && hostPed.Exists() &&
+                Function.Call<bool>(Hash.IS_PED_SWIMMING_UNDER_WATER, hostPed.Handle);
+            bool partnerSwim = Function.Call<bool>(Hash.IS_PED_SWIMMING, me.Handle);
+            bool partnerUnderwater = Function.Call<bool>(Hash.IS_PED_SWIMMING_UNDER_WATER, me.Handle);
+            bool wantScuba = CoopParticipantPolicy.ShouldEnablePartnerMissionScuba(
+                allowScuba, partnerSwim, partnerUnderwater, hostUnderwater);
+
+            if (wantScuba)
+            {
+                Function.Call(Hash.SET_ENABLE_SCUBA, me.Handle, true);
+                Function.Call(Hash.SET_PED_MAX_TIME_UNDERWATER, me.Handle, 600.0f);
+                Function.Call(Hash.SET_PED_DIES_IN_WATER, me.Handle, false);
+                if (!_partnerScubaActive)
+                {
+                    _partnerScubaActive = true;
+                    Notification.PostTicker("~b~Co-op Gear:~w~ Scuba gear equipped for underwater mission!", false, false);
+                }
+            }
+            else if (_partnerScubaActive)
+            {
+                _partnerScubaActive = false;
+                Function.Call(Hash.SET_ENABLE_SCUBA, me.Handle, false);
+                Function.Call(Hash.SET_PED_MAX_TIME_UNDERWATER, me.Handle, 15.0f);
+                Function.Call(Hash.SET_PED_DIES_IN_WATER, me.Handle, true);
+            }
         }
 
         private void ApplyPartnerFxMask(ulong nextMask)
