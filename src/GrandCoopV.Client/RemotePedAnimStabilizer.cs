@@ -341,6 +341,37 @@ namespace GrandCoopV.Client
             return d.SkipNormalLocomotion;
         }
 
+        // Ensures dead synced enemy/ambient NPCs collapse cleanly instead of standing upright and spinning.
+        public static void EnsureDeadSyncedNpcsCollapse(Dictionary<int, SyncedPed> peds)
+        {
+            if (peds == null || peds.Count == 0) return;
+            foreach (KeyValuePair<int, SyncedPed> kv in peds)
+            {
+                SyncedPed sp = kv.Value;
+                if (sp == null || sp.IsLocal) continue;
+                if (RageCoopBridge.SpIsPlayerProp != null && (bool)RageCoopBridge.SpIsPlayerProp.GetValue(sp, null)) continue;
+                Ped p = sp.MainPed;
+                if (p == null || !p.Exists()) continue;
+
+                int syncHp = ReadIntProp(RageCoopBridge.SpHealthProp, sp, p.IsDead ? 0 : 200);
+                if (syncHp <= 0 && !p.IsDead)
+                {
+                    p.IsInvincible = false;
+                    Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, true);
+                    p.Kill();
+                }
+                if (p.IsDead && !p.IsInVehicle())
+                {
+                    HoldBypass(sp);
+                    if (!p.IsRagdoll)
+                    {
+                        Function.Call(Hash.SET_PED_CAN_RAGDOLL, p.Handle, true);
+                        Function.Call(Hash.SET_PED_TO_RAGDOLL, p.Handle, 3000, 3000, 0, false, false, false);
+                    }
+                }
+            }
+        }
+
         // Enforces per-frame COOP_BUDDY group membership and friendly-fire flags so:
         // 1) Prologue/story allies never have a 200-500ms window to target a newly spawned SYNCPED partner, and
         // 2) Remote player bullets relayed by RAGECOOP World.ShootBullet(..., owner: p) can actually damage local player.

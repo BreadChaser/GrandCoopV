@@ -168,6 +168,7 @@ namespace GrandCoopV.Client
         private DateTime _buddyRegroupAt = DateTime.MinValue;
         private bool _buddyDowned = false;
         private DateTime _buddyDownedAt = DateTime.MinValue;
+        private bool _hostWasDeadOrFadedInMission = false;
         private DateTime _buddySpawnProtectUntil = DateTime.MinValue;
         private Vector3 _lastSeenHostPos = Vector3.Zero;
         private bool _suppressingLocalWorld = false;

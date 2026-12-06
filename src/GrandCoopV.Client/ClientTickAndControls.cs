@@ -217,6 +217,11 @@ namespace GrandCoopV.Client
                 bMe, GetHostRemotePed(), now, companionCutscene, _buddyGroup,
                 GetRemotePlayerPed, _outfitSync.TryApplyCachedHostOutfitToPed);
             _npcAnims.TickPartner(now);
+            if (_pedsByIdField != null)
+            {
+                var pedsDict = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
+                RemotePedAnimStabilizer.EnsureDeadSyncedNpcsCollapse(pedsDict);
+            }
             if (_playTogether.ClassicEnabled) _missionDirector.TickPartner(_lastHostInMission, now, companionCutscene, _menuOpen);
             _radioHud.DrawBuddyMissionHud(new BuddyHudSnapshot(
                 _coopHudEnabled && !_playTogether.OwnsRaceHud,
