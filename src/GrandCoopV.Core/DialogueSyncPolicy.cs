@@ -53,6 +53,57 @@ namespace GrandCoopV.Core
             }
         }
 
+        // Encodes speaker slots within the wire cap, prioritizing speakers actually referenced by SL data
+        // so long multi-cast missions (e.g. Monkey Business) never overflow the server's speaker string limit.
+        public static string CompactSpeakersPayload(IReadOnlyList<KeyValuePair<int, string>> speakers, string slData, int maxLength = 128)
+        {
+            if (speakers == null || speakers.Count == 0 || maxLength <= 0) return string.Empty;
+            var prioritySlots = new HashSet<int>();
+            if (!string.IsNullOrEmpty(slData))
+            {
+                for (int pos = 0; pos < slData.Length; pos += 3)
+                {
+                    int slot = ReadSlIndex(slData, pos, -1);
+                    if (slot >= 0) prioritySlots.Add(slot);
+                }
+            }
+
+            var sb = new System.Text.StringBuilder();
+            var added = new HashSet<int>();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int i = 0; i < speakers.Count; i++)
+                {
+                    KeyValuePair<int, string> kv = speakers[i];
+                    if (string.IsNullOrWhiteSpace(kv.Value) || added.Contains(kv.Key)) continue;
+                    if (pass == 0 && !prioritySlots.Contains(kv.Key)) continue;
+                    string token = kv.Key.ToString(CultureInfo.InvariantCulture) + ":" + kv.Value.Trim();
+                    int needed = token.Length + (sb.Length > 0 ? 1 : 0);
+                    if (sb.Length + needed > maxLength) continue;
+                    if (sb.Length > 0) sb.Append('|');
+                    sb.Append(token);
+                    added.Add(kv.Key);
+                }
+            }
+            return sb.ToString();
+        }
+
+        public static string CompactLinesPayload(IReadOnlyList<string> labels, int maxLength = 512)
+        {
+            if (labels == null || labels.Count == 0 || maxLength <= 0) return string.Empty;
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < labels.Count; i++)
+            {
+                string lbl = labels[i];
+                if (string.IsNullOrWhiteSpace(lbl)) continue;
+                int needed = lbl.Length + (sb.Length > 0 ? 1 : 0);
+                if (sb.Length + needed > maxLength) break;
+                if (sb.Length > 0) sb.Append('|');
+                sb.Append(lbl);
+            }
+            return sb.ToString();
+        }
+
         private static int ReadSlIndex(string slData, int pos, int fallback)
         {
             if (pos >= slData.Length) return fallback;

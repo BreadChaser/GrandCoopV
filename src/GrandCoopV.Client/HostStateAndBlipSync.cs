@@ -449,10 +449,16 @@ namespace GrandCoopV.Client
                     {
                         if (ProtectedStoryAllyModels.Contains(p.Model.Hash))
                         {
+                            p.RelationshipGroup = _buddyGroup;
                             Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
+                            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, p.Handle, false);
+                            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED_BY_PLAYER, p.Handle, Game.Player.Handle, false);
                         }
-                        Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, p.Handle, true);
-                        Function.Call(Hash.SET_PED_CAN_BE_TARGETTED_BY_PLAYER, p.Handle, Game.Player.Handle, true);
+                        else
+                        {
+                            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, p.Handle, true);
+                            Function.Call(Hash.SET_PED_CAN_BE_TARGETTED_BY_PLAYER, p.Handle, Game.Player.Handle, true);
+                        }
                     }
                     continue;
                 }
@@ -727,6 +733,12 @@ namespace GrandCoopV.Client
                             if (ent != 0 && ent != myHandle && ent != myVehHandle &&
                                 Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, ent))
                             {
+                                int effectiveColor = color;
+                                if (effectiveColor == 1 && Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent) &&
+                                    ProtectedStoryAllyModels.Contains(Function.Call<int>(Hash.GET_ENTITY_MODEL, ent)))
+                                {
+                                    effectiveColor = 3;
+                                }
                                 Vector3 coords = Function.Call<Vector3>(Hash.GET_BLIP_COORDS, blipHandle);
                                 if (coords.Length() > 1f && coords.DistanceTo(me.Position) < 600f)
                                 {
@@ -735,7 +747,7 @@ namespace GrandCoopV.Client
                                     float rz = (float)Math.Round(coords.Z / 2f) * 2f;
 
                                     if (blipCount > 0) blipsSb.Append(';');
-                                    blipsSb.AppendFormat(CultureInfo.InvariantCulture, "{0:F0},{1:F0},{2:F0},{3},{4}", rx, ry, rz, color, spriteId);
+                                    blipsSb.AppendFormat(CultureInfo.InvariantCulture, "{0:F0},{1:F0},{2:F0},{3},{4}", rx, ry, rz, effectiveColor, spriteId);
                                     blipCount++;
                                     extraCount++;
 
@@ -743,7 +755,7 @@ namespace GrandCoopV.Client
                                     {
                                         hasObj = true;
                                         objPos = coords;
-                                        primaryBlipColor = color;
+                                        primaryBlipColor = effectiveColor;
                                         primaryBlipSprite = spriteId;
                                     }
                                 }

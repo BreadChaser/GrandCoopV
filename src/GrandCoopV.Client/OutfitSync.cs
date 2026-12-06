@@ -336,9 +336,9 @@ namespace GrandCoopV.Client
                         for (int i = 0; i < near.Length && sentCount < 12; i++)
                         {
                             Ped np = near[i];
-                            if (np == null || !np.Exists()) continue;
+                            if (np == null || !np.Exists() || np.Handle == me.Handle || np.IsPlayer) continue;
                             int mh = np.Model.Hash;
-                            if (mh == 0 || !_isStoryProtagonistModel(mh) || !sentModels.Add(mh)) continue;
+                            if (mh == 0 || !sentModels.Add(mh)) continue;
                             string slotKey = "MODEL_" + mh.ToString("X", CultureInfo.InvariantCulture);
                             CapturePedHandleOutfitStrings(np.Handle, out string cStr, out string pStr);
                             string sig = mh + "|" + cStr + "|" + pStr;
@@ -555,7 +555,8 @@ namespace GrandCoopV.Client
                 if (ent == 0) ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, kv.Key, 0);
                 if (ent != 0 && !appliedHandles.Contains(ent) &&
                     Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ent) &&
-                    Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent))
+                    Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent) &&
+                    Function.Call<int>(Hash.GET_ENTITY_MODEL, ent) == o.ModelHash)
                 {
                     appliedHandles.Add(ent);
                     ApplyComponentsToPedHandle(ent, o.Draw, o.Tex, o.Pal);
@@ -575,7 +576,8 @@ namespace GrandCoopV.Client
                     if (ent == 0) ent = Function.Call<int>(Hash.GET_ENTITY_INDEX_OF_CUTSCENE_ENTITY, aliases[a], 0);
                     if (ent != 0 && !appliedHandles.Contains(ent) &&
                         Function.Call<bool>(Hash.DOES_ENTITY_EXIST, ent) &&
-                        Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent))
+                        Function.Call<bool>(Hash.IS_ENTITY_A_PED, ent) &&
+                        Function.Call<int>(Hash.GET_ENTITY_MODEL, ent) == o.ModelHash)
                     {
                         appliedHandles.Add(ent);
                         ApplyComponentsToPedHandle(ent, o.Draw, o.Tex, o.Pal);
@@ -585,11 +587,12 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // Apply synced outfits by model hash onto all nearby cutscene actors (covers non-protagonist NPCs too!).
+            // Apply synced outfits by exact model hash onto all nearby cutscene actors (covers Dave, Steve, Lester, Amanda, etc.!).
             try
             {
                 Ped me = Game.Player.Character;
-                if (me != null && me.Exists() && _hostOutfitsByModel.Count > 0)
+                bool inCutscene = _isBuddyPlayingCutscene() || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+                if (inCutscene && me != null && me.Exists() && _hostOutfitsByModel.Count > 0)
                 {
                     Ped[] near = World.GetNearbyPeds(me.Position, 35f);
                     if (near != null)
@@ -597,10 +600,9 @@ namespace GrandCoopV.Client
                         for (int i = 0; i < near.Length; i++)
                         {
                             Ped np = near[i];
-                            if (np == null || !np.Exists() || np.Handle == me.Handle || appliedHandles.Contains(np.Handle)) continue;
+                            if (np == null || !np.Exists() || np.Handle == me.Handle || np.IsPlayer || appliedHandles.Contains(np.Handle)) continue;
                             int mh = np.Model.Hash;
-                            if (!_isStoryProtagonistModel(mh)) continue;
-                            if (_hostOutfitsByModel.TryGetValue(mh, out PedOutfit o) && o != null)
+                            if (_hostOutfitsByModel.TryGetValue(mh, out PedOutfit o) && o != null && o.ModelHash == mh)
                             {
                                 appliedHandles.Add(np.Handle);
                                 ApplyComponentsToPedHandle(np.Handle, o.Draw, o.Tex, o.Pal);
