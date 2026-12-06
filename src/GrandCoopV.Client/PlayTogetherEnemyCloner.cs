@@ -84,8 +84,9 @@ namespace GrandCoopV.Client
                 Retask(team);
             }
 
+            int aliveClones = _clones.Count(clone => Exists(clone.Ped) && !clone.Ped.IsDead);
             int desired = PlayTogetherEnemyScalerPolicy.ComputeDesiredCloneCount(real.Length, connected);
-            int budget = PlayTogetherEnemyScalerPolicy.PedBudget(desired, _clonedPeds.Count, usedPedPool);
+            int budget = PlayTogetherEnemyScalerPolicy.PedBudget(desired, aliveClones, usedPedPool);
             if (!activeCombat || budget == 0)
             {
                 ReleasePlan();
@@ -209,15 +210,27 @@ namespace GrandCoopV.Client
         {
             for (int i = 0; i < 6; i++)
             {
-                float side = (i % 2 == 0 ? 1f : -1f) * (5f + i * 2f);
-                Vector3 p = source.Position - source.ForwardVector * (7f + i * 3f) + source.RightVector * side;
-                if (!PlayTogetherVehiclePlacement.TrySurface(ref p, source.Position.Z, WingmanMedium.Road, false)) continue;
+                float side = (i % 2 == 0 ? 1f : -1f) * (3.5f + i * 1.5f);
+                Vector3 p = source.Position - source.ForwardVector * (3.5f + i * 2f) + source.RightVector * side;
+                if (!PlayTogetherVehiclePlacement.TrySurface(ref p, source.Position.Z, WingmanMedium.Road, false))
+                    p.Z = source.Position.Z;
                 var safe = new OutputArgument();
-                if (!Function.Call<bool>(Hash.GET_SAFE_COORD_FOR_PED, p.X, p.Y, p.Z, true, safe, 16)) continue;
-                position = safe.GetResult<Vector3>();
-                if (position.DistanceTo(p) <= 3f && ClearOfPlayers(position, team) &&
-                    World.GetNearbyVehicles(position, 2.5f).Length == 0 && World.GetNearbyPeds(position, 1.8f).Length == 0)
+                if (Function.Call<bool>(Hash.GET_SAFE_COORD_FOR_PED, p.X, p.Y, p.Z, false, safe, 0))
+                {
+                    Vector3 candidate = safe.GetResult<Vector3>();
+                    if (candidate.DistanceTo(p) <= 4f && ClearOfPlayers(candidate, team) &&
+                        World.GetNearbyVehicles(candidate, 2.2f).Length == 0 && World.GetNearbyPeds(candidate, 1.5f).Length == 0)
+                    {
+                        position = candidate;
+                        return true;
+                    }
+                }
+                if (ClearOfPlayers(p, team) &&
+                    World.GetNearbyVehicles(p, 2.2f).Length == 0 && World.GetNearbyPeds(p, 1.5f).Length == 0)
+                {
+                    position = p;
                     return true;
+                }
             }
             position = Vector3.Zero;
             return false;
