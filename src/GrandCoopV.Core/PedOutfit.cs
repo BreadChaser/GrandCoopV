@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace GrandCoopV.Core
@@ -47,6 +48,31 @@ namespace GrandCoopV.Core
         public static bool ComponentChanged(int drawable, int texture, int palette,
             int desiredDrawable, int desiredTexture, int desiredPalette) =>
             drawable != desiredDrawable || texture != desiredTexture || palette != desiredPalette;
+
+        /// <summary>
+        /// Returns non-zero ped model hashes that appear exactly once in a cutscene scene.
+        /// Models shared by 2+ nearby peds (e.g. generic joggers, guards, or crowd NPCs) must not
+        /// be synced or overwritten by model hash, or distinct NPCs become identical clones.
+        /// </summary>
+        public static HashSet<int> FindUniqueModelHashes(IReadOnlyList<int> modelHashes)
+        {
+            var unique = new HashSet<int>();
+            var duplicates = new HashSet<int>();
+            if (modelHashes == null) return unique;
+
+            for (int i = 0; i < modelHashes.Count; i++)
+            {
+                int mh = modelHashes[i];
+                if (mh == 0 || duplicates.Contains(mh)) continue;
+                if (!unique.Add(mh))
+                {
+                    unique.Remove(mh);
+                    duplicates.Add(mh);
+                }
+            }
+
+            return unique;
+        }
 
         private static bool TryParseInteger(string value, out int number)
         {
