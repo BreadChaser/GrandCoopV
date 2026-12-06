@@ -63,7 +63,8 @@ namespace GrandCoopV.Client
 
         public bool ClassicEnabled => PlayTogetherSessionPolicy.ShouldRunClassic(_session.Epoch != 0,
             _legacy, _host, _mode, _settings.Preferred);
-        public bool AutoWingmanEnabled => _mode == MissionParticipationMode.PlayTogether && !_race.ActiveRace;
+        // Partners trigger wingman rides manually via F8 (or on respawn/regroup) instead of unasked auto-spawns.
+        public bool AutoWingmanEnabled => false;
         public (Vehicle Host, Vehicle Rival) AuthoredRaceRides => _race.AuthoredRides;
         public bool SuppressRegroup => !_host && _race.Independent;
         public bool OwnsRaceHud => _race.OwnsRaceHud;
