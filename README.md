@@ -95,7 +95,7 @@ All screenshots were taken in-game.
 ## Install
 
 > [!NOTE]
-> **Latest release:** **`v1.0.6-beta`** (Protocol `56`). Grab the ready-to-extract zip from
+> **Latest release:** **`v1.0.7-beta`** (Protocol `56`). Grab the ready-to-extract zip from
 > [**Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest) or run the one-step
 > setup script in [`tools/`](tools/).
 
@@ -147,7 +147,7 @@ official GitHub releases directly — no third-party binaries bundled.
    [**GrandCoopV Releases**](https://github.com/BreadChaser/GrandCoopV/releases/latest).
 2. Extract `Resources/` directly into your RAGECOOP-V server folder so you have:
    - `Resources/Server/GrandCoopV/GrandCoopV.dll` (plus `GrandCoopV.Core.dll` and `GrandCoopV.Protocol.dll`)
-   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_6.dll`
+   - `Resources/Client/GrandCoopV/GrandCoopV_Client_v1_0_7.dll`
 3. Copy [`server-template/Settings.xml`](server-template/Settings.xml) into your
    server folder (or verify `<AnnounceSelf>false</AnnounceSelf>`,
    `<KickGodMode>false</KickGodMode>`, and `<KickSpamming>false</KickSpamming>`
@@ -179,7 +179,7 @@ connect, and the server sends Grand Coop V automatically.
 | `PreferLocalhostHost` | `true` | Prefer a client connecting from `127.0.0.1` when choosing the initial Host. |
 | `AutoAssignFirstHost` | `true` | Assign the first player who joins as Host, and promote the next player if the Host leaves. |
 | `AllowLiveHostSwap` | `true` | Allow players to claim or pass the Host role live from the `F7` menu. |
-| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_6.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
+| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_7.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
 | `ClientDllName` | `""` | Explicit client DLL filename for hot-reload. Leave empty to use the canonical versioned client DLL. |
 | `EnableDebugSnapshots` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): store bounded side-by-side sync diagnostics under `Resources/Server/data/GrandCoopV/debug-snapshots/` (max 40 files). |
 | `DebugTelemetry` | `false` | Print verbose `[TELEM:*]` sync logs to the server console for troubleshooting. |
@@ -287,7 +287,7 @@ LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
 ./build.sh
 ```
 
-The packaged resource lands in `dist/GrandCoopV-v1_0_6.zip` (versioned from
+The packaged resource lands in `dist/GrandCoopV-v1_0_7.zip` (versioned from
 `Version.props`). On Windows, you can also open
 `src/GrandCoopV.Server/GrandCoopV.Server.csproj`,
 `src/GrandCoopV.Client/GrandCoopV.Client.csproj`, and
