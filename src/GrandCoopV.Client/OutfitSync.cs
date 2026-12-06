@@ -322,7 +322,8 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // Universal cutscene actor outfit scan: stream outfits of ALL nearby cutscene peds (Amanda, Jimmy, Fabien, Lester, Lamar, etc.) by model hash!
+            // Universal cutscene actor outfit scan: stream outfits of nearby cutscene peds whose model is unique in the scene.
+            // Skip models shared by 2+ nearby peds (e.g. Denise's two joggers, guards, crowd) so we never clone one NPC's look onto another.
             try
             {
                 Ped me = Game.Player.Character;
@@ -331,14 +332,25 @@ namespace GrandCoopV.Client
                     Ped[] near = World.GetNearbyPeds(me.Position, 35f);
                     if (near != null && near.Length > 0)
                     {
-                        var sentModels = new HashSet<int>();
-                        int sentCount = 0;
-                        for (int i = 0; i < near.Length && sentCount < 12; i++)
+                        var candidatePeds = new List<Ped>(near.Length);
+                        var candidateModels = new List<int>(near.Length);
+                        for (int i = 0; i < near.Length; i++)
                         {
                             Ped np = near[i];
                             if (np == null || !np.Exists() || np.Handle == me.Handle || np.IsPlayer) continue;
                             int mh = np.Model.Hash;
-                            if (mh == 0 || !sentModels.Add(mh)) continue;
+                            if (mh == 0) continue;
+                            candidatePeds.Add(np);
+                            candidateModels.Add(mh);
+                        }
+
+                        HashSet<int> uniqueModels = PedOutfit.FindUniqueModelHashes(candidateModels);
+                        int sentCount = 0;
+                        for (int i = 0; i < candidatePeds.Count && sentCount < 12; i++)
+                        {
+                            int mh = candidateModels[i];
+                            if (!uniqueModels.Contains(mh)) continue;
+                            Ped np = candidatePeds[i];
                             string slotKey = "MODEL_" + mh.ToString("X", CultureInfo.InvariantCulture);
                             CapturePedHandleOutfitStrings(np.Handle, out string cStr, out string pStr);
                             string sig = mh + "|" + cStr + "|" + pStr;
@@ -587,7 +599,8 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // Apply synced outfits by exact model hash onto all nearby cutscene actors (covers Dave, Steve, Lester, Amanda, etc.!).
+            // Apply synced outfits by exact model hash onto nearby cutscene actors whose model is unique in the scene
+            // (covers Dave, Steve, Lester, Amanda, etc. without cloning multi-instance models like joggers or guards).
             try
             {
                 Ped me = Game.Player.Character;
@@ -595,13 +608,26 @@ namespace GrandCoopV.Client
                 if (inCutscene && me != null && me.Exists() && _hostOutfitsByModel.Count > 0)
                 {
                     Ped[] near = World.GetNearbyPeds(me.Position, 35f);
-                    if (near != null)
+                    if (near != null && near.Length > 0)
                     {
+                        var candidatePeds = new List<Ped>(near.Length);
+                        var candidateModels = new List<int>(near.Length);
                         for (int i = 0; i < near.Length; i++)
                         {
                             Ped np = near[i];
-                            if (np == null || !np.Exists() || np.Handle == me.Handle || np.IsPlayer || appliedHandles.Contains(np.Handle)) continue;
+                            if (np == null || !np.Exists() || np.Handle == me.Handle || np.IsPlayer) continue;
                             int mh = np.Model.Hash;
+                            if (mh == 0) continue;
+                            candidatePeds.Add(np);
+                            candidateModels.Add(mh);
+                        }
+
+                        HashSet<int> uniqueModels = PedOutfit.FindUniqueModelHashes(candidateModels);
+                        for (int i = 0; i < candidatePeds.Count; i++)
+                        {
+                            Ped np = candidatePeds[i];
+                            int mh = candidateModels[i];
+                            if (appliedHandles.Contains(np.Handle) || !uniqueModels.Contains(mh)) continue;
                             if (_hostOutfitsByModel.TryGetValue(mh, out PedOutfit o) && o != null && o.ModelHash == mh)
                             {
                                 appliedHandles.Add(np.Handle);

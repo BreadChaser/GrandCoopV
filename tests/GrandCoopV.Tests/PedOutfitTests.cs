@@ -71,5 +71,18 @@ namespace GrandCoopV.Tests
         {
             Assert.Equal(expected, PedOutfit.ComponentChanged(256, 2, 3, drawable, texture, palette));
         }
+
+        [Fact]
+        public void FindUniqueModelHashesExcludesDuplicateAndZeroModels()
+        {
+            // Two joggers sharing model 0x2222 must be excluded so outfit sync does not clone them.
+            var unique = PedOutfit.FindUniqueModelHashes(new[] { 0, 0x1111, 0x2222, 0x3333, 0x2222, 0x4444, 0x2222 });
+            Assert.Contains(0x1111, unique);
+            Assert.Contains(0x3333, unique);
+            Assert.Contains(0x4444, unique);
+            Assert.DoesNotContain(0, unique);
+            Assert.DoesNotContain(0x2222, unique);
+            Assert.Equal(3, unique.Count);
+        }
     }
 }
