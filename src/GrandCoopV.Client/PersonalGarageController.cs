@@ -55,6 +55,7 @@ namespace GrandCoopV.Client
         private NativeMenu _apartmentMenu;
         private NativeMenu _garageIntMenu;
         private int _doorMenuPropertyId = 0;
+        private readonly ApartmentActivities _activities = new ApartmentActivities();
 
         public PersonalGarageController(
             Func<bool> isRunning,
@@ -148,6 +149,7 @@ namespace GrandCoopV.Client
             bool inCutscene = Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
             if (me == null || !me.Exists() || me.IsDead || !Game.Player.IsAlive || inCutscene)
             {
+                _activities.StopAll();
                 if (_location != PropertyLocationMode.Outside && (me == null || !me.Exists() || me.IsDead))
                 {
                     ClearShowroomVehicles();
@@ -156,6 +158,7 @@ namespace GrandCoopV.Client
                 }
                 return;
             }
+            _activities.TickActiveEffects();
 
             if (_interiorShieldUntil != DateTime.MinValue && now >= _interiorShieldUntil)
             {
@@ -235,8 +238,10 @@ namespace GrandCoopV.Client
 
         private void TickInsideApartment(Ped me, bool otherMenuOpen)
         {
-            if (otherMenuOpen || AreAnyMenusVisible || API.IsChatFocused) return;
-            ShowHelp("Press ~INPUT_CONTEXT~ for Apartment options (Wardrobe, Rest, Drinks, Garage, Exit)");
+            if (API.IsChatFocused) return;
+            if (_activities.TickProximityOrTv(me, otherMenuOpen || AreAnyMenusVisible, WasInteractPressed, ShowHelp)) return;
+            if (otherMenuOpen || AreAnyMenusVisible) return;
+            ShowHelp("Press ~INPUT_CONTEXT~ for Apartment options (Wardrobe, Rest, Bong, TV, Garage, Exit)");
             if (WasInteractPressed())
             {
                 EnsureMenusInitialized();
@@ -531,7 +536,23 @@ namespace GrandCoopV.Client
             };
             _apartmentMenu.Add(rest);
 
-            NativeItem drink = new NativeItem("Grab a Drink / Hit Bong", "Kick back in your apartment (+50 HP).");
+            NativeItem bong = new NativeItem("Hit the Bong", "Smoke from your apartment bong (+50 HP & high FX).");
+            bong.Activated += (s, a) =>
+            {
+                HideAllMenus();
+                _activities.SmokeBong(Game.Player.Character);
+            };
+            _apartmentMenu.Add(bong);
+
+            NativeItem tv = new NativeItem("Watch TV", "Tune into CNT or Weazel News on your apartment TV.");
+            tv.Activated += (s, a) =>
+            {
+                HideAllMenus();
+                _activities.StartWatchingTv();
+            };
+            _apartmentMenu.Add(tv);
+
+            NativeItem drink = new NativeItem("Grab a Drink", "Kick back with a drink in your apartment (+50 HP).");
             drink.Activated += (s, a) =>
             {
                 Ped me = Game.Player.Character;
@@ -626,6 +647,7 @@ namespace GrandCoopV.Client
 
         private void EnterGarageInterior(ApartmentPropertyDef prop)
         {
+            _activities.StopAll();
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
             ClearShowroomVehicles();
@@ -639,6 +661,7 @@ namespace GrandCoopV.Client
 
         private void ExitPropertyToStreet()
         {
+            _activities.StopAll();
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
             ApartmentPropertyDef prop = ApartmentCatalog.GetById(_enteredPropertyId);
