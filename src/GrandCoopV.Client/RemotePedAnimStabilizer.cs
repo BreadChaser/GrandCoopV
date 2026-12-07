@@ -882,7 +882,7 @@ namespace GrandCoopV.Client
             return true;
         }
 
-        private static HashSet<int> CollectHeldWeaponHandles(Vector3 center)
+        internal static HashSet<int> CollectHeldWeaponHandles(Vector3 center)
         {
             var heldHandles = new HashSet<int>();
             Ped me = Game.Player.Character;
