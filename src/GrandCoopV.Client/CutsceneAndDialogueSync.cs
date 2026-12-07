@@ -224,6 +224,10 @@ namespace GrandCoopV.Client
 
             // The optional 5th argument keeps non-phone dialogue byte-compatible with older clients.
             _lastHostDialogueTag = textBlock + ":" + rootLabel;
+            if (string.Equals(textBlock, "LOCAUD", StringComparison.OrdinalIgnoreCase))
+            {
+                _hostDispatchLimitBoostUntilUtc = DateTime.UtcNow.AddSeconds(35);
+            }
             if (isPhoneCall) API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkPayload, linePayload, true);
             else API.SendCustomEvent(EVT_DIALOGUE_START, textBlock, rootLabel, spkPayload, linePayload);
             if (API.Logger != null) API.Logger.Info("[StoryCoopSync] Captured " + (isPhoneCall ? "phone call: " : "dialogue: ") + textBlock + " / " + rootLabel + " (" + spkPayload + ")");

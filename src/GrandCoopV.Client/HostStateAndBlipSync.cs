@@ -625,6 +625,7 @@ namespace GrandCoopV.Client
             EnableAllDispatchServices(true);
 
             int wanted = Game.Player.WantedLevel;
+            TickHostDynamicVehicleSoftLimit(wanted, DateTime.UtcNow);
             int money = Game.Player.Money;
             int armor = me.Armor;
             int weaponHash = (int)me.Weapons.Current.Hash;

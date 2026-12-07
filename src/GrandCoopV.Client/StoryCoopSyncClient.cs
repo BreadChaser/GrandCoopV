@@ -139,6 +139,8 @@ namespace GrandCoopV.Client
         private readonly PartnerDialogueReplay _partnerDialogue = new PartnerDialogueReplay();
         private readonly PartnerBanterSync _partnerBanter = new PartnerBanterSync();
         private string _lastHostDialogueTag = "";
+        private DateTime _hostDispatchLimitBoostUntilUtc = DateTime.MinValue;
+        private int _lastAppliedHostVehLimit = -1;
 
         // Buddy pending native cutscene replay & auto-regroup / auto-respawn
         private string _pendingCutscene = "";
@@ -347,6 +349,16 @@ namespace GrandCoopV.Client
         private string BoostRageCoopEntityLimits(int pedLimit, int vehLimit, bool forceSet = false)
         {
             return RageCoopBridge.BoostEntityLimits(pedLimit, vehLimit, forceSet);
+        }
+
+        private void TickHostDynamicVehicleSoftLimit(int wanted, DateTime now)
+        {
+            // Keep Host near 50 vehicles during normal cruising so Partner's ~60-vehicle synced pool never overflows
+            // and cars do not pop in late, while temporarily bursting to 72 for 911 dispatch calls & police chases.
+            int desired = (wanted > 0 || now < _hostDispatchLimitBoostUntilUtc) ? 72 : 50;
+            if (desired == _lastAppliedHostVehLimit) return;
+            _lastAppliedHostVehLimit = desired;
+            BoostRageCoopEntityLimits(100, desired, true);
         }
 
         private void InitEntityPoolReflection()
@@ -659,7 +671,8 @@ namespace GrandCoopV.Client
             _lastHostTrackPos = Vector3.Zero;
             _pendingHostSwitchRegroup = false;
 
-            string limRes = BoostRageCoopEntityLimits(160, 120, true);
+            _lastAppliedHostVehLimit = 50;
+            string limRes = BoostRageCoopEntityLimits(100, 50, true);
             DiscoverDialogueGlobals();
             RefreshMenuState();
             SendTelemetry((roleChanged ? "SWAP_TO_HOST" : "INIT_HOST") + " dlgBase=" + _dialogueBase + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
