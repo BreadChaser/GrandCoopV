@@ -14,17 +14,18 @@ namespace GrandCoopV.Client
         private const float AutoMaxDist = 14.0f;
         private const float ManualMaxDist = 16.0f;
         private const float OnFootTalkDist = 10.0f;
-        private const double ManualCooldownSec = 4.5;
+        private const double ManualCooldownSec = 4.0;
         private const double CrashCooldownSec = 14.0;
-        private const double CarRideJoinDelaySec = 2.5;
-        private const double CarRideJoinCooldownSec = 24.0;
-        private const double MissionQuietGraceSec = 12.0;
-        private const double MinTurnDelaySec = 0.9;
-        private const double MaxTurnDelaySec = 2.8;
-        private const double PostSpeechPauseSec = 0.35;
+        private const double CarRideJoinDelaySec = 2.0;
+        private const double CarRideJoinCooldownSec = 22.0;
+        private const double MissionQuietGraceSec = 10.0;
+        private const double SpeechStartTimeoutSec = 0.50;
+        private const double MinAfterStartSec = 0.45;
+        private const double MaxTurnWaitSec = 4.50;
+        private const double PostSpeechPauseSec = 0.18;
 
         private readonly Random _rng = new Random();
-        private DateTime _nextAutoBanterUtc = DateTime.UtcNow.AddSeconds(8);
+        private DateTime _nextAutoBanterUtc = DateTime.UtcNow.AddSeconds(7);
         private DateTime _lastBanterUtc = DateTime.MinValue;
         private DateTime _lastCrashBanterUtc = DateTime.MinValue;
         private DateTime _lastPartnerReqUtc = DateTime.MinValue;
@@ -38,6 +39,7 @@ namespace GrandCoopV.Client
         private BanterTurn[] _activeTurns;
         private int _nextTurnIndex;
         private bool _lastTurnWasPartner;
+        private bool _speakerStartedTalking;
         private DateTime _lastTurnSentUtc = DateTime.MinValue;
         private DateTime _speakerQuietSinceUtc = DateTime.MinValue;
 
@@ -45,10 +47,11 @@ namespace GrandCoopV.Client
         {
             _activeTurns = null;
             _nextTurnIndex = 0;
+            _speakerStartedTalking = false;
             _wasInSameVeh = false;
             _sameVehJoinedAtUtc = DateTime.MinValue;
             _lastVehSpeed = 0f;
-            _nextAutoBanterUtc = DateTime.UtcNow.AddSeconds(8);
+            _nextAutoBanterUtc = DateTime.UtcNow.AddSeconds(7);
         }
 
         public void TickHost(
@@ -256,14 +259,17 @@ namespace GrandCoopV.Client
             if (hostPlayerId != 0 && senderId != hostPlayerId) return;
             if (!PartnerBanterCatalog.TryDecodeSpeakClip(clip, out BanterSpeakPacket pkt)) return;
 
-            Ped speaker = pkt.SpeakerIsPartner ? me : getRemotePlayerPed(senderId);
+            Ped remoteHost = getRemotePlayerPed(senderId);
+            Ped speaker = pkt.SpeakerIsPartner ? me : remoteHost;
+            Ped listener = pkt.SpeakerIsPartner ? remoteHost : me;
             if (speaker == null || !speaker.Exists() || speaker.IsDead) return;
-            PlaySpeech(speaker, pkt.SpeechName, pkt.VoiceIndex);
+            PlaySpeech(speaker, listener, pkt.SpeechName, pkt.VoiceIndex);
         }
 
         private void StartConversation(Ped host, Ped partner, BanterContext context, DateTime now, Action<string> sendRelay)
         {
-            BanterConversation conv = PartnerBanterCatalog.PickConversation(context, _rng.Next(0, 10000), ref _lastConversationIndex);
+            HostProtagonist protag = PartnerBanterCatalog.ResolveHostProtagonist(unchecked((uint)host.Model.Hash));
+            BanterConversation conv = PartnerBanterCatalog.PickConversation(context, protag, _rng.Next(0, 10000), ref _lastConversationIndex);
             if (conv.Turns == null || conv.Turns.Length == 0) return;
 
             _activeTurns = conv.Turns;
@@ -271,28 +277,33 @@ namespace GrandCoopV.Client
             EmitTurn(host, partner, _activeTurns[0], now, sendRelay);
             _nextTurnIndex = 1;
             _lastBanterUtc = now;
-            _nextAutoBanterUtc = now.AddSeconds(_rng.Next(18, 33));
+            _nextAutoBanterUtc = now.AddSeconds(_rng.Next(16, 30));
         }
 
         private void TickActiveConversation(Ped host, Ped partner, DateTime now, Action<string> sendRelay)
         {
             double elapsed = (now - _lastTurnSentUtc).TotalSeconds;
-            if (elapsed < MinTurnDelaySec) return;
-
             Ped prevSpeaker = _lastTurnWasPartner ? partner : host;
             bool stillTalking = IsAnySpeechPlaying(prevSpeaker);
-            if (!stillTalking)
+
+            if (stillTalking)
+            {
+                _speakerStartedTalking = true;
+                _speakerQuietSinceUtc = DateTime.MinValue;
+            }
+            else if (_speakerStartedTalking)
             {
                 if (_speakerQuietSinceUtc == DateTime.MinValue) _speakerQuietSinceUtc = now;
             }
-            else
-            {
-                _speakerQuietSinceUtc = DateTime.MinValue;
-            }
 
-            bool quietLongEnough = _speakerQuietSinceUtc != DateTime.MinValue &&
-                                   (now - _speakerQuietSinceUtc).TotalSeconds >= PostSpeechPauseSec;
-            if (!quietLongEnough && elapsed < MaxTurnDelaySec) return;
+            bool readyAfterSpeech = _speakerStartedTalking &&
+                                    elapsed >= MinAfterStartSec &&
+                                    _speakerQuietSinceUtc != DateTime.MinValue &&
+                                    (now - _speakerQuietSinceUtc).TotalSeconds >= PostSpeechPauseSec;
+            bool skippedSpeechFallback = !_speakerStartedTalking && elapsed >= SpeechStartTimeoutSec;
+            bool timedOut = elapsed >= MaxTurnWaitSec;
+
+            if (!readyAfterSpeech && !skippedSpeechFallback && !timedOut) return;
 
             EmitTurn(host, partner, _activeTurns[_nextTurnIndex], now, sendRelay);
             _nextTurnIndex++;
@@ -300,18 +311,20 @@ namespace GrandCoopV.Client
             {
                 _activeTurns = null;
                 _lastBanterUtc = now;
-                _nextAutoBanterUtc = now.AddSeconds(_rng.Next(18, 33));
+                _nextAutoBanterUtc = now.AddSeconds(_rng.Next(16, 30));
             }
         }
 
         private void EmitTurn(Ped host, Ped partner, BanterTurn turn, DateTime now, Action<string> sendRelay)
         {
             Ped speaker = turn.SpeakerIsPartner ? partner : host;
+            Ped listener = turn.SpeakerIsPartner ? host : partner;
             int voiceIdx = PartnerBanterCatalog.ResolveVoiceIndex(unchecked((uint)speaker.Model.Hash));
-            PlaySpeech(speaker, turn.SpeechName, voiceIdx);
+            PlaySpeech(speaker, listener, turn.SpeechName, voiceIdx);
             sendRelay(PartnerBanterCatalog.EncodeSpeakPacket(turn.SpeakerIsPartner, turn.SpeechName, voiceIdx));
 
             _lastTurnWasPartner = turn.SpeakerIsPartner;
+            _speakerStartedTalking = IsAnySpeechPlaying(speaker);
             _lastTurnSentUtc = now;
             _speakerQuietSinceUtc = DateTime.MinValue;
         }
@@ -340,9 +353,13 @@ namespace GrandCoopV.Client
             return a.Position.DistanceTo(b.Position);
         }
 
-        private static void PlaySpeech(Ped ped, string speechName, int voiceIndex)
+        private static void PlaySpeech(Ped ped, Ped listener, string speechName, int voiceIndex)
         {
             if (ped == null || !ped.Exists() || string.IsNullOrEmpty(speechName)) return;
+            if (listener != null && listener.Exists() && ped.Handle != Game.Player.Character.Handle && !ped.IsInVehicle())
+            {
+                Function.Call(Hash.TASK_LOOK_AT_ENTITY, ped.Handle, listener.Handle, 2200, 0, 2);
+            }
             string voiceName = PartnerBanterCatalog.ResolveVoiceName(voiceIndex);
             if (!string.IsNullOrEmpty(voiceName))
             {

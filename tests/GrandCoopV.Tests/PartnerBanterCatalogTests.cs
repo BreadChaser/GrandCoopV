@@ -32,41 +32,49 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void ResolveVoiceMapsFreemodeModelsAndFallsBackToNative()
+        public void ResolveVoiceAndProtagonistMapExpectedHashes()
         {
             Assert.Equal(PartnerBanterCatalog.VoiceMpMale, PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.MpMaleFreemodeHash));
             Assert.Equal(PartnerBanterCatalog.VoiceMpFemale, PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.MpFemaleFreemodeHash));
-            Assert.Equal(PartnerBanterCatalog.VoiceNative, PartnerBanterCatalog.ResolveVoiceIndex(0x9B810FA2u));
+            Assert.Equal(PartnerBanterCatalog.VoiceNative, PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.TrevorModelHash));
+            Assert.Equal(HostProtagonist.Michael, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.MichaelModelHash));
+            Assert.Equal(HostProtagonist.Franklin, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.FranklinModelHash));
+            Assert.Equal(HostProtagonist.Trevor, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.TrevorModelHash));
+            Assert.Equal(HostProtagonist.Other, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.MpMaleFreemodeHash));
             Assert.False(string.IsNullOrEmpty(PartnerBanterCatalog.ResolveVoiceName(PartnerBanterCatalog.VoiceMpMale)));
             Assert.False(string.IsNullOrEmpty(PartnerBanterCatalog.ResolveVoiceName(PartnerBanterCatalog.VoiceMpFemale)));
             Assert.Equal(string.Empty, PartnerBanterCatalog.ResolveVoiceName(PartnerBanterCatalog.VoiceNative));
         }
 
         [Fact]
-        public void PickConversationIsMultiBeatAvoidsRepeatAndRespectsManualInitiator()
+        public void PickConversationIsMultiBeatProtagonistAwareAndAvoidsRepeat()
         {
             int last = -1;
-            BanterConversation first = PartnerBanterCatalog.PickConversation(BanterContext.HostManual, 0, ref last);
+            BanterConversation first = PartnerBanterCatalog.PickConversation(BanterContext.HostManual, HostProtagonist.Franklin, 0, ref last);
             Assert.True(first.Turns.Length >= 3);
             Assert.False(first.Turns[0].SpeakerIsPartner);
             int firstIdx = last;
 
-            BanterConversation second = PartnerBanterCatalog.PickConversation(BanterContext.HostManual, 0, ref last);
+            BanterConversation second = PartnerBanterCatalog.PickConversation(BanterContext.HostManual, HostProtagonist.Franklin, 0, ref last);
             Assert.NotEqual(firstIdx, last);
             Assert.True(second.Turns.Length >= 3);
             Assert.False(second.Turns[0].SpeakerIsPartner);
 
             int partnerLast = -1;
-            BanterConversation partnerFirst = PartnerBanterCatalog.PickConversation(BanterContext.PartnerManual, 1, ref partnerLast);
+            BanterConversation partnerFirst = PartnerBanterCatalog.PickConversation(BanterContext.PartnerManual, HostProtagonist.Michael, 1, ref partnerLast);
             Assert.True(partnerFirst.Turns.Length >= 3);
             Assert.True(partnerFirst.Turns[0].SpeakerIsPartner);
 
-            int rideLast = -1;
-            BanterConversation ride = PartnerBanterCatalog.PickConversation(BanterContext.CarRideStart, 0, ref rideLast);
-            Assert.True(ride.Turns.Length >= 3);
+            int trevorLast = -1;
+            BanterConversation trevor = PartnerBanterCatalog.PickConversation(BanterContext.Chill, HostProtagonist.Trevor, 0, ref trevorLast);
+            Assert.True(trevor.Turns.Length >= 3);
+
+            int michaelLast = -1;
+            BanterConversation michael = PartnerBanterCatalog.PickConversation(BanterContext.Chill, HostProtagonist.Michael, 0, ref michaelLast);
+            Assert.True(michael.Turns.Length >= 3);
 
             int chaseLast = -1;
-            BanterConversation chase = PartnerBanterCatalog.PickConversation(BanterContext.Chase, 0, ref chaseLast);
+            BanterConversation chase = PartnerBanterCatalog.PickConversation(BanterContext.Chase, HostProtagonist.Franklin, 0, ref chaseLast);
             Assert.True(chase.Turns.Length >= 3);
         }
 
