@@ -170,6 +170,7 @@ namespace GrandCoopV.Client
             Prop[] props = World.GetNearbyProps(origin, DynamicWorldScanRadius);
             if (props == null || props.Length == 0) return;
 
+            HashSet<int> heldWeapons = RemotePedAnimStabilizer.CollectHeldWeaponHandles(origin);
             var movedItems = new List<KeyValuePair<float, MissionPropEntry>>();
             for (int i = 0; i < props.Length; i++)
             {
@@ -183,6 +184,7 @@ namespace GrandCoopV.Client
                 if (WeaponAttachmentCatalog.IsThrowableOrProjectileModel(prop.Model.Hash)) continue;
 
                 Vector3 pos = prop.Position;
+                if (IsHeldWeaponOrNearbyComponent(handle, pos, heldWeapons)) continue;
                 float upZ = prop.UpVector.Z;
                 if (!_worldPropHomes.TryGetValue(handle, out WorldPropHome home))
                 {
@@ -362,15 +364,25 @@ namespace GrandCoopV.Client
 
         private void ApplyWorldDynamicProp(MissionPropEntry e)
         {
+            if (RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(e.ModelHash)) return;
             if (WeaponAttachmentCatalog.IsThrowableOrProjectileModel(e.ModelHash)) return;
             var targetPos = new Vector3(e.X, e.Y, e.Z);
             var targetRot = new Vector3(e.Rx, e.Ry, e.Rz);
+            Ped me = Game.Player.Character;
+            Vector3 center = (me != null && me.Exists()) ? me.Position : targetPos;
+            HashSet<int> heldWeapons = RemotePedAnimStabilizer.CollectHeldWeaponHandles(center);
+
             Prop bound;
             if (!_worldBindings.TryGetValue(e.Id, out bound) || bound == null || !bound.Exists())
             {
-                bound = FindUnboundWorldProp(e.ModelHash, targetPos);
+                bound = FindUnboundWorldProp(e.ModelHash, targetPos, heldWeapons);
                 if (bound == null) return;
                 _worldBindings[e.Id] = bound;
+            }
+            if (IsHeldWeaponOrNearbyComponent(bound.Handle, bound.Position, heldWeapons))
+            {
+                _worldBindings.Remove(e.Id);
+                return;
             }
 
             if (bound.Position.DistanceTo(targetPos) > 0.12f ||
@@ -385,7 +397,7 @@ namespace GrandCoopV.Client
             }
         }
 
-        private Prop FindUnboundWorldProp(int modelHash, Vector3 nearPos)
+        private Prop FindUnboundWorldProp(int modelHash, Vector3 nearPos, HashSet<int> heldWeapons)
         {
             Prop[] nearby = World.GetNearbyProps(nearPos, 5.5f);
             if (nearby == null || nearby.Length == 0) return null;
@@ -399,6 +411,7 @@ namespace GrandCoopV.Client
                 int h = p.Handle;
                 if (IsManagedHandle(h) || IsAlreadyWorldBound(h)) continue;
                 if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, h)) continue;
+                if (IsHeldWeaponOrNearbyComponent(h, p.Position, heldWeapons)) continue;
                 float d = p.Position.DistanceTo(nearPos);
                 if (d < bestDist)
                 {
@@ -407,6 +420,21 @@ namespace GrandCoopV.Client
                 }
             }
             return best;
+        }
+
+        private static bool IsHeldWeaponOrNearbyComponent(int handle, Vector3 pos, HashSet<int> heldHandles)
+        {
+            if (heldHandles == null || heldHandles.Count == 0) return false;
+            if (heldHandles.Contains(handle)) return true;
+            int owner = Function.Call<int>(Hash.GET_ENTITY_ATTACHED_TO, handle);
+            if (owner != 0 && heldHandles.Contains(owner)) return true;
+            foreach (int wh in heldHandles)
+            {
+                if (wh == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, wh)) continue;
+                Vector3 wp = Function.Call<Vector3>(Hash.GET_ENTITY_COORDS, wh, false);
+                if (pos.DistanceToSquared(wp) <= 0.85f * 0.85f) return true;
+            }
+            return false;
         }
 
         private Prop FindExistingWorldPropAt(int modelHash, Vector3 pos, float radius)
