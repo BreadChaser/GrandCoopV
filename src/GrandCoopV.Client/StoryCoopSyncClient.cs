@@ -312,6 +312,7 @@ namespace GrandCoopV.Client
                         Function.Call(Hash.PAUSE_DEATH_ARREST_RESTART, false);
                         Function.Call(Hash.SET_MAX_WANTED_LEVEL, 5);
                         Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, true);
+                        EnableAllDispatchServices(true);
                         Function.Call(Hash.SET_CREATE_RANDOM_COPS, true);
                         Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, true);
                         Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
@@ -570,6 +571,14 @@ namespace GrandCoopV.Client
             });
         }
 
+        private static void EnableAllDispatchServices(bool enable)
+        {
+            for (int service = 1; service <= 15; service++)
+            {
+                Function.Call(Hash.ENABLE_DISPATCH_SERVICE, service, enable);
+            }
+        }
+
         private void ApplyHostRoleTransition(Ped me, bool roleChanged)
         {
             // Restore Partner's original story state if swapping from Partner -> Host
@@ -587,6 +596,7 @@ namespace GrandCoopV.Client
             Function.Call(Hash.SET_RANDOM_BOATS, true);
             Function.Call(Hash.SET_GARBAGE_TRUCKS, true);
             Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, true);
+            EnableAllDispatchServices(true);
             Function.Call(Hash.SET_CREATE_RANDOM_COPS, true);
             Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, true);
             Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
