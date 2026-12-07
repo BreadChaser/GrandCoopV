@@ -620,6 +620,10 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
+            // Keep Story Mode emergency dispatch (Fire, Ambulance, Police 911 calls) enabled on Host
+            // even if RAGECOOP's WorldThread disables dispatch services on connect.
+            EnableAllDispatchServices(true);
+
             int wanted = Game.Player.WantedLevel;
             int money = Game.Player.Money;
             int armor = me.Armor;
