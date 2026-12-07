@@ -7,20 +7,30 @@ namespace GrandCoopV.Core
         Chill = 0,
         DrivingWild = 1,
         HostManual = 2,
-        PartnerManual = 3
+        PartnerManual = 3,
+        CarRideStart = 4,
+        Chase = 5
     }
 
-    public readonly struct BanterExchange
+    public readonly struct BanterTurn
     {
-        public string InitiatorSpeech { get; }
-        public string ResponderSpeech { get; }
-        public bool PartnerInitiates { get; }
+        public bool SpeakerIsPartner { get; }
+        public string SpeechName { get; }
 
-        public BanterExchange(string initiatorSpeech, string responderSpeech, bool partnerInitiates)
+        public BanterTurn(bool speakerIsPartner, string speechName)
         {
-            InitiatorSpeech = initiatorSpeech ?? string.Empty;
-            ResponderSpeech = responderSpeech ?? string.Empty;
-            PartnerInitiates = partnerInitiates;
+            SpeakerIsPartner = speakerIsPartner;
+            SpeechName = speechName ?? string.Empty;
+        }
+    }
+
+    public readonly struct BanterConversation
+    {
+        public BanterTurn[] Turns { get; }
+
+        public BanterConversation(params BanterTurn[] turns)
+        {
+            Turns = turns ?? Array.Empty<BanterTurn>();
         }
     }
 
@@ -51,49 +61,66 @@ namespace GrandCoopV.Core
         private const string MpMaleVoiceName = "A_M_Y_STWHI_01_WHITE_FULL_01";
         private const string MpFemaleVoiceName = "A_F_Y_HIPSTER_01_WHITE_FULL_01";
 
-        private static readonly BanterExchange[] ChillExchanges =
+        private static BanterTurn H(string speech) => new BanterTurn(false, speech);
+        private static BanterTurn P(string speech) => new BanterTurn(true, speech);
+
+        private static readonly BanterConversation[] ChillConversations =
         {
-            new BanterExchange("GENERIC_HI", "GENERIC_HI", false),
-            new BanterExchange("GENERIC_HOWS_IT_GOING", "CHAT_RESP", false),
-            new BanterExchange("CHAT_STATE", "CHAT_RESP", false),
-            new BanterExchange("GENERIC_HI", "GENERIC_HOWS_IT_GOING", true),
-            new BanterExchange("GENERIC_HOWS_IT_GOING", "CHAT_RESP", true),
-            new BanterExchange("CHAT_STATE", "CHAT_RESP", true),
-            new BanterExchange("GENERIC_THANKS", "GENERIC_YES", false),
-            new BanterExchange("GENERIC_CHEER", "GENERIC_CHEER", false),
-            new BanterExchange("GENERIC_INSULT_MED", "GENERIC_WHATEVER", false),
-            new BanterExchange("GENERIC_INSULT_MED", "GENERIC_CURSE_MED", false),
-            new BanterExchange("GENERIC_CURSE_MED", "GENERIC_WHATEVER", false),
-            new BanterExchange("GENERIC_THANKS", "GENERIC_YES", true)
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP")),
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("CHAT_RESP"), P("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_WHATEVER")),
+            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_STATE"), H("CHAT_RESP")),
+            new BanterConversation(P("CHAT_STATE"), H("CHAT_RESP"), P("CHAT_STATE"), H("GENERIC_YES")),
+            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_WHATEVER"), H("GENERIC_CURSE_MED")),
+            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_CURSE_MED"), H("GENERIC_WHATEVER")),
+            new BanterConversation(H("GENERIC_CHEER"), P("GENERIC_CHEER"), H("GENERIC_THANKS")),
+            new BanterConversation(P("GENERIC_HI"), H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_THANKS"), P("GENERIC_YES"), H("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("CHAT_RESP"), H("GENERIC_WHATEVER")),
+            new BanterConversation(P("CHAT_STATE"), H("GENERIC_YES"), P("GENERIC_THANKS"))
         };
 
-        private static readonly BanterExchange[] HostManualExchanges =
+        private static readonly BanterConversation[] CarRideStartConversations =
         {
-            new BanterExchange("GENERIC_HI", "GENERIC_HI", false),
-            new BanterExchange("GENERIC_HOWS_IT_GOING", "CHAT_RESP", false),
-            new BanterExchange("CHAT_STATE", "CHAT_RESP", false),
-            new BanterExchange("GENERIC_THANKS", "GENERIC_YES", false),
-            new BanterExchange("GENERIC_CHEER", "GENERIC_CHEER", false),
-            new BanterExchange("GENERIC_INSULT_MED", "GENERIC_WHATEVER", false),
-            new BanterExchange("GENERIC_INSULT_MED", "GENERIC_CURSE_MED", false),
-            new BanterExchange("GENERIC_CURSE_MED", "GENERIC_WHATEVER", false)
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP")),
+            new BanterConversation(P("GENERIC_HI"), H("CHAT_STATE"), P("CHAT_RESP")),
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_YES")),
+            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP"), H("CHAT_STATE"), P("GENERIC_YES"))
         };
 
-        private static readonly BanterExchange[] PartnerManualExchanges =
+        private static readonly BanterConversation[] HostManualConversations =
         {
-            new BanterExchange("GENERIC_HI", "GENERIC_HOWS_IT_GOING", true),
-            new BanterExchange("GENERIC_HOWS_IT_GOING", "CHAT_RESP", true),
-            new BanterExchange("CHAT_STATE", "CHAT_RESP", true),
-            new BanterExchange("GENERIC_THANKS", "GENERIC_YES", true),
-            new BanterExchange("GENERIC_CHEER", "GENERIC_CHEER", true),
-            new BanterExchange("GENERIC_CURSE_MED", "GENERIC_WHATEVER", true)
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP")),
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("CHAT_RESP"), P("GENERIC_YES")),
+            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_STATE"), H("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_WHATEVER"), H("GENERIC_CURSE_MED")),
+            new BanterConversation(H("GENERIC_CHEER"), P("GENERIC_CHEER"), H("GENERIC_THANKS")),
+            new BanterConversation(H("GENERIC_THANKS"), P("GENERIC_YES"), H("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("GENERIC_WHATEVER"), H("CHAT_RESP"))
         };
 
-        private static readonly BanterExchange[] DrivingWildExchanges =
+        private static readonly BanterConversation[] PartnerManualConversations =
         {
-            new BanterExchange("CRASH_CAR", "GENERIC_SHOCKED_MED", false),
-            new BanterExchange("GENERIC_CURSE_MED", "GENERIC_FRIGHTENED_MED", false),
-            new BanterExchange("GENERIC_SHOCKED_MED", "GENERIC_CURSE_MED", true)
+            new BanterConversation(P("GENERIC_HI"), H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP")),
+            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("CHAT_STATE"), P("CHAT_RESP")),
+            new BanterConversation(P("CHAT_STATE"), H("CHAT_RESP"), P("CHAT_STATE"), H("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_THANKS"), H("GENERIC_YES"), P("CHAT_RESP")),
+            new BanterConversation(P("GENERIC_CHEER"), H("GENERIC_CHEER"), P("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_CURSE_MED"), H("GENERIC_WHATEVER"), P("CHAT_RESP"))
+        };
+
+        private static readonly BanterConversation[] DrivingWildConversations =
+        {
+            new BanterConversation(H("CRASH_CAR"), P("GENERIC_SHOCKED_MED"), H("GENERIC_CURSE_MED")),
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("GENERIC_FRIGHTENED_MED"), H("GENERIC_WHATEVER")),
+            new BanterConversation(P("GENERIC_SHOCKED_MED"), H("GENERIC_CURSE_MED"), P("GENERIC_CURSE_MED"))
+        };
+
+        private static readonly BanterConversation[] ChaseConversations =
+        {
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("GENERIC_FRIGHTENED_MED"), H("CHAT_RESP")),
+            new BanterConversation(P("GENERIC_SHOCKED_MED"), H("GENERIC_CURSE_MED"), P("GENERIC_YES")),
+            new BanterConversation(H("GENERIC_SHOCKED_MED"), P("GENERIC_CURSE_MED"), H("GENERIC_CURSE_MED"))
         };
 
         public static bool IsPacket(string dict)
@@ -115,10 +142,10 @@ namespace GrandCoopV.Core
             return string.Empty;
         }
 
-        public static BanterExchange PickExchange(BanterContext context, int seed, ref int lastIndex)
+        public static BanterConversation PickConversation(BanterContext context, int seed, ref int lastIndex)
         {
-            BanterExchange[] pool = GetPool(context);
-            if (pool.Length == 0) return new BanterExchange("GENERIC_HI", "GENERIC_HI", false);
+            BanterConversation[] pool = GetPool(context);
+            if (pool.Length == 0) return new BanterConversation(H("GENERIC_HI"), P("GENERIC_HI"));
             int idx = Math.Abs(seed) % pool.Length;
             if (pool.Length > 1 && idx == lastIndex)
             {
@@ -168,14 +195,16 @@ namespace GrandCoopV.Core
             return true;
         }
 
-        private static BanterExchange[] GetPool(BanterContext context)
+        private static BanterConversation[] GetPool(BanterContext context)
         {
             switch (context)
             {
-                case BanterContext.DrivingWild: return DrivingWildExchanges;
-                case BanterContext.HostManual: return HostManualExchanges;
-                case BanterContext.PartnerManual: return PartnerManualExchanges;
-                default: return ChillExchanges;
+                case BanterContext.DrivingWild: return DrivingWildConversations;
+                case BanterContext.HostManual: return HostManualConversations;
+                case BanterContext.PartnerManual: return PartnerManualConversations;
+                case BanterContext.CarRideStart: return CarRideStartConversations;
+                case BanterContext.Chase: return ChaseConversations;
+                default: return ChillConversations;
             }
         }
 

@@ -43,19 +43,31 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void PickExchangeAvoidsImmediateRepeatAndRespectsManualInitiator()
+        public void PickConversationIsMultiBeatAvoidsRepeatAndRespectsManualInitiator()
         {
             int last = -1;
-            BanterExchange first = PartnerBanterCatalog.PickExchange(BanterContext.HostManual, 0, ref last);
-            Assert.False(first.PartnerInitiates);
+            BanterConversation first = PartnerBanterCatalog.PickConversation(BanterContext.HostManual, 0, ref last);
+            Assert.True(first.Turns.Length >= 3);
+            Assert.False(first.Turns[0].SpeakerIsPartner);
             int firstIdx = last;
-            BanterExchange second = PartnerBanterCatalog.PickExchange(BanterContext.HostManual, 0, ref last);
+
+            BanterConversation second = PartnerBanterCatalog.PickConversation(BanterContext.HostManual, 0, ref last);
             Assert.NotEqual(firstIdx, last);
-            Assert.False(second.PartnerInitiates);
+            Assert.True(second.Turns.Length >= 3);
+            Assert.False(second.Turns[0].SpeakerIsPartner);
 
             int partnerLast = -1;
-            BanterExchange partnerFirst = PartnerBanterCatalog.PickExchange(BanterContext.PartnerManual, 2, ref partnerLast);
-            Assert.True(partnerFirst.PartnerInitiates);
+            BanterConversation partnerFirst = PartnerBanterCatalog.PickConversation(BanterContext.PartnerManual, 1, ref partnerLast);
+            Assert.True(partnerFirst.Turns.Length >= 3);
+            Assert.True(partnerFirst.Turns[0].SpeakerIsPartner);
+
+            int rideLast = -1;
+            BanterConversation ride = PartnerBanterCatalog.PickConversation(BanterContext.CarRideStart, 0, ref rideLast);
+            Assert.True(ride.Turns.Length >= 3);
+
+            int chaseLast = -1;
+            BanterConversation chase = PartnerBanterCatalog.PickConversation(BanterContext.Chase, 0, ref chaseLast);
+            Assert.True(chase.Turns.Length >= 3);
         }
 
         [Fact]
