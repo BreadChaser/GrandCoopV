@@ -180,6 +180,7 @@ namespace GrandCoopV.Client
                 if (Function.Call<bool>(Hash.IS_ENTITY_ATTACHED, handle)) continue;
                 if (Function.Call<bool>(Hash.IS_OBJECT_A_PICKUP, handle)) continue;
                 if (RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(prop.Model.Hash)) continue;
+                if (WeaponAttachmentCatalog.IsThrowableOrProjectileModel(prop.Model.Hash)) continue;
 
                 Vector3 pos = prop.Position;
                 float upZ = prop.UpVector.Z;
@@ -243,6 +244,7 @@ namespace GrandCoopV.Client
                 }
                 if (!prop.IsVisible) continue;
                 if (RemotePedAnimStabilizer.IsWeaponOrAttachmentModel(prop.Model.Hash)) continue;
+                if (WeaponAttachmentCatalog.IsThrowableOrProjectileModel(prop.Model.Hash)) continue;
 
                 Vector3 pos = prop.Position;
                 Vector3 rot = prop.Rotation;
@@ -360,6 +362,7 @@ namespace GrandCoopV.Client
 
         private void ApplyWorldDynamicProp(MissionPropEntry e)
         {
+            if (WeaponAttachmentCatalog.IsThrowableOrProjectileModel(e.ModelHash)) return;
             var targetPos = new Vector3(e.X, e.Y, e.Z);
             var targetRot = new Vector3(e.Rx, e.Ry, e.Rz);
             Prop bound;
