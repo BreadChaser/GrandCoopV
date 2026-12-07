@@ -577,6 +577,11 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.ENABLE_DISPATCH_SERVICE, service, enable);
             }
+            if (enable)
+            {
+                Function.Call(Hash.SET_ALL_VEHICLE_GENERATORS_ACTIVE);
+                Function.Call(Hash.SET_ALL_LOW_PRIORITY_VEHICLE_GENERATORS_ACTIVE, true);
+            }
         }
 
         private void ApplyHostRoleTransition(Ped me, bool roleChanged)
