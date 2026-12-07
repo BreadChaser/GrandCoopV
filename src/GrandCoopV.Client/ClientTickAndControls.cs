@@ -80,6 +80,8 @@ namespace GrandCoopV.Client
                     payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 _spScriptRestorer.Tick(now);
                 _missionTriggerGuard.TickHost(Game.Player.Character, now, _buddyPlayingCutscene, GetRemotePlayerPed);
+                _partnerBanter.TickHost(Game.Player.Character, now, _menuOpen || _buddyPlayingCutscene, GetRemotePlayerPed,
+                    payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 // EVERY FRAME on Host: stop double vehicles & physics clipping BEFORE GTA V resolves a single crash impulse!
                 GuardHostAgainstDuplicateRemoteVehicles();
             }
@@ -217,6 +219,9 @@ namespace GrandCoopV.Client
                 bMe, GetHostRemotePed(), now, companionCutscene, _buddyGroup,
                 GetRemotePlayerPed, _outfitSync.TryApplyCachedHostOutfitToPed);
             _npcAnims.TickPartner(now);
+            _partnerBanter.TickPartner(
+                bMe, now, blockedByUiOrCut, GetRemotePlayerPed, _currentHostPlayerId,
+                payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
             if (_pedsByIdField != null)
             {
                 var pedsDict = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
@@ -403,6 +408,14 @@ namespace GrandCoopV.Client
             else if (e.KeyCode == Keys.F11)
             {
                 TeleportToBuddy(true);
+            }
+            else if (e.KeyCode == Keys.Y && !e.Shift && !e.Control && !e.Alt && _roleKnown && API.IsOnServer)
+            {
+                _partnerBanter.TriggerManualFromKey(
+                    _isHost, Game.Player.Character, DateTime.UtcNow,
+                    _menuOpen || _buddyPlayingCutscene || _protectedForHostCutscene,
+                    GetRemotePlayerPed, _currentHostPlayerId,
+                    payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
             }
         }
 

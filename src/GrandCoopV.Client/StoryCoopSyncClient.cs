@@ -137,6 +137,7 @@ namespace GrandCoopV.Client
         private string _lastBlipSignature = "";
 
         private readonly PartnerDialogueReplay _partnerDialogue = new PartnerDialogueReplay();
+        private readonly PartnerBanterSync _partnerBanter = new PartnerBanterSync();
         private string _lastHostDialogueTag = "";
 
         // Buddy pending native cutscene replay & auto-regroup / auto-respawn

@@ -891,13 +891,22 @@ namespace GrandCoopV.Client
             bool isCompanion = CompanionProtagonistCore.IsPacket(msg.Dict);
             bool isVehCosmetics = VehicleCosmeticCodec.IsPacket(msg.Dict);
             bool isNpcAnim = NpcAnimCatalog.IsPacket(msg.Dict);
+            bool isBanter = PartnerBanterCatalog.IsPacket(msg.Dict);
             bool isMetaFxOrAct = ScreenEffectCatalog.IsEffectPacket(msg.Dict) || CoopParticipantPolicy.IsActivityPacket(msg.Dict);
-            bool isNonMelee = isCompanion || isVehCosmetics || isNpcAnim || isMetaFxOrAct || ScriptedAnimCatalog.IsNonMeleePacket(msg.Dict);
+            bool isNonMelee = isCompanion || isVehCosmetics || isNpcAnim || isBanter || isMetaFxOrAct || ScriptedAnimCatalog.IsNonMeleePacket(msg.Dict);
             bool kick = !isNonMelee && msg.Clip.Contains("kick");
 
             API.QueueAction(() =>
             {
                 if (!_running) return;
+                if (isBanter)
+                {
+                    bool blocked = _buddyPlayingCutscene || _protectedForHostCutscene || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+                    _partnerBanter.HandleRelayPacket(
+                        msg.Clip, _isHost, senderId, _currentHostPlayerId, blocked, GetRemotePlayerPed,
+                        payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
+                    return;
+                }
                 if (isCompanion)
                 {
                     bool fromHost = !_isHost && (_currentHostPlayerId == 0 || senderId == _currentHostPlayerId);
