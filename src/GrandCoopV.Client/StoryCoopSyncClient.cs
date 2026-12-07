@@ -576,6 +576,10 @@ namespace GrandCoopV.Client
             for (int service = 1; service <= 15; service++)
             {
                 Function.Call(Hash.ENABLE_DISPATCH_SERVICE, service, enable);
+                if (enable)
+                {
+                    Function.Call(Hash.BLOCK_DISPATCH_SERVICE_RESOURCE_CREATION, service, false);
+                }
             }
             if (enable)
             {
@@ -602,6 +606,12 @@ namespace GrandCoopV.Client
             Function.Call(Hash.SET_GARBAGE_TRUCKS, true);
             Function.Call(Hash.SET_DISPATCH_COPS_FOR_PLAYER, Game.Player.Handle, true);
             EnableAllDispatchServices(true);
+            Function.Call(Hash.RESET_DISPATCH_SPAWN_BLOCKING_AREAS);
+            Function.Call(Hash.RESET_DISPATCH_IDEAL_SPAWN_DISTANCE);
+            for (int service = 1; service <= 15; service++)
+            {
+                Function.Call(Hash.RESET_DISPATCH_TIME_BETWEEN_SPAWN_ATTEMPTS, service);
+            }
             Function.Call(Hash.SET_CREATE_RANDOM_COPS, true);
             Function.Call(Hash.SET_CREATE_RANDOM_COPS_NOT_ON_SCENARIOS, true);
             Function.Call(Hash.SET_CREATE_RANDOM_COPS_ON_SCENARIOS, true);
@@ -648,7 +658,7 @@ namespace GrandCoopV.Client
             _lastHostTrackPos = Vector3.Zero;
             _pendingHostSwitchRegroup = false;
 
-            string limRes = BoostRageCoopEntityLimits(100, 50, roleChanged);
+            string limRes = BoostRageCoopEntityLimits(160, 120, true);
             DiscoverDialogueGlobals();
             RefreshMenuState();
             SendTelemetry((roleChanged ? "SWAP_TO_HOST" : "INIT_HOST") + " dlgBase=" + _dialogueBase + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
