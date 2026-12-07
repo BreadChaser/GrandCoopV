@@ -65,20 +65,54 @@ namespace GrandCoopV.Client
                     uint curWep = (uint)(int)p.Weapons.Current.Hash;
                     RemotePedAnimStabilizer.LearnWeaponHash(curWep);
 
-                    // Fix Bug #1: RageCoop's WeaponComponents.Compare(null, null) returns FALSE,
-                    // causing MainPed.Weapons.RemoveAll() + recreate on EVERY full sync!
+                    // Pre-empt RAGECOOP's CheckCurrentWeapon() (which calls RemoveAll + CREATE_WEAPON_OBJECT in mid-air
+                    // and leaks floating guns whenever a remote ped switches weapons or rides in a car).
+                    if (targetWep != 0 && curWep != targetWep)
+                    {
+                        if (targetWep == 0xA2719263u)
+                        {
+                            Function.Call(Hash.SET_CURRENT_PED_WEAPON, p.Handle, targetWep, true);
+                        }
+                        else
+                        {
+                            if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, p.Handle, targetWep, false))
+                            {
+                                Function.Call(Hash.GIVE_WEAPON_TO_PED, p.Handle, targetWep, 999, false, true);
+                            }
+                            Function.Call(Hash.SET_CURRENT_PED_WEAPON, p.Handle, targetWep, true);
+                        }
+                        curWep = (uint)(int)p.Weapons.Current.Hash;
+                        RemotePedAnimStabilizer.LearnWeaponHash(curWep);
+                        _stabPedWeaponFixes++;
+                    }
+
+                    // If seated in a vehicle with a weapon GTA V holsters inside the cabin (e.g. non-driveby weapon or
+                    // non-aiming passenger), keep CurrentWeaponHash aligned with the ped's actual seated weapon so
+                    // RAGECOOP does not keep calling CREATE_WEAPON_OBJECT behind the moving vehicle.
+                    if (p.IsInVehicle() && curWep != targetWep && !p.IsAiming && !p.IsShooting && _spCurWeaponHashProp.CanWrite)
+                    {
+                        _spCurWeaponHashProp.SetValue(sp, curWep, null);
+                        targetWep = curWep;
+                        _stabPedWeaponFixes++;
+                    }
+
+                    // Fix Bug #1: RageCoop's WeaponComponents.Compare triggers MainPed.Weapons.RemoveAll() +
+                    // CREATE_WEAPON_OBJECT on EVERY full-sync packet (both when null AND when components differ).
+                    // RemoteWeaponAttachmentSync already applies components cleanly via GIVE_WEAPON_COMPONENT_TO_PED,
+                    // so keep _lastWeaponComponents synced with CurrentWeaponComponents to stop floating-gun leaks.
                     if (_spWeaponCompProp != null && _spLastWeaponCompField != null)
                     {
                         object curComps = _spWeaponCompProp.GetValue(sp, null);
                         object lastComps = _spLastWeaponCompField.GetValue(sp);
                         if (curComps == null)
                         {
-                            _spWeaponCompProp.SetValue(sp, _emptyWeaponComponents, null);
-                            if (lastComps == null && curWep == targetWep)
-                            {
-                                _spLastWeaponCompField.SetValue(sp, _emptyWeaponComponents);
-                                _stabPedWeaponFixes++;
-                            }
+                            curComps = _emptyWeaponComponents;
+                            _spWeaponCompProp.SetValue(sp, curComps, null);
+                        }
+                        if (!ReferenceEquals(lastComps, curComps) && (curWep == targetWep || p.IsInVehicle()))
+                        {
+                            _spLastWeaponCompField.SetValue(sp, curComps);
+                            _stabPedWeaponFixes++;
                         }
                     }
 

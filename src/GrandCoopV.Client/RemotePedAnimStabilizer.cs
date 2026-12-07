@@ -969,7 +969,7 @@ namespace GrandCoopV.Client
             if (!PedLocomotionPolicy.ShouldSweepOrphanedWorldWeaponProps(csActive, csPlaying, sinceCs))
                 return 0;
 
-            if ((now - _lastOrphanWeaponSweep).TotalMilliseconds < 250.0) return 0;
+            if ((now - _lastOrphanWeaponSweep).TotalMilliseconds < 100.0) return 0;
             _lastOrphanWeaponSweep = now;
 
             HashSet<int> wepModels = GetWeaponModelHashes();
