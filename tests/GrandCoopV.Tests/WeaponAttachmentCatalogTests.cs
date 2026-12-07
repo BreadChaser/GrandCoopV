@@ -169,5 +169,16 @@ namespace GrandCoopV.Tests
             Assert.False(WorldInteractionPolicy.CanShowInteractionPrompt(false, true, false, false, false, false));
             Assert.False(WorldInteractionPolicy.CanShowInteractionPrompt(false, false, true, false, false, false));
         }
+
+        [Fact]
+        public void ThrowableOrProjectileModel_ExcludesGrenadesMolotovsAndRocketsFromWorldPropSync()
+        {
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileModel(unchecked((int)WeaponAttachmentCatalog.ComputeJoaat("w_ex_molotov"))));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileModel(unchecked((int)WeaponAttachmentCatalog.ComputeJoaat("w_ex_grenadefrag"))));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileModel(unchecked((int)WeaponAttachmentCatalog.ComputeJoaat("w_ex_pe"))));
+            Assert.True(WeaponAttachmentCatalog.IsThrowableOrProjectileModel(unchecked((int)WeaponAttachmentCatalog.ComputeJoaat("w_lr_rpg_rocket"))));
+            Assert.False(WeaponAttachmentCatalog.IsThrowableOrProjectileModel(unchecked((int)WeaponAttachmentCatalog.ComputeJoaat("prop_vend_soda_01"))));
+            Assert.False(WeaponAttachmentCatalog.IsThrowableOrProjectileModel(0));
+        }
     }
 }

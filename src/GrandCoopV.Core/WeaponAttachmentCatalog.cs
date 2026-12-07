@@ -65,10 +65,30 @@ namespace GrandCoopV.Core
             "GROUP_THROWN", "GROUP_PETROLCAN", "GROUP_FIREEXTINGUISHER", "GROUP_DIGISCANNER"
         });
 
+        private static readonly HashSet<int> ThrowableOrProjectileModelHashes = BuildSignedJoaatSet(new[]
+        {
+            "w_ex_grenadefrag", "w_ex_grenadesmoke", "w_ex_molotov", "w_ex_pe",
+            "w_ex_apmine", "w_ex_pipebomb", "w_ex_snowball", "w_ex_birdsh",
+            "w_am_flare", "w_ex_flare", "w_am_baseball", "w_am_jerrycan",
+            "w_am_fire_exting", "w_lr_rpg_rocket", "w_lr_homing_rocket",
+            "w_lr_40mm", "w_lr_firework_rocket", "w_ex_vehiclemissile_1",
+            "w_ex_vehiclemissile_2", "w_ex_vehiclemissile_3", "w_ex_vehiclemissile_4",
+            "w_ex_vehiclemortar", "w_ex_vehiclemine", "w_ex_arena_landmine_01b",
+            "xm_prop_x17_mine_01a", "xm_prop_x17_mine_02a", "w_pi_flaregun_shell",
+            "prop_cs_molotov_01", "prop_gas_grenade", "w_ex_emp"
+        });
+
         private static HashSet<uint> BuildJoaatSet(string[] names)
         {
             var set = new HashSet<uint>();
             for (int i = 0; i < names.Length; i++) set.Add(ComputeJoaat(names[i]));
+            return set;
+        }
+
+        private static HashSet<int> BuildSignedJoaatSet(string[] names)
+        {
+            var set = new HashSet<int>();
+            for (int i = 0; i < names.Length; i++) set.Add(unchecked((int)ComputeJoaat(names[i])));
             return set;
         }
 
@@ -79,6 +99,11 @@ namespace GrandCoopV.Core
 
         public static bool IsThrowableWeaponGroup(uint weaponGroupHash)
             => ThrowableWeaponGroupHashes.Contains(weaponGroupHash);
+
+        // True for live thrown/launched projectile prop models (grenades, molotovs, sticky bombs, rockets, flares).
+        // MissionPropSync must skip these so Host never echoes Partner's flying projectile back with Velocity=Zero.
+        public static bool IsThrowableOrProjectileModel(int modelHash)
+            => modelHash != 0 && ThrowableOrProjectileModelHashes.Contains(modelHash);
 
         public static readonly string[] ExtraComponentNames = new string[]
         {
