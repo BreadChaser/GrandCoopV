@@ -12,6 +12,14 @@ namespace GrandCoopV.Core
         Chase = 5
     }
 
+    public enum HostProtagonist
+    {
+        Other = 0,
+        Michael = 1,
+        Franklin = 2,
+        Trevor = 3
+    }
+
     public readonly struct BanterTurn
     {
         public bool SpeakerIsPartner { get; }
@@ -53,6 +61,9 @@ namespace GrandCoopV.Core
         public const string PacketDict = "__BNT__";
         public const uint MpMaleFreemodeHash = 0x705E61F2u;
         public const uint MpFemaleFreemodeHash = 0x9C9EFFD8u;
+        public const uint MichaelModelHash = 0x0D7114C9u;
+        public const uint FranklinModelHash = 0x9B22DBAFu;
+        public const uint TrevorModelHash = 0x9B810FA2u;
 
         public const int VoiceNative = 0;
         public const int VoiceMpMale = 1;
@@ -64,68 +75,111 @@ namespace GrandCoopV.Core
         private static BanterTurn H(string speech) => new BanterTurn(false, speech);
         private static BanterTurn P(string speech) => new BanterTurn(true, speech);
 
-        private static readonly BanterConversation[] ChillConversations =
+        // All speech names below are verified present on Michael/Franklin/Trevor and *_FULL_01 freemode banks.
+        private static readonly BanterConversation[] FranklinChill =
         {
-            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP")),
-            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("CHAT_RESP"), P("GENERIC_YES")),
-            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_WHATEVER")),
-            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_STATE"), H("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP"), P("GENERIC_YES")),
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("CHAT_STATE"), P("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP"), P("CHAT_STATE"), H("GENERIC_WHATEVER")),
+            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_STATE"), H("CHAT_RESP"), P("GENERIC_THANKS")),
             new BanterConversation(P("CHAT_STATE"), H("CHAT_RESP"), P("CHAT_STATE"), H("GENERIC_YES")),
-            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_WHATEVER"), H("GENERIC_CURSE_MED")),
-            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_CURSE_MED"), H("GENERIC_WHATEVER")),
-            new BanterConversation(H("GENERIC_CHEER"), P("GENERIC_CHEER"), H("GENERIC_THANKS")),
-            new BanterConversation(P("GENERIC_HI"), H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP")),
+            new BanterConversation(H("CHAT_STATE"), P("GENERIC_NO"), H("GENERIC_WHATEVER"), P("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_SHOCKED_MED"), H("APOLOGY_NO_TROUBLE"), P("GENERIC_WHATEVER")),
+            new BanterConversation(P("GENERIC_HI"), H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP"), H("GENERIC_YES")),
+            new BanterConversation(H("GENERIC_THANKS"), P("GENERIC_YES"), H("CHAT_STATE"), P("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("CHAT_RESP"), H("GENERIC_CURSE_MED"), P("GENERIC_WHATEVER")),
+            new BanterConversation(P("GENERIC_INSULT_MED"), H("GENERIC_WHATEVER"), P("APOLOGY_NO_TROUBLE"), H("GENERIC_YES")),
+            new BanterConversation(H("BUMP"), P("APOLOGY_NO_TROUBLE"), H("GENERIC_THANKS"))
+        };
+
+        private static readonly BanterConversation[] MichaelChill =
+        {
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_WHATEVER"), P("CHAT_RESP")),
+            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("GENERIC_CURSE_MED"), P("GENERIC_SHOCKED_MED"), H("APOLOGY_NO_TROUBLE")),
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_STATE"), P("GENERIC_YES")),
+            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_WHATEVER"), H("CHAT_RESP"), P("GENERIC_NO")),
+            new BanterConversation(P("CHAT_STATE"), H("GENERIC_NO"), P("GENERIC_WHATEVER"), H("GENERIC_CURSE_MED")),
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("CHAT_RESP"), H("CHAT_STATE"), P("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_HI"), H("CHAT_RESP"), P("CHAT_STATE"), H("GENERIC_WHATEVER")),
             new BanterConversation(H("GENERIC_THANKS"), P("GENERIC_YES"), H("CHAT_RESP")),
-            new BanterConversation(H("GENERIC_CURSE_MED"), P("CHAT_RESP"), H("GENERIC_WHATEVER")),
-            new BanterConversation(P("CHAT_STATE"), H("GENERIC_YES"), P("GENERIC_THANKS"))
+            new BanterConversation(H("PROVOKE_GENERIC"), P("GENERIC_SHOCKED_MED"), H("GENERIC_WHATEVER"), P("GENERIC_NO")),
+            new BanterConversation(P("CHAT_STATE"), H("CHAT_RESP"), P("GENERIC_THANKS"), H("GENERIC_YES"))
+        };
+
+        private static readonly BanterConversation[] TrevorChill =
+        {
+            new BanterConversation(H("GENERIC_INSULT_HIGH"), P("GENERIC_SHOCKED_MED"), H("PROVOKE_GENERIC"), P("APOLOGY_NO_TROUBLE")),
+            new BanterConversation(H("PROVOKE_GENERIC"), P("CHALLENGE_ACCEPTED_GENERIC"), H("GENERIC_INSULT_MED"), P("GENERIC_WHATEVER")),
+            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("GENERIC_CURSE_HIGH"), P("GENERIC_FRIGHTENED_MED"), H("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("GENERIC_INSULT_MED"), P("GENERIC_CURSE_MED"), H("GENERIC_YES")),
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_CURSE_MED"), P("GENERIC_WHATEVER")),
+            new BanterConversation(P("CHAT_STATE"), H("GENERIC_NO"), P("GENERIC_CURSE_MED"), H("PROVOKE_GENERIC")),
+            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_CURSE_MED"), H("CHALLENGE_ACCEPTED_GENERIC"), P("APOLOGY_NO_TROUBLE")),
+            new BanterConversation(P("GENERIC_HI"), H("GENERIC_INSULT_MED"), P("GENERIC_WHATEVER"), H("GENERIC_THANKS")),
+            new BanterConversation(H("GENERIC_CURSE_HIGH"), P("GENERIC_SHOCKED_HIGH"), H("APOLOGY_NO_TROUBLE"), P("GENERIC_YES")),
+            new BanterConversation(H("CHAT_STATE"), P("GENERIC_YES"), H("CHAT_RESP"), P("CHAT_STATE"))
         };
 
         private static readonly BanterConversation[] CarRideStartConversations =
         {
-            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP")),
-            new BanterConversation(P("GENERIC_HI"), H("CHAT_STATE"), P("CHAT_RESP")),
-            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_YES")),
-            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP"), H("CHAT_STATE"), P("GENERIC_YES"))
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP"), P("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_HI"), H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_YES")),
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("CHAT_STATE"), P("GENERIC_WHATEVER")),
+            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP"), H("CHAT_STATE"), P("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP"), P("CHAT_STATE"), H("GENERIC_THANKS")),
+            new BanterConversation(H("GENERIC_THANKS"), P("GENERIC_YES"), H("CHAT_STATE"), P("CHAT_RESP"))
         };
 
         private static readonly BanterConversation[] HostManualConversations =
         {
-            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP")),
-            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("CHAT_RESP"), P("GENERIC_YES")),
-            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_STATE"), H("CHAT_RESP")),
-            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_WHATEVER"), H("GENERIC_CURSE_MED")),
-            new BanterConversation(H("GENERIC_CHEER"), P("GENERIC_CHEER"), H("GENERIC_THANKS")),
-            new BanterConversation(H("GENERIC_THANKS"), P("GENERIC_YES"), H("CHAT_RESP")),
-            new BanterConversation(H("GENERIC_CURSE_MED"), P("GENERIC_WHATEVER"), H("CHAT_RESP"))
+            new BanterConversation(H("GENERIC_HI"), P("GENERIC_HOWS_IT_GOING"), H("CHAT_RESP"), P("GENERIC_YES")),
+            new BanterConversation(H("CHAT_STATE"), P("CHAT_RESP"), H("CHAT_STATE"), P("GENERIC_YES")),
+            new BanterConversation(H("GENERIC_HOWS_IT_GOING"), P("CHAT_STATE"), H("CHAT_RESP"), P("GENERIC_WHATEVER")),
+            new BanterConversation(H("GENERIC_INSULT_MED"), P("GENERIC_SHOCKED_MED"), H("APOLOGY_NO_TROUBLE"), P("GENERIC_WHATEVER")),
+            new BanterConversation(H("PROVOKE_GENERIC"), P("CHALLENGE_ACCEPTED_GENERIC"), H("GENERIC_CURSE_MED"), P("GENERIC_WHATEVER")),
+            new BanterConversation(H("GENERIC_THANKS"), P("GENERIC_YES"), H("CHAT_STATE"), P("CHAT_RESP")),
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("CHAT_RESP"), H("GENERIC_WHATEVER"), P("GENERIC_YES")),
+            new BanterConversation(H("CHAT_STATE"), P("GENERIC_NO"), H("GENERIC_INSULT_MED"), P("GENERIC_CURSE_MED"))
         };
 
         private static readonly BanterConversation[] PartnerManualConversations =
         {
-            new BanterConversation(P("GENERIC_HI"), H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP")),
-            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("CHAT_STATE"), P("CHAT_RESP")),
+            new BanterConversation(P("GENERIC_HI"), H("GENERIC_HOWS_IT_GOING"), P("CHAT_RESP"), H("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_HOWS_IT_GOING"), H("CHAT_STATE"), P("CHAT_RESP"), H("GENERIC_WHATEVER")),
             new BanterConversation(P("CHAT_STATE"), H("CHAT_RESP"), P("CHAT_STATE"), H("GENERIC_YES")),
-            new BanterConversation(P("GENERIC_THANKS"), H("GENERIC_YES"), P("CHAT_RESP")),
-            new BanterConversation(P("GENERIC_CHEER"), H("GENERIC_CHEER"), P("GENERIC_YES")),
-            new BanterConversation(P("GENERIC_CURSE_MED"), H("GENERIC_WHATEVER"), P("CHAT_RESP"))
+            new BanterConversation(P("GENERIC_THANKS"), H("GENERIC_YES"), P("CHAT_STATE"), H("CHAT_RESP")),
+            new BanterConversation(P("GENERIC_INSULT_MED"), H("GENERIC_CURSE_MED"), P("APOLOGY_NO_TROUBLE"), H("GENERIC_WHATEVER")),
+            new BanterConversation(P("PROVOKE_GENERIC"), H("CHALLENGE_ACCEPTED_GENERIC"), P("GENERIC_FRIGHTENED_MED"), H("GENERIC_WHATEVER")),
+            new BanterConversation(P("GENERIC_CURSE_MED"), H("CHAT_RESP"), P("GENERIC_WHATEVER"), H("GENERIC_YES"))
         };
 
         private static readonly BanterConversation[] DrivingWildConversations =
         {
-            new BanterConversation(H("CRASH_CAR"), P("GENERIC_SHOCKED_MED"), H("GENERIC_CURSE_MED")),
-            new BanterConversation(H("GENERIC_CURSE_MED"), P("GENERIC_FRIGHTENED_MED"), H("GENERIC_WHATEVER")),
-            new BanterConversation(P("GENERIC_SHOCKED_MED"), H("GENERIC_CURSE_MED"), P("GENERIC_CURSE_MED"))
+            new BanterConversation(H("GENERIC_CURSE_HIGH"), P("GENERIC_SHOCKED_HIGH"), H("APOLOGY_NO_TROUBLE"), P("GENERIC_CURSE_MED")),
+            new BanterConversation(P("GENERIC_SHOCKED_HIGH"), H("GENERIC_CURSE_MED"), P("GENERIC_FRIGHTENED_MED"), H("GENERIC_WHATEVER")),
+            new BanterConversation(H("GENERIC_CURSE_MED"), P("GENERIC_FRIGHTENED_HIGH"), H("GENERIC_INSULT_MED"), P("GENERIC_CURSE_MED")),
+            new BanterConversation(P("GENERIC_CURSE_HIGH"), H("APOLOGY_NO_TROUBLE"), P("GENERIC_SHOCKED_MED"), H("CHAT_RESP"))
         };
 
         private static readonly BanterConversation[] ChaseConversations =
         {
-            new BanterConversation(H("GENERIC_CURSE_MED"), P("GENERIC_FRIGHTENED_MED"), H("CHAT_RESP")),
-            new BanterConversation(P("GENERIC_SHOCKED_MED"), H("GENERIC_CURSE_MED"), P("GENERIC_YES")),
-            new BanterConversation(H("GENERIC_SHOCKED_MED"), P("GENERIC_CURSE_MED"), H("GENERIC_CURSE_MED"))
+            new BanterConversation(H("GENERIC_CURSE_HIGH"), P("GENERIC_FRIGHTENED_MED"), H("PROVOKE_GENERIC"), P("GENERIC_CURSE_MED")),
+            new BanterConversation(P("GENERIC_SHOCKED_HIGH"), H("GENERIC_CURSE_MED"), P("GENERIC_FRIGHTENED_MED"), H("GENERIC_YES")),
+            new BanterConversation(H("PROVOKE_GENERIC"), P("GENERIC_CURSE_HIGH"), H("GENERIC_CURSE_HIGH"), P("GENERIC_YES")),
+            new BanterConversation(P("GENERIC_CURSE_MED"), H("CHAT_RESP"), P("GENERIC_SHOCKED_MED"), H("GENERIC_CURSE_HIGH"))
         };
 
         public static bool IsPacket(string dict)
         {
             return string.Equals(dict, PacketDict, StringComparison.Ordinal);
+        }
+
+        public static HostProtagonist ResolveHostProtagonist(uint modelHash)
+        {
+            if (modelHash == MichaelModelHash) return HostProtagonist.Michael;
+            if (modelHash == FranklinModelHash) return HostProtagonist.Franklin;
+            if (modelHash == TrevorModelHash) return HostProtagonist.Trevor;
+            return HostProtagonist.Other;
         }
 
         public static int ResolveVoiceIndex(uint modelHash)
@@ -142,9 +196,13 @@ namespace GrandCoopV.Core
             return string.Empty;
         }
 
-        public static BanterConversation PickConversation(BanterContext context, int seed, ref int lastIndex)
+        public static BanterConversation PickConversation(
+            BanterContext context,
+            HostProtagonist protagonist,
+            int seed,
+            ref int lastIndex)
         {
-            BanterConversation[] pool = GetPool(context);
+            BanterConversation[] pool = GetPool(context, protagonist);
             if (pool.Length == 0) return new BanterConversation(H("GENERIC_HI"), P("GENERIC_HI"));
             int idx = Math.Abs(seed) % pool.Length;
             if (pool.Length > 1 && idx == lastIndex)
@@ -195,7 +253,7 @@ namespace GrandCoopV.Core
             return true;
         }
 
-        private static BanterConversation[] GetPool(BanterContext context)
+        private static BanterConversation[] GetPool(BanterContext context, HostProtagonist protagonist)
         {
             switch (context)
             {
@@ -204,7 +262,10 @@ namespace GrandCoopV.Core
                 case BanterContext.PartnerManual: return PartnerManualConversations;
                 case BanterContext.CarRideStart: return CarRideStartConversations;
                 case BanterContext.Chase: return ChaseConversations;
-                default: return ChillConversations;
+                default:
+                    if (protagonist == HostProtagonist.Trevor) return TrevorChill;
+                    if (protagonist == HostProtagonist.Michael) return MichaelChill;
+                    return FranklinChill;
             }
         }
 
