@@ -273,7 +273,19 @@ namespace GrandCoopV.Client
                 return;
             if (!Game.IsMissionActive)
             {
-                if (_boostedAllyVehHandles.Count > 0) _boostedAllyVehHandles.Clear();
+                if (_boostedAllyVehHandles.Count > 0)
+                {
+                    foreach (int vh in _boostedAllyVehHandles)
+                    {
+                        if (Function.Call<bool>(Hash.DOES_ENTITY_EXIST, vh))
+                        {
+                            Function.Call(Hash.SET_ENTITY_PROOFS, vh, false, false, false, false, false, false, false, false);
+                            Function.Call(Hash.SET_VEHICLE_STRONG, vh, false);
+                            Function.Call(Hash.SET_VEHICLE_EXPLODES_ON_HIGH_EXPLOSION_DAMAGE, vh, true);
+                        }
+                    }
+                    _boostedAllyVehHandles.Clear();
+                }
                 if (_reportedDeadAllyVehHandles.Count > 0) _reportedDeadAllyVehHandles.Clear();
                 return;
             }
@@ -403,11 +415,27 @@ namespace GrandCoopV.Client
                 }
             }
 
-            if (hasHostileNpc) return;
+            bool isDestroyTarget = HasRedTargetBlip(v);
+            if (hasHostileNpc || isDestroyTarget)
+            {
+                if (_boostedAllyVehHandles.Remove(v.Handle) ||
+                    (isDestroyTarget && !hasAllyNpc && (v.Health > 1000 || v.EngineHealth > 1000f || v.MaxHealth > 1000)))
+                {
+                    ClearVehicleShield(v);
+                }
+                return;
+            }
             bool postCsMissionAir = _hostCutsceneEndedAt != DateTime.MinValue &&
                                     (DateTime.UtcNow - _hostCutsceneEndedAt).TotalSeconds < 6.0 &&
                                     (v.IsPlane || v.IsHelicopter);
-            if (!hasAllyNpc && !isHostVeh && !postCsMissionAir) return;
+            if (!hasAllyNpc && !isHostVeh && !postCsMissionAir)
+            {
+                if (_boostedAllyVehHandles.Remove(v.Handle))
+                {
+                    ClearVehicleShield(v);
+                }
+                return;
+            }
 
             bool firstBoost = _boostedAllyVehHandles.Add(v.Handle);
             Function.Call(Hash.SET_VEHICLE_STRONG, v.Handle, true);
@@ -465,6 +493,30 @@ namespace GrandCoopV.Client
                 if (v.EngineHealth < 1800f) v.EngineHealth = 1800f;
                 if (v.PetrolTankHealth < 1200f) v.PetrolTankHealth = 1200f;
             }
+        }
+
+        private static bool HasRedTargetBlip(Vehicle v)
+        {
+            if (v == null || !v.Exists()) return false;
+            int blip = Function.Call<int>(Hash.GET_BLIP_FROM_ENTITY, v.Handle);
+            if (blip == 0 || !Function.Call<bool>(Hash.DOES_BLIP_EXIST, blip)) return false;
+            int color = Function.Call<int>(Hash.GET_BLIP_COLOUR, blip);
+            return color == 1 || color == 59 || color == 75;
+        }
+
+        private void ClearVehicleShield(Vehicle v)
+        {
+            if (v == null || !v.Exists()) return;
+            Function.Call(Hash.SET_ENTITY_PROOFS, v.Handle, false, false, false, false, false, false, false, false);
+            Function.Call(Hash.SET_VEHICLE_STRONG, v.Handle, false);
+            Function.Call(Hash.SET_VEHICLE_EXPLODES_ON_HIGH_EXPLOSION_DAMAGE, v.Handle, true);
+            if (v.Health > 1000) v.Health = 1000;
+            if (v.BodyHealth > 1000f) v.BodyHealth = 1000f;
+            if (v.EngineHealth > 1000f) v.EngineHealth = 1000f;
+            if (v.PetrolTankHealth > 1000f) v.PetrolTankHealth = 1000f;
+            SendDiag("ALLY_UNSHIELD", string.Format(CultureInfo.InvariantCulture,
+                "h={0} model=0x{1:X} hp={2} eng={3:F0}",
+                v.Handle, v.Model.Hash, v.Health, v.EngineHealth), 1.0);
         }
 
     }
