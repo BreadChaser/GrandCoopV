@@ -228,10 +228,10 @@ namespace GrandCoopV.Tests
             Assert.True(CutsceneSectionPolicy.ShouldJumpCutsceneSection(0, 2));
             Assert.False(CutsceneSectionPolicy.ShouldJumpCutsceneSection(-1, 2));
 
-            Assert.False(CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(false, 10.0));
+            Assert.False(CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(false, 12.0));
             Assert.False(CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(true, 2.2));
-            Assert.False(CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(true, 5.4));
-            Assert.True(CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(true, 5.5));
+            Assert.False(CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(true, 9.4));
+            Assert.True(CutsceneSectionPolicy.ShouldFallbackToPlainCutsceneRequest(true, 9.5));
 
             Assert.False(CutsceneSectionPolicy.ShouldRemoveAndDeferCutsceneRequest(false, false));
             Assert.True(CutsceneSectionPolicy.ShouldRemoveAndDeferCutsceneRequest(true, false));

@@ -280,12 +280,12 @@ namespace GrandCoopV.Core
             return prevHostSection >= 0 && curHostSection > prevHostSection + 1 && curHostSection <= 30;
         }
 
-        // Wait up to 5.5s before falling back to plain REQUEST_CUTSCENE so distant Partners streaming
-        // multi-branch concat cutscenes (e.g. car_1_int_concat|s=13) load the Host's exact POV branch
-        // instead of aborting early into section 0.
+        // Wait up to 9.5s before falling back to plain REQUEST_CUTSCENE so heavy multi-protagonist
+        // concat cutscenes (e.g. fin_c_ext taking 7s+ even on Host's SSD) finish streaming the
+        // Host's exact POV branch instead of aborting early into section 0.
         public static bool ShouldFallbackToPlainCutsceneRequest(bool usedPlaybackMask, double elapsedSeconds)
         {
-            return usedPlaybackMask && elapsedSeconds >= 5.5;
+            return usedPlaybackMask && elapsedSeconds >= 9.5;
         }
 
         // GTA V's REMOVE_CUTSCENE clears the cutscene manager asynchronously on the same frame, so

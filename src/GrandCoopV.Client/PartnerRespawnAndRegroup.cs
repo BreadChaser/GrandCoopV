@@ -353,7 +353,7 @@ namespace GrandCoopV.Client
                 return;
             }
 
-            if (pendingSecs > 10.0)
+            if (pendingSecs > 15.0)
             {
                 SendTelemetry("CS_TIMEOUT name=" + _pendingCutscene);
                 _pendingCutscene = "";
