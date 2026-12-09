@@ -667,6 +667,7 @@ namespace GrandCoopV.Client
             if (me == null || !me.Exists()) return;
             ApartmentPropertyDef prop = ApartmentCatalog.GetById(_enteredPropertyId);
             ClearShowroomVehicles();
+            StopInteriorLoadSceneAndUnpin();
             _pendingInteriorSettle = false;
             me.IsPositionFrozen = false;
             _location = PropertyLocationMode.Outside;
@@ -689,6 +690,7 @@ namespace GrandCoopV.Client
 
             ApartmentPropertyDef prop = ApartmentCatalog.GetById(_enteredPropertyId);
             ClearShowroomVehicles();
+            StopInteriorLoadSceneAndUnpin();
             _location = PropertyLocationMode.Outside;
             CoopSessionBus.IsInsidePersonalProperty = false;
 
@@ -784,17 +786,21 @@ namespace GrandCoopV.Client
 
         private void BeginInteriorWarp(Ped me, Vector3 pos, float heading, bool spawnShowroom)
         {
+            StopInteriorLoadSceneAndUnpin();
             Function.Call(Hash.REQUEST_COLLISION_AT_COORD, pos.X, pos.Y, pos.Z);
+            Function.Call(Hash.NEW_LOAD_SCENE_START_SPHERE, pos.X, pos.Y, pos.Z, 28.0f, 0);
             int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, pos.X, pos.Y, pos.Z);
             if (interiorId > 0)
             {
+                Function.Call(Hash.DISABLE_INTERIOR, interiorId, false);
+                Function.Call(Hash.CAP_INTERIOR, interiorId, false);
                 Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, interiorId);
                 Function.Call(Hash.REFRESH_INTERIOR, interiorId);
             }
 
             me.Task.ClearAllImmediately();
             me.IsInvincible = true;
-            _interiorShieldUntil = DateTime.UtcNow.AddSeconds(2.5);
+            _interiorShieldUntil = DateTime.UtcNow.AddSeconds(3.5);
             me.IsPositionFrozen = true;
             me.PositionNoOffset = pos;
             me.Heading = heading;
@@ -808,9 +814,40 @@ namespace GrandCoopV.Client
             _pendingInteriorStartedAt = DateTime.UtcNow;
         }
 
+        private void StopInteriorLoadSceneAndUnpin()
+        {
+            try
+            {
+                if (Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_ACTIVE))
+                {
+                    Function.Call(Hash.NEW_LOAD_SCENE_STOP);
+                }
+                if (_pendingInteriorId > 0)
+                {
+                    Function.Call(Hash.UNPIN_INTERIOR, _pendingInteriorId);
+                    _pendingInteriorId = 0;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("PersonalGarageController.StopInteriorLoadScene", ex); }
+        }
+
         private void TickPendingInteriorSettle(Ped me, DateTime now)
         {
-            if (!_pendingInteriorSettle || me == null || !me.Exists()) return;
+            if (me == null || !me.Exists()) return;
+
+            if (!_pendingInteriorSettle)
+            {
+                // If GTA V's out-of-bounds failsafe warped an underground interior player back to surface (e.g. Legion Square),
+                // exit property state cleanly so the garage help prompt never gets stuck outdoors.
+                if (_pendingInteriorPos.Z < -50f && me.Position.Z > -50f)
+                {
+                    ClearShowroomVehicles();
+                    StopInteriorLoadSceneAndUnpin();
+                    _location = PropertyLocationMode.Outside;
+                    CoopSessionBus.IsInsidePersonalProperty = false;
+                }
+                return;
+            }
 
             Function.Call(Hash.REQUEST_COLLISION_AT_COORD, _pendingInteriorPos.X, _pendingInteriorPos.Y, _pendingInteriorPos.Z);
             if (_pendingInteriorId <= 0)
@@ -818,6 +855,8 @@ namespace GrandCoopV.Client
                 _pendingInteriorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, _pendingInteriorPos.X, _pendingInteriorPos.Y, _pendingInteriorPos.Z);
                 if (_pendingInteriorId > 0)
                 {
+                    Function.Call(Hash.DISABLE_INTERIOR, _pendingInteriorId, false);
+                    Function.Call(Hash.CAP_INTERIOR, _pendingInteriorId, false);
                     Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, _pendingInteriorId);
                     Function.Call(Hash.REFRESH_INTERIOR, _pendingInteriorId);
                 }
@@ -825,9 +864,11 @@ namespace GrandCoopV.Client
 
             double elapsedMs = (now - _pendingInteriorStartedAt).TotalMilliseconds;
             bool colLoaded = Function.Call<bool>(Hash.HAS_COLLISION_LOADED_AROUND_ENTITY, me.Handle);
-            bool intReady = _pendingInteriorId <= 0 || Function.Call<bool>(Hash.IS_INTERIOR_READY, _pendingInteriorId);
+            bool intReady = _pendingInteriorId > 0 && Function.Call<bool>(Hash.IS_INTERIOR_READY, _pendingInteriorId);
+            bool sceneLoaded = !Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_ACTIVE) ||
+                               Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_LOADED);
 
-            if (elapsedMs < 350.0 || (!colLoaded && elapsedMs < 1600.0) || (!intReady && elapsedMs < 1600.0))
+            if (elapsedMs < 400.0 || ((!colLoaded || !intReady || !sceneLoaded) && elapsedMs < 3200.0))
             {
                 me.IsPositionFrozen = true;
                 me.PositionNoOffset = _pendingInteriorPos;
@@ -836,7 +877,21 @@ namespace GrandCoopV.Client
                 return;
             }
 
+            if (Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_ACTIVE))
+            {
+                Function.Call(Hash.NEW_LOAD_SCENE_STOP);
+            }
+
             _pendingInteriorSettle = false;
+
+            // If an underground interior never became ready in Story Mode, return cleanly to the street door instead of dropping into void.
+            if (_pendingInteriorPos.Z < -50f && !intReady)
+            {
+                Notification.PostTicker("~y~Personal Garage:~w~ Underground interior unavailable right now — use Mechanic in F7 to deliver cars.", false);
+                ExitPropertyToStreet();
+                return;
+            }
+
             Vector3 finalPos = _pendingInteriorPos;
             using (OutputArgument gzArg = new OutputArgument())
             {
@@ -853,7 +908,7 @@ namespace GrandCoopV.Client
             me.Heading = _pendingInteriorHeading;
             me.Velocity = Vector3.Zero;
             me.IsPositionFrozen = false;
-            _interiorShieldUntil = now.AddMilliseconds(600);
+            _interiorShieldUntil = now.AddMilliseconds(800);
 
             if (_pendingInteriorSpawnShowroom)
             {

@@ -96,6 +96,36 @@ namespace GrandCoopV.Tests
                     Assert.True(w.DefaultAmmo > 0);
                 }
             }
+            for (int i = 0; i < OnlineContentCatalog.Vehicles.Length; i++)
+            {
+                Assert.True(OnlineContentCatalog.Vehicles[i].Price <= 125000, "Vehicle too expensive for Story Mode: " + OnlineContentCatalog.Vehicles[i].DisplayName);
+            }
+            for (int i = 0; i < OnlineContentCatalog.Weapons.Length; i++)
+            {
+                Assert.True(OnlineContentCatalog.Weapons[i].Price <= 5000, "Weapon too expensive for Story Mode: " + OnlineContentCatalog.Weapons[i].DisplayName);
+            }
+        }
+
+        [Fact]
+        public void OnlineOwnedStore_RoundTripsPurchasedVehiclesAndWeapons()
+        {
+            string raw = OnlineOwnedStore.Serialize(
+                new[] { "Deluxo", "kuruma2", "raiju" },
+                new[] { "weapon_raypistol", "WEAPON_HEAVYRIFLE" });
+
+            OnlineOwnedStore.Deserialize(raw, out HashSet<string> vehicles, out HashSet<string> weapons);
+            Assert.Equal(3, vehicles.Count);
+            Assert.Contains("deluxo", vehicles);
+            Assert.Contains("kuruma2", vehicles);
+            Assert.Contains("raiju", vehicles);
+            Assert.Equal(2, weapons.Count);
+            Assert.Contains("WEAPON_RAYPISTOL", weapons);
+            Assert.Contains("WEAPON_HEAVYRIFLE", weapons);
+
+            OnlineVehicleDef deluxo = OnlineContentCatalog.FindVehicleByModelHash(
+                unchecked((int)WeaponAttachmentCatalog.ComputeJoaat("deluxo")));
+            Assert.NotNull(deluxo);
+            Assert.Equal("deluxo", deluxo.ModelName);
         }
     }
 }
