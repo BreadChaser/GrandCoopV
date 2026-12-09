@@ -81,6 +81,16 @@ namespace GrandCoopV.Client
 
         private static readonly object _sharedFreemodeLock = new object();
         private static readonly HashSet<int> _sharedFreemodePlayerIds = new HashSet<int>();
+        private static readonly Dictionary<int, int> _sharedVoiceByPlayerId = new Dictionary<int, int>();
+
+        public static int GetVoicePreference(int playerId)
+        {
+            if (playerId == 0) return 0;
+            lock (_sharedFreemodeLock)
+            {
+                return _sharedVoiceByPlayerId.TryGetValue(playerId, out int voice) ? voice : 0;
+            }
+        }
 
         public static bool HasFreemodeProfile(int playerId)
         {
@@ -102,6 +112,7 @@ namespace GrandCoopV.Client
             public bool Enabled = false;
             public int Gender = 0; // 0 = Male (mp_m_freemode_01), 1 = Female (mp_f_freemode_01)
             public int StoryPed = 0; // 0 = Michael, 1 = Franklin, 2 = Trevor
+            public int Voice = 0; // 0 = Auto (Match Gender), 1..12 = GTA voice banks, 13 = Silent
 
             // Face heritage (0..45) & blend (0..100)
             public int Father = 0;
@@ -153,6 +164,7 @@ namespace GrandCoopV.Client
                 sb.Append(";en=").Append(Enabled ? 1 : 0);
                 sb.Append(";g=").Append(Gender);
                 sb.Append(";sp=").Append(StoryPed);
+                sb.Append(";vc=").Append(Voice);
                 sb.Append(";fa=").Append(Father);
                 sb.Append(";mo=").Append(Mother);
                 sb.Append(";sm=").Append(ShapeMix);
@@ -209,6 +221,7 @@ namespace GrandCoopV.Client
                         case "en": p.Enabled = (iv != 0); break;
                         case "g": p.Gender = Clamp(iv, 0, 1); break;
                         case "sp": p.StoryPed = Clamp(iv, 0, 2); break;
+                        case "vc": p.Voice = Clamp(iv, 0, GrandCoopV.Core.PartnerBanterCatalog.MaxVoiceIndex); break;
                         case "fa": p.Father = Clamp(iv, 0, 45); break;
                         case "mo": p.Mother = Clamp(iv, 0, 45); break;
                         case "sm": p.ShapeMix = Clamp(iv, 0, 100); break;

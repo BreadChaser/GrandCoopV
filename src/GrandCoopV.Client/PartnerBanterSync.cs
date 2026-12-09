@@ -37,6 +37,7 @@ namespace GrandCoopV.Client
         private int _lastConversationIndex = -1;
 
         private BanterTurn[] _activeTurns;
+        private int _activePartnerId;
         private int _nextTurnIndex;
         private bool _lastTurnWasPartner;
         private bool _speakerStartedTalking;
@@ -76,7 +77,7 @@ namespace GrandCoopV.Client
                 return;
             }
 
-            Ped partner = FindSoloPartnerPed(getRemotePlayerPed);
+            Ped partner = FindSoloPartnerPed(getRemotePlayerPed, out int partnerId);
             if (partner == null || !partner.Exists() || partner.IsDead || partner.IsRagdoll)
             {
                 _activeTurns = null;
@@ -84,6 +85,7 @@ namespace GrandCoopV.Client
                 _wasInSameVeh = false;
                 return;
             }
+            _activePartnerId = partnerId;
 
             if (_activeTurns != null && _nextTurnIndex < _activeTurns.Length)
             {
@@ -175,7 +177,7 @@ namespace GrandCoopV.Client
             if ((now - _lastPartnerReqUtc).TotalSeconds < ManualCooldownSec) return;
             if (!IsTalkControlJustPressed()) return;
 
-            Ped host = hostPlayerId != 0 ? getRemotePlayerPed(hostPlayerId) : FindSoloPartnerPed(getRemotePlayerPed);
+            Ped host = hostPlayerId != 0 ? getRemotePlayerPed(hostPlayerId) : FindSoloPartnerPed(getRemotePlayerPed, out _);
             if (host == null || !host.Exists() || host.Position.DistanceTo(me.Position) > OnFootTalkDist) return;
 
             _lastPartnerReqUtc = now;
@@ -197,8 +199,9 @@ namespace GrandCoopV.Client
             if (isHost)
             {
                 if (_activeTurns != null || (now - _lastBanterUtc).TotalSeconds < ManualCooldownSec) return;
-                Ped partner = FindSoloPartnerPed(getRemotePlayerPed);
+                Ped partner = FindSoloPartnerPed(getRemotePlayerPed, out int partnerId);
                 if (partner == null || !partner.Exists() || partner.IsDead) return;
+                _activePartnerId = partnerId;
 
                 bool sameVeh;
                 bool soloInVeh;
@@ -211,7 +214,7 @@ namespace GrandCoopV.Client
             else
             {
                 if ((now - _lastPartnerReqUtc).TotalSeconds < ManualCooldownSec) return;
-                Ped host = hostPlayerId != 0 ? getRemotePlayerPed(hostPlayerId) : FindSoloPartnerPed(getRemotePlayerPed);
+                Ped host = hostPlayerId != 0 ? getRemotePlayerPed(hostPlayerId) : FindSoloPartnerPed(getRemotePlayerPed, out _);
                 if (host == null || !host.Exists()) return;
 
                 bool sameVeh;
@@ -245,6 +248,7 @@ namespace GrandCoopV.Client
                 if (_activeTurns != null || (now - _lastBanterUtc).TotalSeconds < ManualCooldownSec) return;
                 Ped partner = getRemotePlayerPed(senderId);
                 if (partner == null || !partner.Exists() || partner.IsDead) return;
+                _activePartnerId = senderId;
 
                 bool sameVeh;
                 bool soloInVeh;
@@ -319,9 +323,14 @@ namespace GrandCoopV.Client
         {
             Ped speaker = turn.SpeakerIsPartner ? partner : host;
             Ped listener = turn.SpeakerIsPartner ? host : partner;
-            int voiceIdx = PartnerBanterCatalog.ResolveVoiceIndex(unchecked((uint)speaker.Model.Hash));
-            PlaySpeech(speaker, listener, turn.SpeechName, voiceIdx);
-            sendRelay(PartnerBanterCatalog.EncodeSpeakPacket(turn.SpeakerIsPartner, turn.SpeechName, voiceIdx));
+            int speakerPlayerId = turn.SpeakerIsPartner ? _activePartnerId : API.LocalPlayerID;
+            int preferredVoice = StoryCoopCharacterStudio.GetVoicePreference(speakerPlayerId);
+            int voiceIdx = PartnerBanterCatalog.ResolveVoiceIndex(unchecked((uint)speaker.Model.Hash), preferredVoice);
+            if (!PartnerBanterCatalog.IsMutedVoice(voiceIdx))
+            {
+                PlaySpeech(speaker, listener, turn.SpeechName, voiceIdx);
+                sendRelay(PartnerBanterCatalog.EncodeSpeakPacket(turn.SpeakerIsPartner, turn.SpeechName, voiceIdx));
+            }
 
             _lastTurnWasPartner = turn.SpeakerIsPartner;
             _speakerStartedTalking = IsAnySpeechPlaying(speaker);
@@ -329,11 +338,13 @@ namespace GrandCoopV.Client
             _speakerQuietSinceUtc = DateTime.MinValue;
         }
 
-        private static Ped FindSoloPartnerPed(Func<int, Ped> getRemotePlayerPed)
+        private static Ped FindSoloPartnerPed(Func<int, Ped> getRemotePlayerPed, out int partnerId)
         {
+            partnerId = 0;
             int[] others = API.Players.Keys.Where(id => id != API.LocalPlayerID).ToArray();
             if (others.Length != 1) return null;
-            return getRemotePlayerPed(others[0]);
+            partnerId = others[0];
+            return getRemotePlayerPed(partnerId);
         }
 
         private static float MeasureProximity(Ped a, Ped b, out bool sameVeh, out bool soloInVeh)
@@ -356,6 +367,7 @@ namespace GrandCoopV.Client
         private static void PlaySpeech(Ped ped, Ped listener, string speechName, int voiceIndex)
         {
             if (ped == null || !ped.Exists() || string.IsNullOrEmpty(speechName)) return;
+            if (PartnerBanterCatalog.IsMutedVoice(voiceIndex)) return;
             if (listener != null && listener.Exists() && ped.Handle != Game.Player.Character.Handle && !ped.IsInVehicle())
             {
                 Function.Call(Hash.TASK_LOOK_AT_ENTITY, ped.Handle, listener.Handle, 2200, 0, 2);

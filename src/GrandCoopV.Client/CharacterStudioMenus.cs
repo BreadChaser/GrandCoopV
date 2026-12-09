@@ -189,6 +189,21 @@ namespace GrandCoopV.Client
             };
             _studioMain.Add(_uiGenderList);
 
+            _uiVoiceList = new NativeListItem<string>(
+                "Character Voice",
+                "Voice for co-op banter & reactions. Scroll to preview; press Enter to hear another sample line.",
+                GrandCoopV.Core.PartnerBanterCatalog.GetVoiceDisplayNames());
+            _uiVoiceList.ItemChanged += (s, e) =>
+            {
+                if (_syncingStudioUi) return;
+                _profile.Voice = Clamp(_uiVoiceList.SelectedIndex, 0, GrandCoopV.Core.PartnerBanterCatalog.MaxVoiceIndex);
+                UpdateSharedFreemodeFlags();
+                PreviewSelectedVoice();
+                MarkModifiedAndApply(false);
+            };
+            _uiVoiceList.Activated += (s, e) => PreviewSelectedVoice();
+            _studioMain.Add(_uiVoiceList);
+
             _uiStoryPedList = new NativeListItem<string>("Story Protagonist Fallback", "Character used whenever Custom Online Character is turned OFF.", StoryPedNames);
             _uiStoryPedList.ItemChanged += (s, e) =>
             {
@@ -208,6 +223,28 @@ namespace GrandCoopV.Client
             NativeItem itemSave = new NativeItem("Save & Sync Profile Now", "Saves your look permanently to your server profile and broadcasts it to all players.");
             itemSave.Activated += (s, e) => SaveAndSyncProfile(true);
             _studioMain.Add(itemSave);
+        }
+
+        private void PreviewSelectedVoice()
+        {
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead) return;
+            int resolved = GrandCoopV.Core.PartnerBanterCatalog.ResolveVoiceIndex(unchecked((uint)me.Model.Hash), _profile.Voice);
+            Function.Call(Hash.STOP_CURRENT_PLAYING_AMBIENT_SPEECH, me.Handle);
+            if (GrandCoopV.Core.PartnerBanterCatalog.IsMutedVoice(resolved)) return;
+
+            string[] samples = { "GENERIC_HOWS_IT_GOING", "CHAT_STATE", "GENERIC_HI", "GENERIC_INSULT_MED" };
+            string speech = samples[_voicePreviewCycle % samples.Length];
+            _voicePreviewCycle++;
+            string voiceName = GrandCoopV.Core.PartnerBanterCatalog.ResolveVoiceName(resolved);
+            if (!string.IsNullOrEmpty(voiceName))
+            {
+                Function.Call(Hash.PLAY_PED_AMBIENT_SPEECH_WITH_VOICE_NATIVE, me.Handle, speech, voiceName, "SPEECH_PARAMS_FORCE_NORMAL_CLEAR", 0);
+            }
+            else
+            {
+                Function.Call(Hash.PLAY_PED_AMBIENT_SPEECH_NATIVE, me.Handle, speech, "SPEECH_PARAMS_FORCE_NORMAL_CLEAR", 0);
+            }
         }
 
         private static string GetOutfitSlotsFilePath()
@@ -476,6 +513,7 @@ namespace GrandCoopV.Client
             {
                 if (_uiEnabledChk != null) _uiEnabledChk.Checked = _profile.Enabled;
                 if (_uiGenderList != null) _uiGenderList.SelectedIndex = Clamp(_profile.Gender, 0, 1);
+                if (_uiVoiceList != null) _uiVoiceList.SelectedIndex = Clamp(_profile.Voice, 0, GrandCoopV.Core.PartnerBanterCatalog.MaxVoiceIndex);
                 if (_uiStoryPedList != null) _uiStoryPedList.SelectedIndex = Clamp(_profile.StoryPed, 0, StoryPedNames.Length - 1);
                 if (_uiFatherList != null) _uiFatherList.SelectedIndex = Clamp(_profile.Father, 0, ParentNames.Length - 1);
                 if (_uiMotherList != null) _uiMotherList.SelectedIndex = Clamp(_profile.Mother, 0, ParentNames.Length - 1);

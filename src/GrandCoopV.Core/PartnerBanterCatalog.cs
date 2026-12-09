@@ -67,10 +67,45 @@ namespace GrandCoopV.Core
 
         public const int VoiceNative = 0;
         public const int VoiceMpMale = 1;
-        public const int VoiceMpFemale = 2;
+        public const int VoiceMpFemale = 9;
+        public const int VoiceMuted = 13;
+        public const int MaxVoiceIndex = 13;
 
-        private const string MpMaleVoiceName = "A_M_Y_STWHI_01_WHITE_FULL_01";
-        private const string MpFemaleVoiceName = "A_F_Y_HIPSTER_01_WHITE_FULL_01";
+        private static readonly string[] VoiceDisplayNames =
+        {
+            "Auto (Match Gender)",
+            "Male - Street Casual",
+            "Male - Street Deep",
+            "Male - Gang / Tough",
+            "Male - Latino / Vagos",
+            "Male - Biker / Gruff",
+            "Male - Hipster / Chill",
+            "Male - Business",
+            "Male - Country / Raspy",
+            "Female - Casual",
+            "Female - Tough / Street",
+            "Female - Business",
+            "Female - Beach / Chill",
+            "Silent (Muted)"
+        };
+
+        private static readonly string[] VoiceBankNames =
+        {
+            string.Empty,
+            "A_M_Y_STWHI_01_WHITE_FULL_01",
+            "A_M_Y_STBLA_01_BLACK_FULL_01",
+            "G_M_Y_FAMCA_01_BLACK_FULL_01",
+            "G_M_Y_MEXGOON_01_LATINO_FULL_01",
+            "G_M_Y_LOST_01_WHITE_FULL_01",
+            "A_M_Y_HIPSTER_01_WHITE_FULL_01",
+            "A_M_Y_BUSINESS_01_WHITE_FULL_01",
+            "A_M_M_SALTON_01_WHITE_FULL_01",
+            "A_F_Y_HIPSTER_01_WHITE_FULL_01",
+            "A_F_Y_EASTSA_01_LATINO_FULL_01",
+            "A_F_Y_BUSINESS_01_WHITE_FULL_01",
+            "A_F_Y_BEACH_01_WHITE_FULL_01",
+            string.Empty
+        };
 
         private static BanterTurn H(string speech) => new BanterTurn(false, speech);
         private static BanterTurn P(string speech) => new BanterTurn(true, speech);
@@ -182,8 +217,21 @@ namespace GrandCoopV.Core
             return HostProtagonist.Other;
         }
 
-        public static int ResolveVoiceIndex(uint modelHash)
+        public static string[] GetVoiceDisplayNames()
         {
+            var copy = new string[VoiceDisplayNames.Length];
+            Array.Copy(VoiceDisplayNames, copy, VoiceDisplayNames.Length);
+            return copy;
+        }
+
+        public static bool IsMutedVoice(int voiceIndex)
+        {
+            return voiceIndex == VoiceMuted;
+        }
+
+        public static int ResolveVoiceIndex(uint modelHash, int preferredVoice = 0)
+        {
+            if (preferredVoice > 0 && preferredVoice <= MaxVoiceIndex) return preferredVoice;
             if (modelHash == MpMaleFreemodeHash) return VoiceMpMale;
             if (modelHash == MpFemaleFreemodeHash) return VoiceMpFemale;
             return VoiceNative;
@@ -191,9 +239,8 @@ namespace GrandCoopV.Core
 
         public static string ResolveVoiceName(int voiceIndex)
         {
-            if (voiceIndex == VoiceMpMale) return MpMaleVoiceName;
-            if (voiceIndex == VoiceMpFemale) return MpFemaleVoiceName;
-            return string.Empty;
+            if (voiceIndex <= 0 || voiceIndex >= VoiceBankNames.Length) return string.Empty;
+            return VoiceBankNames[voiceIndex];
         }
 
         public static BanterConversation PickConversation(
@@ -222,7 +269,7 @@ namespace GrandCoopV.Core
         {
             string role = speakerIsPartner ? "P" : "H";
             string safeSpeech = SanitizeSpeech(speechName);
-            int safeVoice = voiceIndex == VoiceMpMale || voiceIndex == VoiceMpFemale ? voiceIndex : VoiceNative;
+            int safeVoice = (voiceIndex >= VoiceNative && voiceIndex <= MaxVoiceIndex) ? voiceIndex : VoiceNative;
             return PacketDict + "|S|" + role + "|" + safeSpeech + "|" + safeVoice;
         }
 
@@ -247,7 +294,7 @@ namespace GrandCoopV.Core
             if (string.IsNullOrEmpty(speech)) return false;
 
             if (!int.TryParse(parts[3], out int voiceIdx)) return false;
-            if (voiceIdx < VoiceNative || voiceIdx > VoiceMpFemale) voiceIdx = VoiceNative;
+            if (voiceIdx < VoiceNative || voiceIdx > MaxVoiceIndex) voiceIdx = VoiceNative;
 
             packet = new BanterSpeakPacket(speakerIsPartner, speech, voiceIdx);
             return true;
