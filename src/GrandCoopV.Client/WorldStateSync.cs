@@ -176,17 +176,19 @@ namespace GrandCoopV.Client
                         UncapAndPinInterior(myInt, myPos);
                     }
 
-                    // Rescue Partner if they slipped through an interior floor before collision finished streaming
-                    if (hostInt > 0 && hostPos.LengthSquared() > 1f && !me.IsInVehicle() && !me.IsDead &&
-                        me.IsFalling && me.Position.Z < hostPos.Z - 6.0f &&
-                        me.Position.DistanceTo2D(hostPos) < 60f &&
-                        (DateTime.UtcNow - _lastVoidRescueAt).TotalSeconds >= 2.0)
+                    // Rescue Partner if they slipped through an interior floor or outside an elevator wall into the void
+                    if (hostPos.LengthSquared() > 1f &&
+                        InteriorSyncPolicy.ShouldRescuePartnerFromInteriorVoid(
+                            hostInt, myInt, me.IsInVehicle(), me.IsDead,
+                            me.Position.Z, hostPos.Z, me.Position.DistanceTo2D(hostPos),
+                            me.Velocity.Z, me.IsFalling) &&
+                        (DateTime.UtcNow - _lastVoidRescueAt).TotalSeconds >= 1.5)
                     {
                         _lastVoidRescueAt = DateTime.UtcNow;
                         Function.Call(Hash.REQUEST_COLLISION_AT_COORD, hostPos.X, hostPos.Y, hostPos.Z);
-                        me.PositionNoOffset = hostPos + new Vector3(0f, 0f, 0.35f);
+                        me.PositionNoOffset = hostPos + new Vector3(0f, 0f, 0.25f);
                         me.Velocity = Vector3.Zero;
-                        _sendTelemetry("PARTNER_INTERIOR_VOID_RESCUE int=" + hostInt);
+                        _sendTelemetry("PARTNER_INTERIOR_VOID_RESCUE int=" + hostInt + " myInt=" + myInt);
                     }
                 }
 

@@ -535,11 +535,64 @@ namespace GrandCoopV.Client
             }
 
             if (targetingHost && TryRequestWingmanRegroup(buddyVeh, buddyVeh == null && HostRecentlyNeededWingman)) return;
-            _worldState.EnsurePartnerInteriorLoaded(dest, me, GetHostRemotePed());
+
+            Ped hostRemotePed = GetHostRemotePed();
+            Vector3 anchorPos = dest;
+            int targetInt = 0;
+            if (hostRemotePed != null && hostRemotePed.Exists())
+            {
+                Vector3 hostLive = hostRemotePed.Position;
+                if (hostLive.DistanceTo(dest) < 8f)
+                {
+                    anchorPos = hostLive;
+                    targetInt = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, hostRemotePed.Handle);
+                }
+            }
+            if (targetInt <= 0) targetInt = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, anchorPos.X, anchorPos.Y, anchorPos.Z);
+
+            if (targetInt > 0)
+            {
+                _worldState.EnsurePartnerInteriorLoaded(anchorPos, me, hostRemotePed);
+                Function.Call(Hash.NEW_LOAD_SCENE_START_SPHERE, anchorPos.X, anchorPos.Y, anchorPos.Z, 20f, 0);
+                // Keep Partner inside the exact same interior room as Host (never 2.2m behind an elevator/vault wall in the void!)
+                if (Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, dest.X, dest.Y, dest.Z) != targetInt)
+                {
+                    Vector3 fwd = (hostRemotePed != null && hostRemotePed.Exists()) ? hostRemotePed.ForwardVector : Vector3.RelativeFront;
+                    Vector3 right = (hostRemotePed != null && hostRemotePed.Exists()) ? hostRemotePed.RightVector : Vector3.RelativeRight;
+                    Vector3[] probes = new Vector3[]
+                    {
+                        anchorPos + fwd * 1.1f + new Vector3(0f, 0f, 0.15f),
+                        anchorPos + right * 1.0f + new Vector3(0f, 0f, 0.15f),
+                        anchorPos - right * 1.0f + new Vector3(0f, 0f, 0.15f),
+                        anchorPos - fwd * 1.0f + new Vector3(0f, 0f, 0.15f),
+                        anchorPos + new Vector3(0f, 0f, 0.15f)
+                    };
+                    dest = anchorPos + new Vector3(0f, 0f, 0.15f);
+                    for (int pIdx = 0; pIdx < probes.Length; pIdx++)
+                    {
+                        Vector3 cand = probes[pIdx];
+                        if (Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, cand.X, cand.Y, cand.Z) == targetInt)
+                        {
+                            dest = cand;
+                            break;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                _worldState.EnsurePartnerInteriorLoaded(dest, me, hostRemotePed);
+            }
+
             Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
             if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
             {
                 me.CurrentVehicle.Position = dest + new Vector3(0, 0, 1.0f);
+            }
+            else if (targetInt > 0)
+            {
+                me.PositionNoOffset = dest;
+                me.Velocity = Vector3.Zero;
             }
             else
             {

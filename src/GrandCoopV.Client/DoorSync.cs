@@ -144,6 +144,11 @@ namespace GrandCoopV.Client
         private static readonly HashSet<int> AutoOpenGarageDoorModels = BuildAutoOpenGarageDoorModels();
         private static readonly HashSet<int> SlidingGateModels = BuildSlidingGateModels();
 
+        public static bool IsGateOrGarageDoorModel(int modelHash)
+        {
+            return modelHash != 0 && (SlidingGateModels.Contains(modelHash) || AutoOpenGarageDoorModels.Contains(modelHash));
+        }
+
         private static HashSet<int> BuildSlidingGateModels()
         {
             string[] names = new string[]

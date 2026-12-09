@@ -465,8 +465,7 @@ namespace GrandCoopV.Client
                     Notification.PostTicker("~g~Grand Coop V:~w~ Health & Armor restored!", false);
                     return true;
                 case "CLEAR_WANTED":
-                    Game.Player.WantedLevel = 0;
-                    Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
+                    ClearLocalWantedLevelCompletely();
                     _lastAppliedHostWanted = 0;
                     _wantedClearSuppressUntil = DateTime.UtcNow.AddSeconds(WantedClearSuppressSeconds);
                     Notification.PostTicker("~g~Grand Coop V:~w~ Wanted level cleared!", false);
@@ -744,10 +743,21 @@ namespace GrandCoopV.Client
             }
         }
 
+        private static void ClearLocalWantedLevelCompletely()
+        {
+            int playerHandle = Game.Player.Handle;
+            Function.Call(Hash.CLEAR_PLAYER_WANTED_LEVEL, playerHandle);
+            Game.Player.WantedLevel = 0;
+            Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, playerHandle, false);
+            if (Function.Call<int>(Hash.GET_FAKE_WANTED_LEVEL) > 0)
+            {
+                Function.Call(Hash.SET_FAKE_WANTED_LEVEL, 0);
+            }
+        }
+
         private void ClearWantedBoth()
         {
-            Game.Player.WantedLevel = 0;
-            Function.Call(Hash.SET_PLAYER_WANTED_LEVEL_NOW, Game.Player.Handle, false);
+            ClearLocalWantedLevelCompletely();
             _lastAppliedHostWanted = 0;
             _wantedClearSuppressUntil = DateTime.UtcNow.AddSeconds(WantedClearSuppressSeconds);
             API.SendCustomEvent(EVT_COOP_CMD, "CLEAR_WANTED");
