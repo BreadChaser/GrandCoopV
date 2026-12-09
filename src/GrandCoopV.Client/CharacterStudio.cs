@@ -60,6 +60,10 @@ namespace GrandCoopV.Client
         private NativeMenu _presetsMenu = null;
         private readonly Dictionary<int, SavedOutfitSlot> _savedOutfitSlots = new Dictionary<int, SavedOutfitSlot>();
         private readonly Dictionary<int, NativeListItem<string>> _uiOutfitSlotItems = new Dictionary<int, NativeListItem<string>>();
+        private NativeCheckboxItem _uiAutoProtagOutfitsChk = null;
+        private bool _autoSwitchProtagOutfits = false;
+        private int _lastAutoProtagSlot = 0;
+        private DateTime _lastAutoProtagTick = DateTime.MinValue;
         private NativeMenu _faceMenu = null;
         private NativeMenu _clothingMenu = null;
         private NativeMenu _gearMenu = null;
@@ -107,6 +111,7 @@ namespace GrandCoopV.Client
             CoopSessionBus.CloseStudio = CloseStudioSilently;
             CoopSessionBus.OpenPersonalGarage = () => _personalGarage?.OpenMainMenu();
             CoopSessionBus.HasFreemodeProfile = HasFreemodeProfile;
+            LoadSavedOutfitSlotsFromDisk();
             UpdateSharedFreemodeFlags();
 
             CoopSessionBus.RoleChanged += OnRoleSessionChanged;
@@ -253,6 +258,7 @@ namespace GrandCoopV.Client
         private void OnRoleSessionChanged(bool hadRole, bool wasHost, bool isHost, int hostId)
         {
             if (!_running) return;
+            _lastAutoProtagSlot = 0;
             if (hostId != 0) _appliedRemoteStates.Remove(hostId);
             UpdateSharedFreemodeFlags();
 
@@ -480,6 +486,14 @@ namespace GrandCoopV.Client
                 MaintainLocalFreemodeAppearance();
             }
 
+            // Optional auto-switch of Saved Outfit Slots 1-3 (Michael/Franklin/Trevor) following Host's protagonist
+            if (_roleKnown && !_isHostRole && _profileLoadedFromServer && _autoSwitchProtagOutfits && _profile.Enabled && !_pendingLocalApply &&
+                (now - _lastAutoProtagTick).TotalMilliseconds >= 400.0)
+            {
+                _lastAutoProtagTick = now;
+                TickAutoProtagonistOutfitSwitch();
+            }
+
             // Debounced live save & sync flush while editing in Studio
             if (_dirty && !_pendingLocalApply && (now - _lastLiveSyncSentAt).TotalMilliseconds >= 1500.0)
             {
@@ -692,6 +706,31 @@ namespace GrandCoopV.Client
             _lastLocalAppliedPedHandle = me.Handle;
             _lastLocalAppliedProfileHash = curProfileHash;
             _lastLocalAppliedModelHash = me.Model.Hash;
+        }
+
+        private void TickAutoProtagonistOutfitSwitch()
+        {
+            if (_currentHostPlayerId == 0) return;
+            if (_studioPool != null && _studioPool.AreAnyVisible) return;
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING)) return;
+
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || me.IsDead || !IsFreemodeModel(me.Model.Hash)) return;
+
+            Ped hostPed = GetRemotePlayerPed(_currentHostPlayerId);
+            if (hostPed == null || !hostPed.Exists()) return;
+
+            int targetSlot = SavedOutfitSlotStore.GetAutoSlotForHostProtagonist(hostPed.Model.Hash);
+            if (targetSlot == 0 || targetSlot == _lastAutoProtagSlot) return;
+
+            _lastAutoProtagSlot = targetSlot;
+            if (!_savedOutfitSlots.TryGetValue(targetSlot, out SavedOutfitSlot saved) || saved == null) return;
+
+            saved.ApplyTo(_profile.CompDraw, _profile.CompTex, _profile.PropDraw, _profile.PropTex);
+            MarkModifiedAndApply(true);
+            SyncStudioUiFromProfile();
+            string label = SavedOutfitSlotStore.GetProtagonistLabelForSlot(targetSlot) ?? ("Slot " + targetSlot);
+            Notification.PostTicker("~g~Outfit Auto-Switch:~w~ Equipped Slot " + targetSlot + " (" + label + ").", false);
         }
 
         private void ApplyRemoteProfileIfNeeded(int playerId, CharProfile prof, int profileHash)
