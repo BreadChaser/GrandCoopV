@@ -30,7 +30,9 @@ namespace GrandCoopV.Core
         public const int GoneShotWindowMs = 450;
         public const float MaxHitDistance = 140f;
         public const int DefaultHitWeapon = 0x1B06D571; // WEAPON_PISTOL
+        public const float ExistingWorldPropBindRadius = 3.2f;
         private const float MoveEpsilon = 0.15f;
+        private const float BoundWorldMoveEpsilon = 0.08f;
         private const float RotEpsilon = 2.0f;
 
         // Keeps the nearest `max` props (key = distance to the Host) in ascending distance order.
@@ -69,6 +71,22 @@ namespace GrandCoopV.Core
 
         // Prop health 0 means "not damageable" for many world objects; never copy that onto a mirror (it would break it).
         public static bool ShouldApplyHealth(int hostHealth, int mirrorHealth) => hostHealth > 0 && hostHealth != mirrorHealth;
+
+        // True when a Partner map/interior prop bound to a Host mission entity (e.g. sliding bank shutter or vault door)
+        // has drifted from Host's scripted position or rotation and should be moved in lockstep.
+        public static bool ShouldUpdateBoundWorldProp(
+            float curX, float curY, float curZ,
+            float curRx, float curRy, float curRz,
+            MissionPropEntry target)
+        {
+            float dx = curX - target.X;
+            float dy = curY - target.Y;
+            float dz = curZ - target.Z;
+            if ((dx * dx + dy * dy + dz * dz) > BoundWorldMoveEpsilon * BoundWorldMoveEpsilon) return true;
+            return AngleDiff(curRx, target.Rx) > RotEpsilon ||
+                   AngleDiff(curRy, target.Ry) > RotEpsilon ||
+                   AngleDiff(curRz, target.Rz) > RotEpsilon;
+        }
 
         public static int ResolveHitWeapon(int requested, bool isValidWeapon) => isValidWeapon ? requested : DefaultHitWeapon;
 

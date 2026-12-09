@@ -56,6 +56,7 @@ namespace GrandCoopV.Client
 
         // Partner state
         private readonly Dictionary<int, Mirror> _mirrors = new Dictionary<int, Mirror>();
+        private readonly Dictionary<int, Prop> _missionWorldBindings = new Dictionary<int, Prop>();
         private readonly Dictionary<int, Prop> _worldBindings = new Dictionary<int, Prop>();
         private List<MissionPropEntry> _lastSnapshot = new List<MissionPropEntry>();
         private DateTime _lastSnapshotAt = DateTime.MinValue;
@@ -71,7 +72,7 @@ namespace GrandCoopV.Client
             _telemetry = telemetry;
         }
 
-        public int MirrorCount => _mirrors.Count;
+        public int MirrorCount => _mirrors.Count + _missionWorldBindings.Count;
         public int HostPropCount => _lastMissionPropCount;
 
         public bool IsManagedHandle(int handle)
@@ -106,6 +107,7 @@ namespace GrandCoopV.Client
         {
             foreach (KeyValuePair<int, Mirror> kv in _mirrors) DeleteEntity(kv.Value.Entity);
             _mirrors.Clear();
+            _missionWorldBindings.Clear();
             _worldBindings.Clear();
             _lastSnapshot = new List<MissionPropEntry>();
             ResetHostState();
@@ -301,7 +303,8 @@ namespace GrandCoopV.Client
             }
 
             // Retry mirrors that could not be created yet (model still streaming in).
-            if (_lastSnapshot.Count > _mirrors.Count && (now - _lastApply).TotalMilliseconds >= 400) ApplySnapshot(_lastSnapshot);
+            int syncedCount = _mirrors.Count + _missionWorldBindings.Count + _worldBindings.Count;
+            if (_lastSnapshot.Count > syncedCount && (now - _lastApply).TotalMilliseconds >= 400) ApplySnapshot(_lastSnapshot);
 
             if (_mirrors.Count > 0) DetectMirrorHits(now);
         }
@@ -310,6 +313,7 @@ namespace GrandCoopV.Client
         {
             _lastApply = DateTime.UtcNow;
             var seenMirrors = new HashSet<int>();
+            var seenMissionWorld = new HashSet<int>();
             var seenWorld = new HashSet<int>();
             for (int i = 0; i < entries.Count; i++)
             {
@@ -321,14 +325,19 @@ namespace GrandCoopV.Client
                     continue;
                 }
 
-                seenMirrors.Add(e.Id);
                 Mirror m;
                 if (_mirrors.TryGetValue(e.Id, out m) && m.Entity != null && m.Entity.Exists())
                 {
+                    seenMirrors.Add(e.Id);
                     UpdateMirror(m, e);
+                }
+                else if (TrySyncExistingWorldMissionProp(e))
+                {
+                    seenMissionWorld.Add(e.Id);
                 }
                 else if (TryCreateMirror(e, out m))
                 {
+                    seenMirrors.Add(e.Id);
                     _mirrors[e.Id] = m;
                 }
             }
@@ -349,17 +358,47 @@ namespace GrandCoopV.Client
                 }
             }
 
-            List<int> goneWorld = null;
-            foreach (int id in _worldBindings.Keys)
+            PruneDictionaryKeys(_missionWorldBindings, seenMissionWorld);
+            PruneDictionaryKeys(_worldBindings, seenWorld);
+        }
+
+        private static void PruneDictionaryKeys(Dictionary<int, Prop> map, HashSet<int> seen)
+        {
+            List<int> gone = null;
+            foreach (int id in map.Keys)
             {
-                if (seenWorld.Contains(id)) continue;
-                if (goneWorld == null) goneWorld = new List<int>();
-                goneWorld.Add(id);
+                if (seen.Contains(id)) continue;
+                if (gone == null) gone = new List<int>();
+                gone.Add(id);
             }
-            if (goneWorld != null)
+            if (gone != null)
             {
-                for (int i = 0; i < goneWorld.Count; i++) _worldBindings.Remove(goneWorld[i]);
+                for (int i = 0; i < gone.Count; i++) map.Remove(gone[i]);
             }
+        }
+
+        private bool TrySyncExistingWorldMissionProp(MissionPropEntry e)
+        {
+            var targetPos = new Vector3(e.X, e.Y, e.Z);
+            Prop bound;
+            if (!_missionWorldBindings.TryGetValue(e.Id, out bound) || bound == null || !bound.Exists())
+            {
+                bound = FindExistingWorldPropAt(e.ModelHash, targetPos, MissionPropSyncCore.ExistingWorldPropBindRadius);
+                if (bound == null) return false;
+                _missionWorldBindings[e.Id] = bound;
+            }
+
+            Vector3 curPos = bound.Position;
+            Vector3 curRot = bound.Rotation;
+            if (MissionPropSyncCore.ShouldUpdateBoundWorldProp(curPos.X, curPos.Y, curPos.Z, curRot.X, curRot.Y, curRot.Z, e))
+            {
+                bound.IsPositionFrozen = false;
+                bound.PositionNoOffset = targetPos;
+                bound.Rotation = new Vector3(e.Rx, e.Ry, e.Rz);
+                bound.Velocity = Vector3.Zero;
+                bound.IsPositionFrozen = true;
+            }
+            return true;
         }
 
         private void ApplyWorldDynamicProp(MissionPropEntry e)
@@ -441,18 +480,30 @@ namespace GrandCoopV.Client
         {
             Prop[] nearby = World.GetNearbyProps(pos, radius);
             if (nearby == null || nearby.Length == 0) return null;
+            Prop best = null;
+            float bestDist = float.MaxValue;
             for (int i = 0; i < nearby.Length; i++)
             {
                 Prop p = nearby[i];
                 if (p == null || !p.Exists() || p.Model.Hash != modelHash) continue;
-                if (IsManagedHandle(p.Handle)) continue;
-                return p;
+                int h = p.Handle;
+                if (IsManagedHandle(h) || IsAlreadyWorldBound(h)) continue;
+                float d = p.Position.DistanceTo(pos);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = p;
+                }
             }
-            return null;
+            return best;
         }
 
         private bool IsAlreadyWorldBound(int handle)
         {
+            foreach (KeyValuePair<int, Prop> kv in _missionWorldBindings)
+            {
+                if (kv.Value != null && kv.Value.Exists() && kv.Value.Handle == handle) return true;
+            }
             foreach (KeyValuePair<int, Prop> kv in _worldBindings)
             {
                 if (kv.Value != null && kv.Value.Exists() && kv.Value.Handle == handle) return true;
@@ -473,15 +524,6 @@ namespace GrandCoopV.Client
 
             var pos = new Vector3(e.X, e.Y, e.Z);
             var rot = new Vector3(e.Rx, e.Ry, e.Rz);
-
-            // Never spawn a duplicate mirror on top of an existing world/interior prop of the same model
-            // (e.g. slaughterhouse machines that Host's mission script marked as mission entities).
-            Prop existingWorldProp = FindExistingWorldPropAt(e.ModelHash, pos, 1.8f);
-            if (existingWorldProp != null)
-            {
-                model.MarkAsNoLongerNeeded();
-                return false;
-            }
 
             Prop prop = World.CreateProp(model, pos, rot, !e.IsStationary, false);
             model.MarkAsNoLongerNeeded();

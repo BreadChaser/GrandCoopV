@@ -115,6 +115,22 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void ShouldUpdateBoundWorldProp_DetectsScriptedShutterSlidesAndWrappedAngles()
+        {
+            // Prologue bank garage shutter sliding up from z=82.5 -> z=84.0
+            var raisedShutter = new MissionPropEntry(421932, unchecked((int)0xB297281Bu), 5320.6f, -5188.5f, 84.0f, 0f, 0f, 90f, 1000, 3);
+            Assert.True(MissionPropSyncCore.ShouldUpdateBoundWorldProp(5320.6f, -5188.5f, 82.5f, 0f, 0f, 90f, raisedShutter));
+
+            // Stationary prop within 8cm & 2 deg stays untouched
+            Assert.False(MissionPropSyncCore.ShouldUpdateBoundWorldProp(5320.62f, -5188.51f, 84.02f, 0.5f, -0.5f, 91.0f, raisedShutter));
+
+            // Wrapped yaw (359 deg vs 0.5 deg = 1.5 deg diff) stays untouched; 10 deg door swing updates
+            var doorTarget = new MissionPropEntry(780588, unchecked((int)0x7A4789EEu), 5320.6f, -5188.6f, 82.5f, 0f, 0f, 0.5f, 1000, 3);
+            Assert.False(MissionPropSyncCore.ShouldUpdateBoundWorldProp(5320.6f, -5188.6f, 82.5f, 0f, 0f, 359f, doorTarget));
+            Assert.True(MissionPropSyncCore.ShouldUpdateBoundWorldProp(5320.6f, -5188.6f, 82.5f, 0f, 0f, 349f, doorTarget));
+        }
+
+        [Fact]
         public void ShouldReportMirrorHit_BlocksStreamOutAndVehicleBumpsWithoutRecentShot()
         {
             // Streamed-out container at 160m with no recent shot MUST NEVER fire a bullet on Host
