@@ -54,6 +54,16 @@ namespace GrandCoopV.Core
             return sameModel && distance < duplicateRadius;
         }
 
+        // RemoteVehicleCollisionShield must NEVER disable collision on a vehicle driven by the local player
+        // (otherwise Partner phases straight through Host's traffic and friends' cars). Only ghost for a
+        // single frame when two non-driven vehicles of the exact same model are stacked inside each other.
+        public static bool ShouldShieldOverlappingRemotePairThisFrame(
+            bool sameModel, float distanceMeters, bool eitherVehicleDrivenByLocalPlayer)
+        {
+            if (eitherVehicleDrivenByLocalPlayer || !sameModel) return false;
+            return distanceMeters >= 0f && distanceMeters < 1.8f;
+        }
+
         public static bool ShouldPartnerDropStrayLocalVehicle(PartnerLocalVehicleCheck c)
         {
             if (c == null) return false;

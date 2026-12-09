@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 using GTA;
 using GTA.Native;
+using GrandCoopV.Core;
 
 namespace GrandCoopV.Client
 {
-    // Per-frame no-collision shield between overlapping remote synced vehicles
-    // and between remote synced vehicles and Partner's local/parked vehicles.
+    // One-frame overlap guard strictly for exact same-model stacked duplicate vehicles.
+    // Never disables collision on the local player's driven vehicle or between distinct traffic cars.
     internal static class RemoteVehicleCollisionShield
     {
         public static void Apply(
@@ -26,47 +27,49 @@ namespace GrandCoopV.Client
             {
                 Vehicle rvA = remoteVehs[i];
                 if (rvA == null || !rvA.Exists() || isWingman(rvA.Handle)) continue;
+                bool rvAIsLocalDriven = myCurVehHandle != 0 && rvA.Handle == myCurVehHandle;
 
-                if (!isHost)
+                // Never ghost Partner's currently driven vehicle (myCurVeh): it must collide normally with
+                // all traffic and Host's cars. Only shield a parked local myLastVeh against an exact same-model stack.
+                if (!isHost && myLastVehHandle != 0 && myLastVehHandle != myCurVehHandle && !isWingman(myLastVehHandle))
                 {
-                    if (!isWingman(myCurVehHandle))
-                        ShieldLocalPair(rvA, myCurVeh, myCurVehHandle, isRemoteSyncedVehicle, getNoColRadius);
-                    if (myLastVehHandle != myCurVehHandle && !isWingman(myLastVehHandle))
-                    {
-                        ShieldLocalPair(rvA, myLastVeh, myLastVehHandle, isRemoteSyncedVehicle, getNoColRadius);
-                    }
+                    ShieldParkedDuplicatePair(rvA, myLastVeh, myLastVehHandle, rvAIsLocalDriven, isRemoteSyncedVehicle);
                 }
 
                 for (int j = i + 1; j < remoteVehs.Count; j++)
                 {
                     Vehicle rvB = remoteVehs[j];
                     if (rvB == null || !rvB.Exists() || rvB.Handle == rvA.Handle || isWingman(rvB.Handle)) continue;
-                    if (rvA.Position.DistanceTo(rvB.Position) < 3.4f)
+                    bool eitherDriven = rvAIsLocalDriven || (myCurVehHandle != 0 && rvB.Handle == myCurVehHandle);
+                    bool sameModel = rvA.Model.Hash == rvB.Model.Hash;
+                    float dist = rvA.Position.DistanceTo(rvB.Position);
+                    if (DuplicateVehiclePolicy.ShouldShieldOverlappingRemotePairThisFrame(sameModel, dist, eitherDriven))
                     {
-                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rvA.Handle, rvB.Handle, false);
-                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rvB.Handle, rvA.Handle, false);
+                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rvA.Handle, rvB.Handle, true);
+                        Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rvB.Handle, rvA.Handle, true);
                     }
                 }
             }
         }
 
-        private static void ShieldLocalPair(
+        private static void ShieldParkedDuplicatePair(
             Vehicle remoteVeh,
             Vehicle localVeh,
             int localVehHandle,
-            Func<int, bool> isRemoteSyncedVehicle,
-            Func<Vehicle, float> getNoColRadius)
+            bool remoteIsLocalDriven,
+            Func<int, bool> isRemoteSyncedVehicle)
         {
             if (localVeh == null || !localVeh.Exists() || localVehHandle == 0 || remoteVeh.Handle == localVehHandle)
                 return;
             if (isRemoteSyncedVehicle(localVehHandle))
                 return;
 
-            float rad = Math.Max(getNoColRadius(remoteVeh), getNoColRadius(localVeh));
-            if (remoteVeh.Position.DistanceTo(localVeh.Position) < rad)
+            bool sameModel = remoteVeh.Model.Hash == localVeh.Model.Hash;
+            float dist = remoteVeh.Position.DistanceTo(localVeh.Position);
+            if (DuplicateVehiclePolicy.ShouldShieldOverlappingRemotePairThisFrame(sameModel, dist, remoteIsLocalDriven))
             {
-                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, remoteVeh.Handle, localVeh.Handle, false);
-                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, localVeh.Handle, remoteVeh.Handle, false);
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, remoteVeh.Handle, localVeh.Handle, true);
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, localVeh.Handle, remoteVeh.Handle, true);
             }
         }
     }

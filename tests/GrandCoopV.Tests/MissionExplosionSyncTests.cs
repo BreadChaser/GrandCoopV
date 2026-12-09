@@ -155,5 +155,16 @@ namespace GrandCoopV.Tests
         {
             Assert.Equal(expected, DuplicateVehiclePolicy.ShouldDisableCollisionThisFrame(wingman, remotePlayer, occupant, sameModel, dist, 2.0f));
         }
+
+        [Theory]
+        [InlineData(true, 0.5f, true, false)]   // Partner's driven car NEVER loses collision
+        [InlineData(false, 1.0f, false, false)] // Different vehicle models ALWAYS collide (no phasing into traffic)
+        [InlineData(true, 2.5f, false, false)]  // Same model in adjacent lane (>1.8m): still collides
+        [InlineData(true, 1.2f, false, true)]   // Exact same-model stacked overlap (non-driven): 1-frame shield
+        public void RemoteVehicleCollisionShield_NeverGhostsDrivenOrDistinctVehicles(
+            bool sameModel, float dist, bool localDriven, bool expected)
+        {
+            Assert.Equal(expected, DuplicateVehiclePolicy.ShouldShieldOverlappingRemotePairThisFrame(sameModel, dist, localDriven));
+        }
     }
 }
