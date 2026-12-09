@@ -443,6 +443,41 @@ namespace GrandCoopV.Core
                    scriptName.IndexOf("cutscene", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        /// <summary>
+        /// Decides whether a remote player ped that is still locally seated in a vehicle (e.g. a motorcycle
+        /// passenger who got knocked off on their own screen) must be immediately ejected and moved to their
+        /// authoritative network position instead of staying glued to the moving bike/car.
+        /// </summary>
+        public static bool ShouldForceEjectRemotePlayerFromVehicle(
+            bool localInVehicle,
+            bool bikeSeatLockActive,
+            bool explicitBikeDismounted,
+            bool syncRagdoll,
+            byte syncSpeed,
+            bool syncHasCurrentVehicle,
+            float distFromVehicleToSyncPos,
+            float vehicleSpeedMps)
+        {
+            if (!localInVehicle || bikeSeatLockActive) return false;
+            if (explicitBikeDismounted || syncRagdoll) return true;
+
+            float safeSpeed = (!float.IsNaN(vehicleSpeedMps) && vehicleSpeedMps > 0f) ? vehicleSpeedMps : 0f;
+            bool validDist = !float.IsNaN(distFromVehicleToSyncPos) && !float.IsInfinity(distFromVehicleToSyncPos) && distFromVehicleToSyncPos >= 0f;
+            if (!validDist) return false;
+
+            // Peer network state already says on-foot (no CurrentVehicle and speed 0..3): eject as soon as position separates.
+            if (!syncHasCurrentVehicle && syncSpeed < 4)
+            {
+                float onFootThreshold = Math.Max(6.0f, safeSpeed * 0.45f);
+                return distFromVehicleToSyncPos > onFootThreshold;
+            }
+
+            // Even if CurrentVehicle/Speed reflection fields are stale (e.g. set by an earlier bike seat lock),
+            // a real passenger can never be 18m+ away from the vehicle they are seated in.
+            float hardSeparationThreshold = Math.Max(18.0f, safeSpeed * 0.9f);
+            return distFromVehicleToSyncPos > hardSeparationThreshold;
+        }
+
         private static float HorizLength(Vec3F v) => (float)Math.Sqrt((double)v.X * v.X + (double)v.Y * v.Y);
     }
 }
