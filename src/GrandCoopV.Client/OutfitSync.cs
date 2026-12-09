@@ -134,6 +134,7 @@ namespace GrandCoopV.Client
 
         // Per-protagonist outfit cache (so Michael, Franklin, AND Trevor all wear their exact Host clothes in cutscenes!)
         private readonly Dictionary<int, PedOutfit> _hostOutfitsByModel = new Dictionary<int, PedOutfit>();
+        private readonly Dictionary<int, PedOutfit> _hostUniformsByModel = new Dictionary<int, PedOutfit>();
         private readonly Dictionary<string, PedOutfit> _cutsceneSlotOutfits = new Dictionary<string, PedOutfit>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _lastHostCutsceneOutfitSigs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<int, string> _lastHostNearbyProtagSigs = new Dictionary<int, string>();
@@ -322,8 +323,9 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // Universal cutscene actor outfit scan: stream outfits of nearby cutscene peds whose model is unique in the scene.
-            // Skip models shared by 2+ nearby peds (e.g. Denise's two joggers, guards, crowd) so we never clone one NPC's look onto another.
+            // Universal cutscene actor outfit scan: stream outfits of nearby visible cutscene peds whose model is
+            // unique in the scene, plus shared body uniforms (components 3..11) when 2+ visible crew peds of the
+            // same model wear the exact same uniform (e.g. hc_gunman in Gruppe Sechs outfits).
             try
             {
                 Ped me = Game.Player.Character;
@@ -334,14 +336,21 @@ namespace GrandCoopV.Client
                     {
                         var candidatePeds = new List<Ped>(near.Length);
                         var candidateModels = new List<int>(near.Length);
+                        var groupedByModel = new Dictionary<int, List<Ped>>();
                         for (int i = 0; i < near.Length; i++)
                         {
                             Ped np = near[i];
-                            if (np == null || !np.Exists() || np.Handle == me.Handle || np.IsPlayer) continue;
+                            if (np == null || !np.Exists() || !np.IsVisible || np.Handle == me.Handle || np.IsPlayer) continue;
                             int mh = np.Model.Hash;
                             if (mh == 0) continue;
                             candidatePeds.Add(np);
                             candidateModels.Add(mh);
+                            if (!groupedByModel.TryGetValue(mh, out List<Ped> grp))
+                            {
+                                grp = new List<Ped>(2);
+                                groupedByModel[mh] = grp;
+                            }
+                            grp.Add(np);
                         }
 
                         HashSet<int> uniqueModels = PedOutfit.FindUniqueModelHashes(candidateModels);
@@ -361,6 +370,35 @@ namespace GrandCoopV.Client
                             }
                             sentCount++;
                         }
+
+                        foreach (KeyValuePair<int, List<Ped>> kv in groupedByModel)
+                        {
+                            if (sentCount >= 12) break;
+                            if (uniqueModels.Contains(kv.Key) || kv.Value.Count < 2) continue;
+                            CapturePedHandleOutfitStrings(kv.Value[0].Handle, out string firstCStr, out string firstPStr);
+                            if (!PedOutfit.TryParse(kv.Key, firstCStr, firstPStr, out PedOutfit firstOutfit)) continue;
+                            bool allSameUniform = true;
+                            for (int j = 1; j < kv.Value.Count; j++)
+                            {
+                                CapturePedHandleOutfitStrings(kv.Value[j].Handle, out string otherCStr, out string otherPStr);
+                                if (!PedOutfit.TryParse(kv.Key, otherCStr, otherPStr, out PedOutfit otherOutfit) ||
+                                    !PedOutfit.HasSameBodyUniform(firstOutfit, otherOutfit))
+                                {
+                                    allSameUniform = false;
+                                    break;
+                                }
+                            }
+                            if (!allSameUniform) continue;
+
+                            string uniformSlot = "UNIFORM_" + kv.Key.ToString("X", CultureInfo.InvariantCulture);
+                            string sig = kv.Key + "|" + firstCStr + "|" + firstPStr;
+                            if (force || !_lastHostCutsceneOutfitSigs.TryGetValue(uniformSlot, out string prev) || prev != sig)
+                            {
+                                _lastHostCutsceneOutfitSigs[uniformSlot] = sig;
+                                API.SendCustomEvent(CoopEvents.CoopCmd, "CS_OUTFIT", uniformSlot, kv.Key, firstCStr, firstPStr);
+                            }
+                            sentCount++;
+                        }
                     }
                 }
             }
@@ -373,13 +411,20 @@ namespace GrandCoopV.Client
             if (IsFreemodePedModel(modelHash)) return;
 
             if (!PedOutfit.TryParse(modelHash, compStr, propStr, out PedOutfit outfit)) return;
-            if (modelHash != 0)
+            if (!string.IsNullOrEmpty(slotName) && slotName.StartsWith("UNIFORM_", StringComparison.Ordinal))
             {
-                _hostOutfitsByModel[modelHash] = outfit;
+                if (modelHash != 0) _hostUniformsByModel[modelHash] = outfit;
             }
-            if (!string.IsNullOrEmpty(slotName))
+            else
             {
-                _cutsceneSlotOutfits[slotName] = outfit;
+                if (modelHash != 0)
+                {
+                    _hostOutfitsByModel[modelHash] = outfit;
+                }
+                if (!string.IsNullOrEmpty(slotName))
+                {
+                    _cutsceneSlotOutfits[slotName] = outfit;
+                }
             }
 
             // If a cutscene is currently playing on Partner, apply directly onto the live cutscene actor right away!
@@ -464,10 +509,10 @@ namespace GrandCoopV.Client
             ApplyPropsToPed(ped, outfit.PropIdx, outfit.PropTex);
         }
 
-        private static void ApplyComponentsToPedHandle(int pedHandle, int[] draw, int[] tex, int[] pal)
+        private static void ApplyComponentsToPedHandle(int pedHandle, int[] draw, int[] tex, int[] pal, int startComponent = 0)
         {
             if (pedHandle == 0 || !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle)) return;
-            for (int c = 0; c < PedOutfit.ComponentCount; c++)
+            for (int c = startComponent; c < PedOutfit.ComponentCount; c++)
             {
                 int curD = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, pedHandle, c);
                 int curT = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, pedHandle, c);
@@ -614,13 +659,14 @@ namespace GrandCoopV.Client
                 }
             }
 
-            // Apply synced outfits by exact model hash onto nearby cutscene actors whose model is unique in the scene
-            // (covers Dave, Steve, Lester, Amanda, etc. without cloning multi-instance models like joggers or guards).
+            // Apply synced outfits by exact model hash onto nearby visible cutscene actors whose model is unique,
+            // and apply shared body uniforms (components 3..11, preserving individual faces/hair 0..2) onto
+            // multi-instance crew models whose Host uniforms all matched.
             try
             {
                 Ped me = Game.Player.Character;
                 bool inCutscene = _isBuddyPlayingCutscene() || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
-                if (inCutscene && me != null && me.Exists() && _hostOutfitsByModel.Count > 0)
+                if (inCutscene && me != null && me.Exists() && (_hostOutfitsByModel.Count > 0 || _hostUniformsByModel.Count > 0))
                 {
                     Ped[] near = World.GetNearbyPeds(me.Position, 35f);
                     if (near != null && near.Length > 0)
@@ -630,7 +676,7 @@ namespace GrandCoopV.Client
                         for (int i = 0; i < near.Length; i++)
                         {
                             Ped np = near[i];
-                            if (np == null || !np.Exists() || np.Handle == me.Handle || np.IsPlayer) continue;
+                            if (np == null || !np.Exists() || !np.IsVisible || np.Handle == me.Handle || np.IsPlayer) continue;
                             int mh = np.Model.Hash;
                             if (mh == 0) continue;
                             candidatePeds.Add(np);
@@ -642,12 +688,21 @@ namespace GrandCoopV.Client
                         {
                             Ped np = candidatePeds[i];
                             int mh = candidateModels[i];
-                            if (appliedHandles.Contains(np.Handle) || !uniqueModels.Contains(mh)) continue;
-                            if (_hostOutfitsByModel.TryGetValue(mh, out PedOutfit o) && o != null && o.ModelHash == mh)
+                            if (appliedHandles.Contains(np.Handle)) continue;
+                            if (uniqueModels.Contains(mh))
+                            {
+                                if (_hostOutfitsByModel.TryGetValue(mh, out PedOutfit o) && o != null && o.ModelHash == mh)
+                                {
+                                    appliedHandles.Add(np.Handle);
+                                    ApplyComponentsToPedHandle(np.Handle, o.Draw, o.Tex, o.Pal);
+                                    ApplyPropsToPedHandle(np.Handle, o.PropIdx, o.PropTex);
+                                }
+                            }
+                            else if (_hostUniformsByModel.TryGetValue(mh, out PedOutfit u) && u != null && u.ModelHash == mh)
                             {
                                 appliedHandles.Add(np.Handle);
-                                ApplyComponentsToPedHandle(np.Handle, o.Draw, o.Tex, o.Pal);
-                                ApplyPropsToPedHandle(np.Handle, o.PropIdx, o.PropTex);
+                                ApplyComponentsToPedHandle(np.Handle, u.Draw, u.Tex, u.Pal, 3);
+                                ApplyPropsToPedHandle(np.Handle, u.PropIdx, u.PropTex);
                             }
                         }
                     }

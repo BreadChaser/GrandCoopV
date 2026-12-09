@@ -50,6 +50,23 @@ namespace GrandCoopV.Core
             drawable != desiredDrawable || texture != desiredTexture || palette != desiredPalette;
 
         /// <summary>
+        /// True when two peds of the same model wear the exact same body uniform (components 3..11:
+        /// torso, legs, bag, shoes, accessories, undershirt, armor, decals, tops), ignoring face/head (0),
+        /// mask (1), and hair (2). Lets cutscene sync dress multi-instance heist crew members (e.g. two
+        /// hc_gunman in Gruppe Sechs uniforms) without overwriting their individual faces.
+        /// </summary>
+        public static bool HasSameBodyUniform(PedOutfit a, PedOutfit b)
+        {
+            if (a == null || b == null || a.ModelHash == 0 || a.ModelHash != b.ModelHash) return false;
+            for (int c = 3; c < ComponentCount; c++)
+            {
+                if (a.Draw[c] != b.Draw[c] || a.Tex[c] != b.Tex[c] || a.Pal[c] != b.Pal[c])
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Returns non-zero ped model hashes that appear exactly once in a cutscene scene.
         /// Models shared by 2+ nearby peds (e.g. generic joggers, guards, or crowd NPCs) must not
         /// be synced or overwritten by model hash, or distinct NPCs become identical clones.

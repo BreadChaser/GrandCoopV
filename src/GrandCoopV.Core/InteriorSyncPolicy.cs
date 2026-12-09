@@ -31,5 +31,25 @@ namespace GrandCoopV.Core
             if (pinnedInteriorId == activeHostInteriorId || pinnedInteriorId == activeLocalInteriorId) return false;
             return distToHostMeters > UnpinDistanceMeters && distToLocalMeters > UnpinDistanceMeters;
         }
+
+        // Rescues Partner back inside Host's interior if they slip outside an elevator/vault wall
+        // into the grey void (partnerInteriorId == 0) before GTA's out-of-bounds recovery pops them
+        // onto the surface roof.
+        public static bool ShouldRescuePartnerFromInteriorVoid(
+            int hostInteriorId,
+            int partnerInteriorId,
+            bool inVehicle,
+            bool isDead,
+            float partnerZ,
+            float hostZ,
+            float horizontalDist,
+            float velZ,
+            bool isFalling)
+        {
+            if (hostInteriorId <= 0 || inVehicle || isDead || horizontalDist >= 60f) return false;
+            if (partnerInteriorId == 0 && partnerZ < hostZ - 1.5f && (isFalling || velZ < -1.5f))
+                return true;
+            return isFalling && partnerZ < hostZ - 6.0f;
+        }
     }
 }

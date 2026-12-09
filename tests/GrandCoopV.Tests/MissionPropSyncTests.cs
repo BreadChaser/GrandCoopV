@@ -282,5 +282,20 @@ namespace GrandCoopV.Tests
             router.HandleMissionPropHit(3, new object[] { "junk" });
             Assert.Equal(2, t.Sent.Count);
         }
+
+        [Fact]
+        public void ReplacedGateColumnAndSlideBindRange_CoverUnionDepositoryLiftingShutter()
+        {
+            // Union Depository mission shutter rises +4.2m vertically above static prop_sec_gate_01d at (-72.8, -682.3, 32.9)
+            Assert.True(MissionPropSyncCore.IsWithinReplacedGateColumn(-72.8f, -682.3f, 37.1f, -72.8f, -682.3f, 32.9f));
+            Assert.True(MissionPropSyncCore.IsWithinExistingWorldBindRange(-72.8f, -682.3f, 32.9f, -72.8f, -682.3f, 37.1f));
+
+            // Neighboring gate 5m away horizontally is NOT hidden or mistakenly bound
+            Assert.False(MissionPropSyncCore.IsWithinReplacedGateColumn(-72.8f, -682.3f, 37.1f, -67.5f, -682.3f, 32.9f));
+            Assert.False(MissionPropSyncCore.IsWithinExistingWorldBindRange(-67.5f, -682.3f, 32.9f, -72.8f, -682.3f, 37.1f));
+
+            // Too far vertically (>6.5m) is rejected
+            Assert.False(MissionPropSyncCore.IsWithinReplacedGateColumn(-72.8f, -682.3f, 40.5f, -72.8f, -682.3f, 32.9f));
+        }
     }
 }

@@ -35,6 +35,13 @@ namespace GrandCoopV.Client
             public bool Moved;
         }
 
+        private struct HiddenReplacedMapGate
+        {
+            public int ModelHash;
+            public Vector3 Pos;
+            public int PropHandle;
+        }
+
         private const int MaxPendingHits = 8;
         private const int PendingHitTtlMs = 1500;
         private const int MaxDynamicWorldProps = 12;
@@ -56,6 +63,7 @@ namespace GrandCoopV.Client
 
         // Partner state
         private readonly Dictionary<int, Mirror> _mirrors = new Dictionary<int, Mirror>();
+        private readonly Dictionary<int, HiddenReplacedMapGate> _hiddenReplacedMapGates = new Dictionary<int, HiddenReplacedMapGate>();
         private readonly Dictionary<int, Prop> _missionWorldBindings = new Dictionary<int, Prop>();
         private readonly Dictionary<int, Prop> _worldBindings = new Dictionary<int, Prop>();
         private List<MissionPropEntry> _lastSnapshot = new List<MissionPropEntry>();
@@ -107,6 +115,7 @@ namespace GrandCoopV.Client
         {
             foreach (KeyValuePair<int, Mirror> kv in _mirrors) DeleteEntity(kv.Value.Entity);
             _mirrors.Clear();
+            RestoreAllHiddenReplacedMapGates();
             _missionWorldBindings.Clear();
             _worldBindings.Clear();
             _lastSnapshot = new List<MissionPropEntry>();
@@ -330,6 +339,7 @@ namespace GrandCoopV.Client
                 {
                     seenMirrors.Add(e.Id);
                     UpdateMirror(m, e);
+                    HideReplacedMapGateNearMirror(e);
                 }
                 else if (TrySyncExistingWorldMissionProp(e))
                 {
@@ -339,6 +349,7 @@ namespace GrandCoopV.Client
                 {
                     seenMirrors.Add(e.Id);
                     _mirrors[e.Id] = m;
+                    HideReplacedMapGateNearMirror(e);
                 }
             }
 
@@ -353,8 +364,10 @@ namespace GrandCoopV.Client
             {
                 for (int i = 0; i < goneMirrors.Count; i++)
                 {
-                    DeleteEntity(_mirrors[goneMirrors[i]].Entity);
-                    _mirrors.Remove(goneMirrors[i]);
+                    int gid = goneMirrors[i];
+                    DeleteEntity(_mirrors[gid].Entity);
+                    _mirrors.Remove(gid);
+                    RestoreHiddenReplacedMapGate(gid);
                 }
             }
 
@@ -476,9 +489,74 @@ namespace GrandCoopV.Client
             return false;
         }
 
+        // When a Host mission script replaces a static map shutter/gate via CREATE_MODEL_HIDE and spawns its own
+        // animated mission-entity gate in the same doorway column (e.g. Union Depository's prop_sec_gate_01d
+        // replaced by finale_heist2a's lifting shutter), hide Partner's static map gate so only the synced mirror blocks/opens.
+        private void HideReplacedMapGateNearMirror(MissionPropEntry e)
+        {
+            if (_hiddenReplacedMapGates.ContainsKey(e.Id)) return;
+            var targetPos = new Vector3(e.X, e.Y, e.Z);
+            Prop[] nearby = World.GetNearbyProps(targetPos, 7.5f);
+            if (nearby == null || nearby.Length == 0) return;
+
+            for (int i = 0; i < nearby.Length; i++)
+            {
+                Prop p = nearby[i];
+                if (p == null || !p.Exists()) continue;
+                int handle = p.Handle;
+                if (IsManagedHandle(handle) || IsAlreadyWorldBound(handle)) continue;
+                int model = p.Model.Hash;
+                if (model == e.ModelHash || !DoorSyncController.IsGateOrGarageDoorModel(model)) continue;
+                if (Function.Call<bool>(Hash.IS_ENTITY_A_MISSION_ENTITY, handle)) continue;
+
+                Vector3 lp = p.Position;
+                if (!MissionPropSyncCore.IsWithinReplacedGateColumn(e.X, e.Y, e.Z, lp.X, lp.Y, lp.Z)) continue;
+
+                Function.Call(Hash.CREATE_MODEL_HIDE, lp.X, lp.Y, lp.Z, 2.5f, model, true);
+                Function.Call(Hash.SET_ENTITY_COLLISION, handle, false, false);
+                Function.Call(Hash.SET_ENTITY_VISIBLE, handle, false, false);
+                _hiddenReplacedMapGates[e.Id] = new HiddenReplacedMapGate
+                {
+                    ModelHash = model,
+                    Pos = lp,
+                    PropHandle = handle
+                };
+                _telemetry("MAP_GATE_HIDE m=0x" + model.ToString("X") + " forProp=" + e.Id);
+                return;
+            }
+        }
+
+        private void RestoreHiddenReplacedMapGate(int mirrorId)
+        {
+            if (!_hiddenReplacedMapGates.TryGetValue(mirrorId, out HiddenReplacedMapGate g)) return;
+            _hiddenReplacedMapGates.Remove(mirrorId);
+            RestoreReplacedMapGateNative(g);
+        }
+
+        private void RestoreAllHiddenReplacedMapGates()
+        {
+            if (_hiddenReplacedMapGates.Count == 0) return;
+            foreach (KeyValuePair<int, HiddenReplacedMapGate> kv in _hiddenReplacedMapGates)
+            {
+                RestoreReplacedMapGateNative(kv.Value);
+            }
+            _hiddenReplacedMapGates.Clear();
+        }
+
+        private static void RestoreReplacedMapGateNative(HiddenReplacedMapGate g)
+        {
+            Function.Call(Hash.REMOVE_MODEL_HIDE, g.Pos.X, g.Pos.Y, g.Pos.Z, 2.5f, g.ModelHash, false);
+            if (g.PropHandle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, g.PropHandle))
+            {
+                Function.Call(Hash.SET_ENTITY_VISIBLE, g.PropHandle, true, false);
+                Function.Call(Hash.SET_ENTITY_COLLISION, g.PropHandle, true, true);
+            }
+        }
+
         private Prop FindExistingWorldPropAt(int modelHash, Vector3 pos, float radius)
         {
-            Prop[] nearby = World.GetNearbyProps(pos, radius);
+            float searchRadius = Math.Max(radius, MissionPropSyncCore.ReplacedMapGateMaxVertDist + 0.5f);
+            Prop[] nearby = World.GetNearbyProps(pos, searchRadius);
             if (nearby == null || nearby.Length == 0) return null;
             Prop best = null;
             float bestDist = float.MaxValue;
@@ -488,7 +566,9 @@ namespace GrandCoopV.Client
                 if (p == null || !p.Exists() || p.Model.Hash != modelHash) continue;
                 int h = p.Handle;
                 if (IsManagedHandle(h) || IsAlreadyWorldBound(h)) continue;
-                float d = p.Position.DistanceTo(pos);
+                Vector3 lp = p.Position;
+                if (!MissionPropSyncCore.IsWithinExistingWorldBindRange(lp.X, lp.Y, lp.Z, pos.X, pos.Y, pos.Z)) continue;
+                float d = lp.DistanceTo(pos);
                 if (d < bestDist)
                 {
                     bestDist = d;

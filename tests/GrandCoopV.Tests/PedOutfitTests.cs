@@ -84,5 +84,23 @@ namespace GrandCoopV.Tests
             Assert.DoesNotContain(0x2222, unique);
             Assert.Equal(3, unique.Count);
         }
+
+        [Fact]
+        public void HasSameBodyUniform_IgnoresHeadMaskHair_AndRejectsBodyOrModelMismatch()
+        {
+            string crewA = "0,0,0;1,0,0;2,0,0;10,1,0;11,2,0;0,0,0;5,0,0;0,0,0;8,0,0;0,0,0;0,0,0;12,3,0";
+            string crewB = "4,1,0;0,0,0;7,2,0;10,1,0;11,2,0;0,0,0;5,0,0;0,0,0;8,0,0;0,0,0;0,0,0;12,3,0";
+            string diffTop = "4,1,0;0,0,0;7,2,0;10,1,0;11,2,0;0,0,0;5,0,0;0,0,0;8,0,0;0,0,0;0,0,0;15,0,0";
+
+            Assert.True(PedOutfit.TryParse(0x7777, crewA, Props, out PedOutfit a));
+            Assert.True(PedOutfit.TryParse(0x7777, crewB, Props, out PedOutfit b));
+            Assert.True(PedOutfit.TryParse(0x7777, diffTop, Props, out PedOutfit c));
+            Assert.True(PedOutfit.TryParse(0x8888, crewB, Props, out PedOutfit otherModel));
+
+            Assert.True(PedOutfit.HasSameBodyUniform(a, b));
+            Assert.False(PedOutfit.HasSameBodyUniform(a, c));
+            Assert.False(PedOutfit.HasSameBodyUniform(a, otherModel));
+            Assert.False(PedOutfit.HasSameBodyUniform(a, null));
+        }
     }
 }

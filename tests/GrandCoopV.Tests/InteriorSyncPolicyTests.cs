@@ -32,5 +32,32 @@ namespace GrandCoopV.Tests
             Assert.False(InteriorSyncPolicy.ShouldUnpinInterior(48130, 0, 0, 400f, 80f));
             Assert.True(InteriorSyncPolicy.ShouldUnpinInterior(48130, 0, 0, 150f, 150f));
         }
+
+        [Fact]
+        public void ShouldRescuePartnerFromInteriorVoid_CatchesElevatorWallVoidDropEarly()
+        {
+            // Partner dropped outside an interior wall (partnerInt=0) 1.8m below Host in Union Depository vault
+            Assert.True(InteriorSyncPolicy.ShouldRescuePartnerFromInteriorVoid(
+                hostInteriorId: 119042, partnerInteriorId: 0, inVehicle: false, isDead: false,
+                partnerZ: 14.3f, hostZ: 16.1f, horizontalDist: 2.5f, velZ: -3.1f, isFalling: false));
+
+            // Partner still inside the same interior room 2m lower (e.g. stairs): do NOT falsely rescue
+            Assert.False(InteriorSyncPolicy.ShouldRescuePartnerFromInteriorVoid(
+                hostInteriorId: 119042, partnerInteriorId: 119042, inVehicle: false, isDead: false,
+                partnerZ: 14.1f, hostZ: 16.1f, horizontalDist: 3.0f, velZ: -2.0f, isFalling: true));
+
+            // Deep floor fall (>6m) still rescues even if interior id matched
+            Assert.True(InteriorSyncPolicy.ShouldRescuePartnerFromInteriorVoid(
+                hostInteriorId: 119042, partnerInteriorId: 119042, inVehicle: false, isDead: false,
+                partnerZ: 9.5f, hostZ: 16.1f, horizontalDist: 3.0f, velZ: -8.0f, isFalling: true));
+
+            // Never rescue when outside interior, dead, or in a vehicle
+            Assert.False(InteriorSyncPolicy.ShouldRescuePartnerFromInteriorVoid(
+                hostInteriorId: 0, partnerInteriorId: 0, inVehicle: false, isDead: false,
+                partnerZ: 10.0f, hostZ: 16.1f, horizontalDist: 2.0f, velZ: -5.0f, isFalling: true));
+            Assert.False(InteriorSyncPolicy.ShouldRescuePartnerFromInteriorVoid(
+                hostInteriorId: 119042, partnerInteriorId: 0, inVehicle: true, isDead: false,
+                partnerZ: 10.0f, hostZ: 16.1f, horizontalDist: 2.0f, velZ: -5.0f, isFalling: true));
+        }
     }
 }

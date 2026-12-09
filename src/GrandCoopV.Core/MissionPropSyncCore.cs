@@ -33,6 +33,10 @@ namespace GrandCoopV.Core
         public const float MaxHitDistance = 140f;
         public const int DefaultHitWeapon = 0x1B06D571; // WEAPON_PISTOL
         public const float ExistingWorldPropBindRadius = 3.2f;
+        public const float ReplacedMapGateMaxHorizDist = 3.5f;
+        public const float ReplacedMapGateMaxVertDist = 6.5f;
+        private const float ExistingWorldSlideHorizRadius = 2.5f;
+        private const float ExistingWorldSlideVertRadius = 6.5f;
         private const float MoveEpsilon = 0.15f;
         private const float BoundWorldMoveEpsilon = 0.08f;
         private const float RotEpsilon = 2.0f;
@@ -93,6 +97,35 @@ namespace GrandCoopV.Core
             return AngleDiff(curRx, target.Rx) > RotEpsilon ||
                    AngleDiff(curRy, target.Ry) > RotEpsilon ||
                    AngleDiff(curRz, target.Rz) > RotEpsilon;
+        }
+
+        // True when a static world gate/shutter sits in the same doorway column as a Host mission-entity
+        // replacement shutter (e.g. Union Depository's prop_sec_gate_01d replaced by finale_heist2a's lifting gate).
+        public static bool IsWithinReplacedGateColumn(
+            float propX, float propY, float propZ,
+            float gateX, float gateY, float gateZ)
+        {
+            float dx = propX - gateX;
+            float dy = propY - gateY;
+            float dz = Math.Abs(propZ - gateZ);
+            return (dx * dx + dy * dy) <= ReplacedMapGateMaxHorizDist * ReplacedMapGateMaxHorizDist &&
+                   dz <= ReplacedMapGateMaxVertDist;
+        }
+
+        // Matches an existing same-model map prop within normal 3D radius OR along the vertical slide column
+        // of a shutter/gate that already lifted several meters before Partner arrived.
+        public static bool IsWithinExistingWorldBindRange(
+            float propX, float propY, float propZ,
+            float targetX, float targetY, float targetZ)
+        {
+            float dx = propX - targetX;
+            float dy = propY - targetY;
+            float dz = propZ - targetZ;
+            float horizSq = dx * dx + dy * dy;
+            if (horizSq + dz * dz <= ExistingWorldPropBindRadius * ExistingWorldPropBindRadius)
+                return true;
+            return horizSq <= ExistingWorldSlideHorizRadius * ExistingWorldSlideHorizRadius &&
+                   Math.Abs(dz) <= ExistingWorldSlideVertRadius;
         }
 
         public static int ResolveHitWeapon(int requested, bool isValidWeapon) => isValidWeapon ? requested : DefaultHitWeapon;
