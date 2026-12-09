@@ -153,5 +153,47 @@ namespace GrandCoopV.Core
             float max = isCargobob ? 30.0f : 12.0f;
             return Math.Max(min, Math.Min(max, distanceMeters));
         }
+
+        public static string EncodeRadioToken(int vehSyncId, string stationName)
+        {
+            if (vehSyncId == 0 || string.IsNullOrWhiteSpace(stationName)) return "";
+            string trimmed = stationName.Trim();
+            if (trimmed.Length > 48 || !IsSafeStationName(trimmed)) return "";
+            return string.Format(CultureInfo.InvariantCulture, "RAD:{0},{1}", vehSyncId, trimmed);
+        }
+
+        public static bool TryParseRadioToken(string encodedDoors, out int vehSyncId, out string stationName)
+        {
+            vehSyncId = 0;
+            stationName = "";
+            if (string.IsNullOrEmpty(encodedDoors)) return false;
+            string[] entries = encodedDoors.Split(';');
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string entry = entries[i];
+                if (string.IsNullOrEmpty(entry) || !entry.StartsWith("RAD:", StringComparison.Ordinal)) continue;
+                string[] f = entry.Substring(4).Split(',');
+                if (f.Length != 2) continue;
+                int sid;
+                if (!int.TryParse(f[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out sid) || sid == 0) continue;
+                string st = f[1].Trim();
+                if (st.Length == 0 || st.Length > 48 || !IsSafeStationName(st)) continue;
+                vehSyncId = sid;
+                stationName = st;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool IsSafeStationName(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+                if (!ok) return false;
+            }
+            return true;
+        }
     }
 }

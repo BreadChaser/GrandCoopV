@@ -288,6 +288,7 @@ namespace GrandCoopV.Client
         private DateTime _lastRadioReqSentAt = DateTime.MinValue;
         private int _deferredRadioVehHandle = 0;
         private string _deferredRadioStation = "";
+        private DateTime _lastLocalRadioTuneAt = DateTime.MinValue;
 
         // Passenger radio stepping fallback (GTA V ignores native radio controls when a remote/NPC ped drives)
         private int _pendingPassRadioStepDir = 0;
@@ -369,11 +370,53 @@ namespace GrandCoopV.Client
             try
             {
                 Function.Call(Hash.SET_USER_RADIO_CONTROL_ENABLED, true);
+                Function.Call(Hash.SET_VEH_HAS_NORMAL_RADIO, v.Handle);
                 Function.Call(Hash.SET_VEHICLE_RADIO_ENABLED, v.Handle, true);
                 Function.Call(Hash.SET_VEH_RADIO_STATION, v.Handle, norm);
                 Function.Call(Hash.SET_RADIO_TO_STATION_NAME, norm);
+                if (norm.Equals("OFF", StringComparison.OrdinalIgnoreCase))
+                {
+                    Function.Call(Hash.SET_RADIO_TO_STATION_INDEX, 255);
+                }
+                else
+                {
+                    int hash = Function.Call<int>(Hash.GET_HASH_KEY, norm);
+                    int idx = Function.Call<int>(Hash.FIND_RADIO_STATION_INDEX, hash);
+                    if (idx >= 0) Function.Call(Hash.SET_RADIO_TO_STATION_INDEX, idx);
+                }
             }
             catch (Exception coopEx) { CoopLog.WarnThrottled("PartnerRadioHudController.ApplyRadioStationToVehicle", coopEx); }
+        }
+
+        public string BuildHostRadioToken(Ped hostPed)
+        {
+            if (hostPed == null || !hostPed.Exists() || !hostPed.IsInVehicle()) return "";
+            Vehicle v = hostPed.CurrentVehicle;
+            if (v == null || !v.Exists()) return "";
+            int syncId = GetVehicleSyncIdForRadio(v);
+            if (syncId == 0) return "";
+            string station = GetLocalRadioStationName();
+            return EnvAndTowSyncCodec.EncodeRadioToken(syncId, station);
+        }
+
+        public void ApplyHostStateRadioToken(string encodedDoors)
+        {
+            if (!_isRunning() || _roleSession.IsHost) return;
+            if (!EnvAndTowSyncCodec.TryParseRadioToken(encodedDoors, out int hostVehSyncId, out string hostStation)) return;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists() || !me.IsInVehicle()) return;
+            Vehicle myVeh = me.CurrentVehicle;
+            if (myVeh == null || !myVeh.Exists()) return;
+            int mySyncId = GetVehicleSyncIdForRadio(myVeh);
+            if (mySyncId == 0 || mySyncId != hostVehSyncId) return;
+
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastLocalRadioTuneAt).TotalSeconds < 8.0) return;
+            if (!NativeAudioState.Read().CanSyncRadio(IsMissionActive)) return;
+
+            string cur = GetLocalRadioStationName();
+            if (!AudioFidelityPolicy.ShouldWriteRadioStation(cur, hostStation)) return;
+            ApplyRemoteRadioStation(myVeh, hostStation, showTicker: false);
         }
 
         private void BroadcastVehicleRadioStation(Vehicle v, string stationName)
@@ -461,7 +504,7 @@ namespace GrandCoopV.Client
             ApplyRemoteRadioStation(myVeh, norm);
         }
 
-        private void ApplyRemoteRadioStation(Vehicle myVeh, string norm)
+        private void ApplyRemoteRadioStation(Vehicle myVeh, string norm, bool showTicker = true)
         {
             string prev = GetLocalRadioStationName();
             if (prev == null) return;
@@ -479,7 +522,7 @@ namespace GrandCoopV.Client
             _lockedRadioUntil = now.AddMilliseconds(2200);
             _lastLockedRadioApply = now;
             ApplyRadioStationToVehicle(myVeh, norm, prev);
-            ShowRadioTicker(norm);
+            if (showTicker) ShowRadioTicker(norm);
         }
 
         public void HandleRadioReqReceived(int requesterId, int vehSyncId, int vehModelHash, Vector3 vehPos)
@@ -572,8 +615,14 @@ namespace GrandCoopV.Client
                 return;
             }
 
-            // If a remote player boarded after the driver entered (or during mission dialogue), push our station once.
-            if (v.Driver == me && _driverSyncedPeerVehHandle != v.Handle && VehicleHasAnotherRemotePlayer(v))
+            // If a remote player boarded after the driver entered (or during mission dialogue), push our station once;
+            // reset the latch if all remote passengers leave so re-boarding re-syncs immediately.
+            bool peerInCar = VehicleHasAnotherRemotePlayer(v);
+            if (v.Driver == me && !peerInCar && _driverSyncedPeerVehHandle == v.Handle)
+            {
+                _driverSyncedPeerVehHandle = 0;
+            }
+            if (v.Driver == me && _driverSyncedPeerVehHandle != v.Handle && peerInCar)
             {
                 _driverSyncedPeerVehHandle = v.Handle;
                 _pendingDriverEntryBroadcast = true;
@@ -614,6 +663,7 @@ namespace GrandCoopV.Client
                 _lastObservedRadioStation = curStation;
                 if (now >= _suppressRadioSendUntil && (now - _radioVehEnteredAt).TotalMilliseconds >= 500.0)
                 {
+                    _lastLocalRadioTuneAt = now;
                     BroadcastVehicleRadioStation(v, curStation);
                 }
             }
@@ -685,6 +735,7 @@ namespace GrandCoopV.Client
             _lockedRadioUntil = now.AddMilliseconds(2000);
             _lastLockedRadioApply = now;
             _suppressRadioSendUntil = now.AddMilliseconds(600);
+            _lastLocalRadioTuneAt = now;
             BroadcastVehicleRadioStation(vehicle, nextStation);
             ShowRadioTicker(nextStation);
             return true;

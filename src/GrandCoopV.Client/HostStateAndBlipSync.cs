@@ -56,6 +56,7 @@ namespace GrandCoopV.Client
                 _lastHostObjHint = hostObjHint;
                 _doorSync.ApplySyncedHostDoors(encodedDoors);
                 _towRopeSync.ApplyPartnerEnvAndTow(encodedDoors, GetVehicleBySyncId);
+                _radioHud.ApplyHostStateRadioToken(encodedDoors);
                 Ped me = Game.Player.Character;
                 if (me == null || !me.Exists()) return;
 
@@ -668,6 +669,9 @@ namespace GrandCoopV.Client
             encodedDoors = EnvAndTowSyncCodec.AppendTokens(
                 encodedDoors,
                 _towRopeSync.BuildHostEnvAndTowTokens(me, GetVehSyncIdByHandle));
+            encodedDoors = EnvAndTowSyncCodec.AppendTokens(
+                encodedDoors,
+                _radioHud.BuildHostRadioToken(me));
             Vector3 hostPos = me.Position;
             int maxWanted = Function.Call<int>(Hash.GET_MAX_WANTED_LEVEL);
             int hpPct = Math.Max(0, Math.Min(100, (int)(((me.Health - 100f) / Math.Max(1f, me.MaxHealth - 100f)) * 100f)));
