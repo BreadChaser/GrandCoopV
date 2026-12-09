@@ -62,5 +62,25 @@ namespace GrandCoopV.Core
             if (c.IsHostOriginated || c.IsProtectedVehicle || c.IsPartnerLastVehicle) return false;
             return true;
         }
+
+        // On Partner, when a mission checkpoint reloads or Host recycles a parked vehicle, the newly
+        // spawned remote SyncedVehicle arrives at the exact same spot while the old stale SyncedVehicle
+        // is still inside our 6s keepAlive window. Evict the stale duplicate immediately instead of
+        // letting both vehicles stack inside each other.
+        public static bool ShouldPartnerEvictStaleOverlappingRemoteVehicle(
+            bool isPartner,
+            bool sameModel,
+            float distanceMeters,
+            long thisElapsedMs,
+            long otherElapsedMs,
+            bool localPlayerInside,
+            bool remotePlayerInside,
+            bool isProtectedWingmanOrRace)
+        {
+            if (!isPartner || !sameModel || localPlayerInside || remotePlayerInside || isProtectedWingmanOrRace)
+                return false;
+            return distanceMeters >= 0f && distanceMeters <= 3.5f &&
+                   thisElapsedMs >= 1500L && otherElapsedMs >= 0L && otherElapsedMs < 1200L;
+        }
     }
 }

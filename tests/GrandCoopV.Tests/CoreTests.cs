@@ -201,6 +201,20 @@ namespace GrandCoopV.Tests
             {
                 CleanWorldEnabled = true
             }));
+
+            // Evict stale overlapping checkpoint/recycled remote vehicle on Partner immediately
+            Assert.True(DuplicateVehiclePolicy.ShouldPartnerEvictStaleOverlappingRemoteVehicle(
+                isPartner: true, sameModel: true, distanceMeters: 0.4f,
+                thisElapsedMs: 2200L, otherElapsedMs: 120L,
+                localPlayerInside: false, remotePlayerInside: false, isProtectedWingmanOrRace: false));
+            Assert.False(DuplicateVehiclePolicy.ShouldPartnerEvictStaleOverlappingRemoteVehicle(
+                isPartner: true, sameModel: true, distanceMeters: 0.4f,
+                thisElapsedMs: 2200L, otherElapsedMs: 120L,
+                localPlayerInside: true, remotePlayerInside: false, isProtectedWingmanOrRace: false));
+            Assert.False(DuplicateVehiclePolicy.ShouldPartnerEvictStaleOverlappingRemoteVehicle(
+                isPartner: true, sameModel: true, distanceMeters: 0.4f,
+                thisElapsedMs: 400L, otherElapsedMs: 120L,
+                localPlayerInside: false, remotePlayerInside: false, isProtectedWingmanOrRace: false));
         }
 
         private sealed class RecordingPartnerSaveBackend : IPartnerSaveBackend

@@ -80,6 +80,7 @@ namespace GrandCoopV.Client
                     payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 _spScriptRestorer.Tick(now);
                 _missionTriggerGuard.TickHost(Game.Player.Character, now, _buddyPlayingCutscene, GetRemotePlayerPed);
+                _partnerKillAttribution.TickHost(Game.Player.Character, now, _buddyPlayingCutscene, GetRemotePlayerPed);
                 _partnerBanter.TickHost(Game.Player.Character, now, _menuOpen || _buddyPlayingCutscene, GetRemotePlayerPed,
                     payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
                 // EVERY FRAME on Host: stop double vehicles & physics clipping BEFORE GTA V resolves a single crash impulse!
