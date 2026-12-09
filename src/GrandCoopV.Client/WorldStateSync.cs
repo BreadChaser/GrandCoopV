@@ -2,6 +2,7 @@ using System;
 using GTA;
 using GTA.Math;
 using GTA.Native;
+using GrandCoopV.Core;
 using GrandCoopV.Protocol;
 using RageCoop.Client.Scripting;
 
@@ -123,12 +124,19 @@ namespace GrandCoopV.Client
         private DateTime _lastPriorityIplCheck = DateTime.MinValue;
         private long _lastPriorityIplMask = -1;
         private readonly System.Collections.Generic.HashSet<int> _uncappedInteriors = new System.Collections.Generic.HashSet<int>();
+        private readonly System.Collections.Generic.Dictionary<int, Vector3> _pinnedInteriors = new System.Collections.Generic.Dictionary<int, Vector3>();
         private DateTime _lastVoidRescueAt = DateTime.MinValue;
 
         public void ResetPartnerAppliedCache()
         {
             _lastAppliedIplStr = "";
             _lastAppliedPropMask = -1;
+            foreach (int id in _pinnedInteriors.Keys)
+            {
+                try { Function.Call(Hash.UNPIN_INTERIOR, id); }
+                catch (Exception ex) { CoopLog.WarnThrottled("WorldStateSync.ResetUnpinInterior", ex); }
+            }
+            _pinnedInteriors.Clear();
             _uncappedInteriors.Clear();
         }
 
@@ -153,17 +161,19 @@ namespace GrandCoopV.Client
                     UncapAndPinInterior(hostInt, hostPos);
                 }
 
+                int myInt = 0;
+                Vector3 myPos = Vector3.Zero;
                 if (me != null && me.Exists())
                 {
-                    int myInt = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, me.Handle);
+                    myPos = me.Position;
+                    myInt = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, me.Handle);
                     if (myInt <= 0)
                     {
-                        Vector3 mp = me.Position;
-                        myInt = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, mp.X, mp.Y, mp.Z);
+                        myInt = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, myPos.X, myPos.Y, myPos.Z);
                     }
                     if (myInt > 0 && myInt != hostInt)
                     {
-                        UncapAndPinInterior(myInt, me.Position);
+                        UncapAndPinInterior(myInt, myPos);
                     }
 
                     // Rescue Partner if they slipped through an interior floor before collision finished streaming
@@ -179,6 +189,8 @@ namespace GrandCoopV.Client
                         _sendTelemetry("PARTNER_INTERIOR_VOID_RESCUE int=" + hostInt);
                     }
                 }
+
+                UnpinDistantInteriors(hostInt, myInt, hostPos, myPos);
             }
             catch (Exception ex) { CoopLog.WarnThrottled("WorldStateSync.EnsurePartnerInteriorLoaded", ex); }
         }
@@ -188,9 +200,8 @@ namespace GrandCoopV.Client
             if (interiorId <= 0) return;
             bool disabled = Function.Call<bool>(Hash.IS_INTERIOR_DISABLED, interiorId);
             bool capped = Function.Call<bool>(Hash.IS_INTERIOR_CAPPED, interiorId);
-            // Only uncap/refresh interiors that are actually disabled or capped (e.g. Recycling Plant, Foundry).
-            // Never call REFRESH_INTERIOR on normal open interiors like highway tunnels — refreshing active tunnels glitches portals/collision!
-            if (!disabled && !capped) return;
+            bool ready = Function.Call<bool>(Hash.IS_INTERIOR_READY, interiorId);
+            if (!InteriorSyncPolicy.ShouldPinInterior(disabled, capped, ready)) return;
 
             if (pos.LengthSquared() > 1f)
             {
@@ -198,10 +209,34 @@ namespace GrandCoopV.Client
             }
             if (disabled) Function.Call(Hash.DISABLE_INTERIOR, interiorId, false);
             if (capped) Function.Call(Hash.CAP_INTERIOR, interiorId, false);
-            if (_uncappedInteriors.Add(interiorId))
+            Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, interiorId);
+            if (pos.LengthSquared() > 1f) _pinnedInteriors[interiorId] = pos;
+            if (InteriorSyncPolicy.ShouldRefreshInterior(disabled, capped) && _uncappedInteriors.Add(interiorId))
             {
-                Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, interiorId);
                 Function.Call(Hash.REFRESH_INTERIOR, interiorId);
+            }
+        }
+
+        private void UnpinDistantInteriors(int activeHostInt, int activeMyInt, Vector3 hostPos, Vector3 myPos)
+        {
+            if (_pinnedInteriors.Count == 0) return;
+            System.Collections.Generic.List<int> drop = null;
+            foreach (System.Collections.Generic.KeyValuePair<int, Vector3> kv in _pinnedInteriors)
+            {
+                float dHost = hostPos.LengthSquared() > 1f ? hostPos.DistanceTo(kv.Value) : float.MaxValue;
+                float dLocal = myPos.LengthSquared() > 1f ? myPos.DistanceTo(kv.Value) : float.MaxValue;
+                if (InteriorSyncPolicy.ShouldUnpinInterior(kv.Key, activeHostInt, activeMyInt, dHost, dLocal))
+                {
+                    if (drop == null) drop = new System.Collections.Generic.List<int>();
+                    drop.Add(kv.Key);
+                }
+            }
+            if (drop == null) return;
+            for (int i = 0; i < drop.Count; i++)
+            {
+                Function.Call(Hash.UNPIN_INTERIOR, drop[i]);
+                _pinnedInteriors.Remove(drop[i]);
+                _uncappedInteriors.Remove(drop[i]);
             }
         }
 
