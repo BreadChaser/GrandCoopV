@@ -1,0 +1,35 @@
+namespace GrandCoopV.Core
+{
+    // Pure policy for Partner interior MLO pinning and unpinning:
+    // ensures unready, capped, or disabled interiors (e.g. Ammu-Nation shops or Story mission MLOs)
+    // stream in cleanly without showing a grey void, while unpinning distant interiors so GTA V's
+    // interior streaming pool never fills up over long sessions.
+    public static class InteriorSyncPolicy
+    {
+        public const float UnpinDistanceMeters = 120f;
+
+        public static bool ShouldPinInterior(bool isDisabled, bool isCapped, bool isReady)
+        {
+            return isDisabled || isCapped || !isReady;
+        }
+
+        // Only refresh interiors that were actually disabled or capped (e.g. Recycling Plant, Foundry).
+        // Never refresh normal open interiors such as tunnels or already-open shops.
+        public static bool ShouldRefreshInterior(bool isDisabled, bool isCapped)
+        {
+            return isDisabled || isCapped;
+        }
+
+        public static bool ShouldUnpinInterior(
+            int pinnedInteriorId,
+            int activeHostInteriorId,
+            int activeLocalInteriorId,
+            float distToHostMeters,
+            float distToLocalMeters)
+        {
+            if (pinnedInteriorId <= 0) return false;
+            if (pinnedInteriorId == activeHostInteriorId || pinnedInteriorId == activeLocalInteriorId) return false;
+            return distToHostMeters > UnpinDistanceMeters && distToLocalMeters > UnpinDistanceMeters;
+        }
+    }
+}
