@@ -126,11 +126,69 @@ namespace GrandCoopV.Client
         private readonly System.Collections.Generic.HashSet<int> _uncappedInteriors = new System.Collections.Generic.HashSet<int>();
         private readonly System.Collections.Generic.Dictionary<int, Vector3> _pinnedInteriors = new System.Collections.Generic.Dictionary<int, Vector3>();
         private DateTime _lastVoidRescueAt = DateTime.MinValue;
+        private bool _teleportLoadSceneOwned = false;
+        private DateTime _teleportLoadSceneStartedAt = DateTime.MinValue;
+        private bool _clearedStaleLoadSceneOnStart = false;
+
+        public void BeginTeleportLoadScene(Vector3 pos, float radius)
+        {
+            try
+            {
+                if (Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_ACTIVE))
+                {
+                    Function.Call(Hash.NEW_LOAD_SCENE_STOP);
+                }
+                Function.Call(Hash.NEW_LOAD_SCENE_START_SPHERE, pos.X, pos.Y, pos.Z, radius, 0);
+                _teleportLoadSceneOwned = true;
+                _teleportLoadSceneStartedAt = DateTime.UtcNow;
+                _clearedStaleLoadSceneOnStart = true;
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("WorldStateSync.BeginTeleportLoadScene", ex); }
+        }
+
+        private void TickTeleportLoadSceneCleanup()
+        {
+            try
+            {
+                if (!_clearedStaleLoadSceneOnStart)
+                {
+                    _clearedStaleLoadSceneOnStart = true;
+                    if (!_teleportLoadSceneOwned &&
+                        !Function.Call<bool>(Hash.IS_SCREEN_FADED_OUT) &&
+                        Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_ACTIVE))
+                    {
+                        Function.Call(Hash.NEW_LOAD_SCENE_STOP);
+                        Function.Call(Hash.CLEAR_FOCUS);
+                    }
+                }
+                if (!_teleportLoadSceneOwned) return;
+                bool active = Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_ACTIVE);
+                bool loaded = active && Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_LOADED);
+                double elapsed = (DateTime.UtcNow - _teleportLoadSceneStartedAt).TotalSeconds;
+                if (!active || InteriorSyncPolicy.ShouldStopTeleportLoadScene(active, loaded, elapsed))
+                {
+                    if (active) Function.Call(Hash.NEW_LOAD_SCENE_STOP);
+                    Function.Call(Hash.CLEAR_FOCUS);
+                    _teleportLoadSceneOwned = false;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("WorldStateSync.TickTeleportLoadSceneCleanup", ex); }
+        }
 
         public void ResetPartnerAppliedCache()
         {
             _lastAppliedIplStr = "";
             _lastAppliedPropMask = -1;
+            if (_teleportLoadSceneOwned)
+            {
+                _teleportLoadSceneOwned = false;
+                try
+                {
+                    if (Function.Call<bool>(Hash.IS_NEW_LOAD_SCENE_ACTIVE)) Function.Call(Hash.NEW_LOAD_SCENE_STOP);
+                    Function.Call(Hash.CLEAR_FOCUS);
+                }
+                catch (Exception ex) { CoopLog.WarnThrottled("WorldStateSync.ResetStopLoadScene", ex); }
+            }
             foreach (int id in _pinnedInteriors.Keys)
             {
                 try { Function.Call(Hash.UNPIN_INTERIOR, id); }
@@ -145,6 +203,7 @@ namespace GrandCoopV.Client
         public void EnsurePartnerInteriorLoaded(Vector3 hostPos, Ped me, Ped hostPed)
         {
             if (_isHost() || !_isRunning()) return;
+            TickTeleportLoadSceneCleanup();
             try
             {
                 int hostInt = 0;
