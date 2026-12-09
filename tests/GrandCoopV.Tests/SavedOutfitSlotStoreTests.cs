@@ -108,5 +108,27 @@ namespace GrandCoopV.Tests
             Assert.False(autoOff);
             Assert.Equal(2, loadedOff.Count);
         }
+
+        [Fact]
+        public void HelmetClearAndLocalPropReapply_HandlesHelmetToHatAndVehicleExit()
+        {
+            // Swapping from combat helmet (118:17) to fedora (12:0) or bare head (-1) must clear helmet first
+            Assert.True(SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(0, 12, 0, 118, 17, isWearingHelmet: true));
+            Assert.True(SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(0, -1, 0, 118, 17, isWearingHelmet: true));
+            Assert.True(SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(0, -1, 0, -1, -1, isWearingHelmet: true));
+
+            // Already wearing exact target hat/helmet or bare head: no clear (no flicker)
+            Assert.False(SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(0, 118, 17, 118, 17, isWearingHelmet: true));
+            Assert.False(SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(0, -1, 0, -1, -1, isWearingHelmet: false));
+            Assert.False(SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(1, 5, 0, 2, 0, isWearingHelmet: true));
+
+            // On foot after in-car auto-swap or stripped hat: reapply hat; inside vehicle: don't force hat
+            Assert.False(SavedOutfitSlotStore.ShouldReapplyLocalProp(0, 12, 0, -1, -1, isInVehicle: true, isWearingHelmet: false));
+            Assert.True(SavedOutfitSlotStore.ShouldReapplyLocalProp(0, 12, 0, -1, -1, isInVehicle: false, isWearingHelmet: false));
+            Assert.True(SavedOutfitSlotStore.ShouldReapplyLocalProp(0, 12, 0, 118, 17, isInVehicle: false, isWearingHelmet: true));
+            Assert.False(SavedOutfitSlotStore.ShouldReapplyLocalProp(0, 12, 0, 12, 0, isInVehicle: false, isWearingHelmet: false));
+            Assert.True(SavedOutfitSlotStore.ShouldReapplyLocalProp(0, -1, 0, -1, -1, isInVehicle: false, isWearingHelmet: true));
+            Assert.True(SavedOutfitSlotStore.ShouldReapplyLocalProp(1, 5, 0, -1, -1, isInVehicle: true, isWearingHelmet: false));
+        }
     }
 }

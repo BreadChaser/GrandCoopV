@@ -176,13 +176,17 @@ namespace GrandCoopV.Client
                 {
                     Ped tp = _triggerPeds[i];
                     if (tp == null || !tp.Exists() || tp.IsDead) continue;
+                    bool isShopOrBouncer = MissionTriggerGuardPolicy.IsAmbientShopOrBouncerPedModel(tp.Model.Hash);
+                    if (isShopOrBouncer) continue;
                     float dist = rp.Position.DistanceTo(tp.Position);
                     if (!MissionTriggerGuardPolicy.ShouldProtectTriggerEntityFromRemote(dist)) continue;
 
                     Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rp.Handle, tp.Handle, true);
                     if (rv != null) Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, rv.Handle, tp.Handle, true);
 
-                    if (MissionTriggerGuardPolicy.ShouldDisarmRemoteNearTrigger(dist))
+                    int rpInt = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, rp.Handle);
+                    int tpInt = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, tp.Handle);
+                    if (MissionTriggerGuardPolicy.ShouldDisarmRemoteForTriggerPed(dist, rpInt, tpInt, isShopOrBouncer))
                     {
                         anyRemoteNearTriggerPed = true;
                         _disarmedRemoteHandles.Add(rp.Handle);

@@ -95,6 +95,46 @@ namespace GrandCoopV.Core
             return !configuredSlotValid || actualDrawable >= 256;
         }
 
+        // GTA V's helmet state can lock head prop slot 0 across outfit swaps; clear helmet state before
+        // removing or replacing any head prop.
+        public static bool ShouldClearHelmetBeforePropChange(
+            int propSlot,
+            int targetDrawable,
+            int targetTexture,
+            int currentDrawable,
+            int currentTexture,
+            bool isWearingHelmet)
+        {
+            if (propSlot != 0) return false;
+            if (targetDrawable < 0)
+            {
+                return currentDrawable >= 0 || isWearingHelmet;
+            }
+            int clampedTargetTex = targetTexture < 0 ? 0 : targetTexture;
+            return currentDrawable != targetDrawable || currentTexture != clampedTargetTex;
+        }
+
+        // Decides whether a local Freemode ped's prop needs reapplication (e.g. hat stripped inside a car
+        // or a helmet resisted an outfit auto-swap). Skips head slot 0 while inside a vehicle so GTA V can
+        // naturally hide hats under car roofs.
+        public static bool ShouldReapplyLocalProp(
+            int propSlot,
+            int targetDrawable,
+            int targetTexture,
+            int actualDrawable,
+            int actualTexture,
+            bool isInVehicle,
+            bool isWearingHelmet)
+        {
+            if (propSlot == 0 && isInVehicle) return false;
+            if (targetDrawable < 0)
+            {
+                return actualDrawable >= 0 || (propSlot == 0 && isWearingHelmet);
+            }
+            int clampedTex = targetTexture < 0 ? 0 : targetTexture;
+            return actualDrawable != targetDrawable || actualTexture != clampedTex;
+        }
+
         public static string Serialize(IReadOnlyDictionary<int, SavedOutfitSlot> slots)
         {
             return Serialize(slots, false);

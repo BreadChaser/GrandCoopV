@@ -21,6 +21,8 @@ namespace GrandCoopV.Client
 {
     public partial class StoryCoopSyncClient
     {
+        private readonly Dictionary<int, DateTime> _lastRemoteWeaponVisualRepairAt = new Dictionary<int, DateTime>();
+
         // ============================================================
         // GUN & GUN-FLASHLIGHT ANTI-FLICKER (FIXES RageCoop CheckCurrentWeapon LOOP!)
         // ============================================================
@@ -75,27 +77,32 @@ namespace GrandCoopV.Client
 
                     // Pre-empt RAGECOOP's CheckCurrentWeapon() (which calls RemoveAll + CREATE_WEAPON_OBJECT in mid-air
                     // and leaks floating guns whenever a remote ped switches weapons or rides in a car).
+                    // Wait for HAS_WEAPON_ASSET_LOADED before equipping Online DLC weapons so they never spawn invisible.
                     if (targetWep != 0 && curWep != targetWep)
                     {
                         if (targetWep == 0xA2719263u)
                         {
                             Function.Call(Hash.SET_CURRENT_PED_WEAPON, p.Handle, targetWep, true);
+                            curWep = (uint)(int)p.Weapons.Current.Hash;
+                            _stabPedWeaponFixes++;
+                        }
+                        else if (!Function.Call<bool>(Hash.HAS_WEAPON_ASSET_LOADED, targetWep))
+                        {
+                            Function.Call(Hash.REQUEST_WEAPON_ASSET, targetWep, 31, 0);
+                            _spWeaponObjField.SetValue(sp, p);
+                            continue;
                         }
                         else
                         {
-                            if (!Function.Call<bool>(Hash.HAS_WEAPON_ASSET_LOADED, targetWep))
-                            {
-                                Function.Call(Hash.REQUEST_WEAPON_ASSET, targetWep, 31, 0);
-                            }
                             if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, p.Handle, targetWep, false))
                             {
                                 Function.Call(Hash.GIVE_WEAPON_TO_PED, p.Handle, targetWep, 999, false, true);
                             }
                             Function.Call(Hash.SET_CURRENT_PED_WEAPON, p.Handle, targetWep, true);
+                            curWep = (uint)(int)p.Weapons.Current.Hash;
+                            RemotePedAnimStabilizer.LearnWeaponHash(curWep);
+                            _stabPedWeaponFixes++;
                         }
-                        curWep = (uint)(int)p.Weapons.Current.Hash;
-                        RemotePedAnimStabilizer.LearnWeaponHash(curWep);
-                        _stabPedWeaponFixes++;
                     }
 
                     // If seated in a vehicle with a weapon GTA V holsters inside the cabin (e.g. non-driveby weapon or
@@ -144,7 +151,7 @@ namespace GrandCoopV.Client
                             }
                             else
                             {
-                                Prop liveWepObj = p.Weapons.CurrentWeaponObject;
+                                Prop liveWepObj = TryRepairRemoteWeaponVisual(p, targetWep, curWep);
                                 if (liveWepObj != null && liveWepObj.Exists() && liveWepObj.IsVisible)
                                 {
                                     _spWeaponObjField.SetValue(sp, liveWepObj);
@@ -163,6 +170,41 @@ namespace GrandCoopV.Client
                 }
                 catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.StabilizeRemotePedWeapons", coopEx); }
             }
+        }
+
+        // Recovers an Online DLC weapon whose hash was applied by RAGECOOP before its weapon asset loaded,
+        // leaving the ped holding an invisible/missing weapon object until re-equipped after streaming.
+        private Prop TryRepairRemoteWeaponVisual(Ped p, uint targetWep, uint curWep)
+        {
+            Prop liveWepObj = p.Weapons.CurrentWeaponObject;
+            bool visible = liveWepObj != null && liveWepObj.Exists() && liveWepObj.IsVisible;
+            if (visible) return liveWepObj;
+
+            bool loaded = Function.Call<bool>(Hash.HAS_WEAPON_ASSET_LOADED, targetWep);
+            if (!loaded)
+            {
+                Function.Call(Hash.REQUEST_WEAPON_ASSET, targetWep, 31, 0);
+                return liveWepObj;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            DateTime lastAt;
+            double elapsed = _lastRemoteWeaponVisualRepairAt.TryGetValue(p.Handle, out lastAt)
+                ? (now - lastAt).TotalSeconds
+                : 999.0;
+            if (!MissionTriggerGuardPolicy.ShouldRepairMissingRemoteWeaponVisual(
+                    targetWep, curWep, p.IsInVehicle(), visible, loaded, elapsed))
+            {
+                return liveWepObj;
+            }
+
+            if (_lastRemoteWeaponVisualRepairAt.Count > 64) _lastRemoteWeaponVisualRepairAt.Clear();
+            _lastRemoteWeaponVisualRepairAt[p.Handle] = now;
+            Function.Call(Hash.SET_CURRENT_PED_WEAPON, p.Handle, MissionTriggerGuardPolicy.UnarmedWeaponHash, true);
+            Function.Call(Hash.GIVE_WEAPON_TO_PED, p.Handle, targetWep, 999, false, true);
+            Function.Call(Hash.SET_CURRENT_PED_WEAPON, p.Handle, targetWep, true);
+            _stabPedWeaponFixes++;
+            return p.Weapons.CurrentWeaponObject;
         }
 
         // ============================================================
