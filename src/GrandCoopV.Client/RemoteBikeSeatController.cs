@@ -132,6 +132,10 @@ namespace GrandCoopV.Client
         {
             if (bikeSeatLocked || p.IsDead || !p.IsInVehicle()) return;
 
+            Vehicle curVeh = p.CurrentVehicle;
+            bool isBike = IsBikeOrBicycle(curVeh);
+            if (!isBike) return;
+
             RemoteBikeSeatState bst = null;
             bool explicitBikeDismounted = false;
             if (ownerId != 0 && _remoteBikeSeats.TryGetValue(ownerId, out bst) && bst != null)
@@ -140,7 +144,7 @@ namespace GrandCoopV.Client
                 {
                     explicitBikeDismounted = true;
                 }
-                else if (!bst.OnBike && (now - bst.UpdatedAt).TotalSeconds < 4.0 && IsBikeOrBicycle(p.CurrentVehicle))
+                else if (!bst.OnBike && (now - bst.UpdatedAt).TotalSeconds < 4.0)
                 {
                     explicitBikeDismounted = true;
                 }
@@ -150,7 +154,6 @@ namespace GrandCoopV.Client
             byte syncSpeed = ReadByteProp(RageCoopBridge.SpSpeedProp, sp);
             SyncedVehicle syncVeh = ReadObjProp(RageCoopBridge.SpCurrentVehProp, sp) as SyncedVehicle;
 
-            Vehicle curVeh = p.CurrentVehicle;
             Vector3 syncPos = ReadBestSyncPos(sp, ownerId);
             float distToSyncPos = (curVeh != null && curVeh.Exists() && syncPos.LengthSquared() > 1f)
                 ? curVeh.Position.DistanceTo(syncPos)
@@ -159,6 +162,7 @@ namespace GrandCoopV.Client
 
             if (!PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
                 localInVehicle: true,
+                isBikeOrBicycle: true,
                 bikeSeatLockActive: false,
                 explicitBikeDismounted: explicitBikeDismounted,
                 syncRagdoll: syncRagdoll,
@@ -172,6 +176,11 @@ namespace GrandCoopV.Client
 
             if (bst != null) bst.PendingBikeDismount = false;
             Function.Call(Hash.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE, p.Handle, 0);
+            if (curVeh != null && curVeh.Exists())
+            {
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, curVeh.Handle, p.Handle, true);
+                Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, p.Handle, curVeh.Handle, true);
+            }
             SetPropSafe(RageCoopBridge.SpCurrentVehProp, sp, null, "RemoteBikeSeatController.ClearVeh");
             SetPropSafe(RageCoopBridge.SpSeatProp, sp, VehicleSeat.None, "RemoteBikeSeatController.ClearSeat");
             if (syncSpeed >= 4) SetPropSafe(RageCoopBridge.SpSpeedProp, sp, (byte)0, "RemoteBikeSeatController.ClearSpeed");
