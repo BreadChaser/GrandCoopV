@@ -444,12 +444,14 @@ namespace GrandCoopV.Core
         }
 
         /// <summary>
-        /// Decides whether a remote player ped that is still locally seated in a vehicle (e.g. a motorcycle
-        /// passenger who got knocked off on their own screen) must be immediately ejected and moved to their
-        /// authoritative network position instead of staying glued to the moving bike/car.
+        /// Decides whether a remote player ped that is still locally seated on a motorcycle/bicycle
+        /// (after being knocked off on their own screen) must be ejected and moved to their
+        /// authoritative network position. Strictly limited to bikes/bicycles so fast-moving enclosed
+        /// cars can never eject a lagging passenger into the car's hitbox and launch the vehicle.
         /// </summary>
         public static bool ShouldForceEjectRemotePlayerFromVehicle(
             bool localInVehicle,
+            bool isBikeOrBicycle,
             bool bikeSeatLockActive,
             bool explicitBikeDismounted,
             bool syncRagdoll,
@@ -458,23 +460,23 @@ namespace GrandCoopV.Core
             float distFromVehicleToSyncPos,
             float vehicleSpeedMps)
         {
-            if (!localInVehicle || bikeSeatLockActive) return false;
+            if (!localInVehicle || !isBikeOrBicycle || bikeSeatLockActive) return false;
             if (explicitBikeDismounted || syncRagdoll) return true;
 
             float safeSpeed = (!float.IsNaN(vehicleSpeedMps) && vehicleSpeedMps > 0f) ? vehicleSpeedMps : 0f;
             bool validDist = !float.IsNaN(distFromVehicleToSyncPos) && !float.IsInfinity(distFromVehicleToSyncPos) && distFromVehicleToSyncPos >= 0f;
             if (!validDist) return false;
 
-            // Peer network state already says on-foot (no CurrentVehicle and speed 0..3): eject as soon as position separates.
+            // Peer network state already says on-foot (no CurrentVehicle and speed 0..3): eject once clearly separated.
             if (!syncHasCurrentVehicle && syncSpeed < 4)
             {
-                float onFootThreshold = Math.Max(6.0f, safeSpeed * 0.45f);
+                float onFootThreshold = Math.Max(10.0f, safeSpeed * 0.65f);
                 return distFromVehicleToSyncPos > onFootThreshold;
             }
 
-            // Even if CurrentVehicle/Speed reflection fields are stale (e.g. set by an earlier bike seat lock),
-            // a real passenger can never be 18m+ away from the vehicle they are seated in.
-            float hardSeparationThreshold = Math.Max(18.0f, safeSpeed * 0.9f);
+            // Even if CurrentVehicle/Speed reflection fields are stale (from an earlier bike seat lock),
+            // a real bike passenger can never be 45m+ behind the bike.
+            float hardSeparationThreshold = Math.Max(45.0f, safeSpeed * 1.6f);
             return distFromVehicleToSyncPos > hardSeparationThreshold;
         }
 

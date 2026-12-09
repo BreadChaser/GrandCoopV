@@ -133,11 +133,24 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
-        public void RemotePlayerVehicleEjection_EjectsKnockedOffBikePassengerAndKeepsActiveRider()
+        public void RemotePlayerVehicleEjection_EjectsKnockedOffBikePassengerAndNeverTouchesCars()
         {
+            // Enclosed cars NEVER trigger forced ejection even with latency lag or stale fields
+            Assert.False(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
+                localInVehicle: true,
+                isBikeOrBicycle: false,
+                bikeSeatLockActive: false,
+                explicitBikeDismounted: true,
+                syncRagdoll: true,
+                syncSpeed: 0,
+                syncHasCurrentVehicle: false,
+                distFromVehicleToSyncPos: 60.0f,
+                vehicleSpeedMps: 35f));
+
             // Active bike rider with live bike-seat lock stays seated
             Assert.False(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
                 localInVehicle: true,
+                isBikeOrBicycle: true,
                 bikeSeatLockActive: true,
                 explicitBikeDismounted: false,
                 syncRagdoll: false,
@@ -149,6 +162,7 @@ namespace GrandCoopV.Tests
             // Explicit BIKE_SEAT_SYNC(onBike=false) immediately ejects passenger off bike
             Assert.True(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
                 localInVehicle: true,
+                isBikeOrBicycle: true,
                 bikeSeatLockActive: false,
                 explicitBikeDismounted: true,
                 syncRagdoll: false,
@@ -160,6 +174,7 @@ namespace GrandCoopV.Tests
             // Peer ragdolling off a bike immediately ejects even before bike dismount packet arrives
             Assert.True(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
                 localInVehicle: true,
+                isBikeOrBicycle: true,
                 bikeSeatLockActive: false,
                 explicitBikeDismounted: false,
                 syncRagdoll: true,
@@ -171,6 +186,7 @@ namespace GrandCoopV.Tests
             // Stale CurrentVehicle reflection with peer 232m behind moving bike -> hard separation ejects
             Assert.True(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
                 localInVehicle: true,
+                isBikeOrBicycle: true,
                 bikeSeatLockActive: false,
                 explicitBikeDismounted: false,
                 syncRagdoll: false,
@@ -179,16 +195,17 @@ namespace GrandCoopV.Tests
                 distFromVehicleToSyncPos: 232.9f,
                 vehicleSpeedMps: 30f));
 
-            // Normal seated car passenger slightly lagging behind speeding car stays seated
+            // Fast bike passenger with modest latency lag stays seated
             Assert.False(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
                 localInVehicle: true,
+                isBikeOrBicycle: true,
                 bikeSeatLockActive: false,
                 explicitBikeDismounted: false,
                 syncRagdoll: false,
                 syncSpeed: 4,
                 syncHasCurrentVehicle: true,
-                distFromVehicleToSyncPos: 12.0f,
-                vehicleSpeedMps: 30f));
+                distFromVehicleToSyncPos: 20.0f,
+                vehicleSpeedMps: 35f));
         }
     }
 }
