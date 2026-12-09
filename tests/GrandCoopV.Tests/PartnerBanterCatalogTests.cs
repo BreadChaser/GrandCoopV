@@ -37,13 +37,24 @@ namespace GrandCoopV.Tests
             Assert.Equal(PartnerBanterCatalog.VoiceMpMale, PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.MpMaleFreemodeHash));
             Assert.Equal(PartnerBanterCatalog.VoiceMpFemale, PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.MpFemaleFreemodeHash));
             Assert.Equal(PartnerBanterCatalog.VoiceNative, PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.TrevorModelHash));
+            Assert.Equal(5, PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.MpMaleFreemodeHash, 5));
+            Assert.True(PartnerBanterCatalog.IsMutedVoice(PartnerBanterCatalog.ResolveVoiceIndex(PartnerBanterCatalog.MpMaleFreemodeHash, PartnerBanterCatalog.VoiceMuted)));
+            Assert.Equal(PartnerBanterCatalog.MaxVoiceIndex + 1, PartnerBanterCatalog.GetVoiceDisplayNames().Length);
             Assert.Equal(HostProtagonist.Michael, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.MichaelModelHash));
             Assert.Equal(HostProtagonist.Franklin, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.FranklinModelHash));
             Assert.Equal(HostProtagonist.Trevor, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.TrevorModelHash));
             Assert.Equal(HostProtagonist.Other, PartnerBanterCatalog.ResolveHostProtagonist(PartnerBanterCatalog.MpMaleFreemodeHash));
-            Assert.False(string.IsNullOrEmpty(PartnerBanterCatalog.ResolveVoiceName(PartnerBanterCatalog.VoiceMpMale)));
-            Assert.False(string.IsNullOrEmpty(PartnerBanterCatalog.ResolveVoiceName(PartnerBanterCatalog.VoiceMpFemale)));
+            for (int v = 1; v < PartnerBanterCatalog.VoiceMuted; v++)
+            {
+                Assert.False(string.IsNullOrEmpty(PartnerBanterCatalog.ResolveVoiceName(v)));
+            }
             Assert.Equal(string.Empty, PartnerBanterCatalog.ResolveVoiceName(PartnerBanterCatalog.VoiceNative));
+            Assert.Equal(string.Empty, PartnerBanterCatalog.ResolveVoiceName(PartnerBanterCatalog.VoiceMuted));
+
+            string customPkt = PartnerBanterCatalog.EncodeSpeakPacket(true, "CHAT_RESP", 11);
+            int bar = customPkt.IndexOf('|');
+            Assert.True(PartnerBanterCatalog.TryDecodeSpeakClip(customPkt.Substring(bar + 1), out BanterSpeakPacket decoded));
+            Assert.Equal(11, decoded.VoiceIndex);
         }
 
         [Fact]

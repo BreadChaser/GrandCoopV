@@ -68,7 +68,9 @@ namespace GrandCoopV.Client
 
         private NativeCheckboxItem _uiEnabledChk = null;
         private NativeListItem<string> _uiGenderList = null;
+        private NativeListItem<string> _uiVoiceList = null;
         private NativeListItem<string> _uiStoryPedList = null;
+        private int _voicePreviewCycle = 0;
         private NativeListItem<string> _uiFatherList = null;
         private NativeListItem<string> _uiMotherList = null;
         private NativeSliderItem _uiShapeMix = null;
@@ -359,16 +361,19 @@ namespace GrandCoopV.Client
             lock (_sharedFreemodeLock)
             {
                 _sharedFreemodePlayerIds.Clear();
-                if (localActive && API.LocalPlayerID != 0)
+                _sharedVoiceByPlayerId.Clear();
+                if (API.LocalPlayerID != 0 && _profile != null)
                 {
-                    _sharedFreemodePlayerIds.Add(API.LocalPlayerID);
+                    if (localActive) _sharedFreemodePlayerIds.Add(API.LocalPlayerID);
+                    _sharedVoiceByPlayerId[API.LocalPlayerID] = _profile.Voice;
                 }
                 foreach (KeyValuePair<int, CharProfile> kv in _remoteProfiles)
                 {
                     if (kv.Key == _currentHostPlayerId) continue;
-                    if (kv.Value != null && kv.Value.Enabled)
+                    if (kv.Value != null)
                     {
-                        _sharedFreemodePlayerIds.Add(kv.Key);
+                        if (kv.Value.Enabled) _sharedFreemodePlayerIds.Add(kv.Key);
+                        _sharedVoiceByPlayerId[kv.Key] = kv.Value.Voice;
                     }
                 }
             }
