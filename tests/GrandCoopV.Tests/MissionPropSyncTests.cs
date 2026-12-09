@@ -297,5 +297,20 @@ namespace GrandCoopV.Tests
             // Too far vertically (>6.5m) is rejected
             Assert.False(MissionPropSyncCore.IsWithinReplacedGateColumn(-72.8f, -682.3f, 40.5f, -72.8f, -682.3f, 32.9f));
         }
+
+        [Fact]
+        public void FilterForCutscene_PreservesFerrisWheelGondolasAndDropsOtherProps()
+        {
+            var gondola = new MissionPropEntry(1, MissionPropSyncCore.FerrisCarModelHash, -1664f, -1135f, 18f, 0f, 0f, 0f, 1000, 3);
+            var wheel = new MissionPropEntry(2, MissionPropSyncCore.FerrisWheelModelHash, -1664f, -1128f, 18f, 0f, 0f, 0f, 1000, 3);
+            var crate = Prop(3);
+
+            List<MissionPropEntry> kept = MissionPropSyncCore.FilterForCutscene(new[] { gondola, crate, wheel });
+            Assert.Equal(2, kept.Count);
+            Assert.Equal(1, kept[0].Id);
+            Assert.Equal(2, kept[1].Id);
+            Assert.True(MissionPropSyncCore.ShouldPreserveDuringCutscene(MissionPropSyncCore.FerrisCarModelHash));
+            Assert.False(MissionPropSyncCore.ShouldPreserveDuringCutscene(0x1234ABCD));
+        }
     }
 }
