@@ -59,5 +59,14 @@ namespace GrandCoopV.Tests
                 hostInteriorId: 119042, partnerInteriorId: 0, inVehicle: true, isDead: false,
                 partnerZ: 10.0f, hostZ: 16.1f, horizontalDist: 2.0f, velZ: -5.0f, isFalling: true));
         }
+
+        [Fact]
+        public void ShouldStopTeleportLoadScene_ReleasesOnceLoadedOrTimedOut()
+        {
+            Assert.False(InteriorSyncPolicy.ShouldStopTeleportLoadScene(false, true, 10.0));
+            Assert.False(InteriorSyncPolicy.ShouldStopTeleportLoadScene(true, false, 1.5));
+            Assert.True(InteriorSyncPolicy.ShouldStopTeleportLoadScene(true, true, 0.2));
+            Assert.True(InteriorSyncPolicy.ShouldStopTeleportLoadScene(true, false, 3.0));
+        }
     }
 }

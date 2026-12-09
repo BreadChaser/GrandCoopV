@@ -51,5 +51,13 @@ namespace GrandCoopV.Core
                 return true;
             return isFalling && partnerZ < hostZ - 6.0f;
         }
+
+        // Stops a teleport-triggered NEW_LOAD_SCENE_START_SPHERE once loaded or after 3.0s so GTA V's
+        // streaming camera never stays pinned on an old interior sphere (causing low-LOD world textures).
+        public static bool ShouldStopTeleportLoadScene(bool loadSceneActive, bool loadSceneLoaded, double elapsedSeconds)
+        {
+            if (!loadSceneActive) return false;
+            return loadSceneLoaded || elapsedSeconds >= 3.0;
+        }
     }
 }

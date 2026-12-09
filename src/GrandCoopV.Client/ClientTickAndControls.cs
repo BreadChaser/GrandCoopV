@@ -553,7 +553,7 @@ namespace GrandCoopV.Client
             if (targetInt > 0)
             {
                 _worldState.EnsurePartnerInteriorLoaded(anchorPos, me, hostRemotePed);
-                Function.Call(Hash.NEW_LOAD_SCENE_START_SPHERE, anchorPos.X, anchorPos.Y, anchorPos.Z, 20f, 0);
+                _worldState.BeginTeleportLoadScene(anchorPos, 20f);
                 // Keep Partner inside the exact same interior room as Host (never 2.2m behind an elevator/vault wall in the void!)
                 if (Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, dest.X, dest.Y, dest.Z) != targetInt)
                 {
