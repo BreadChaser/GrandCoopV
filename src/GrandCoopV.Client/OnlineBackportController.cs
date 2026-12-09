@@ -43,10 +43,16 @@ namespace GrandCoopV.Client
 
         private ObjectPool _pool;
         private NativeMenu _mainMenu;
+        private NativeMenu _ownedVehiclesMenu;
         private NativeMenu _dealershipMenu;
         private NativeMenu _arsenalMenu;
         private readonly Dictionary<OnlineVehicleCategory, NativeMenu> _vehicleCatMenus = new Dictionary<OnlineVehicleCategory, NativeMenu>();
         private readonly Dictionary<OnlineWeaponCategory, NativeMenu> _weaponCatMenus = new Dictionary<OnlineWeaponCategory, NativeMenu>();
+        private readonly Dictionary<string, NativeItem> _vehicleItemsByModel = new Dictionary<string, NativeItem>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, NativeItem> _weaponItemsByName = new Dictionary<string, NativeItem>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> _ownedVehicles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> _ownedWeapons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _ownedLoaded = false;
 
         // Version-independent shop_controller MP-vehicles-in-SP unlocker state
         private int _mpVehicleGlobalIndex = 0;
@@ -78,9 +84,70 @@ namespace GrandCoopV.Client
         public void OpenMainMenu()
         {
             if (!_isRunning()) return;
+            EnsureOwnedLoaded();
+            AdoptCurrentlyCarriedOnlineItems();
             EnsureMenusInitialized();
+            RefreshOwnedVehicleAndWeaponLabels();
             HideAllMenus();
             _mainMenu.Visible = true;
+        }
+
+        private static string GetOwnedFilePath()
+        {
+            string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrandCoopV");
+            return System.IO.Path.Combine(dir, "online_owned.txt");
+        }
+
+        private void EnsureOwnedLoaded()
+        {
+            if (_ownedLoaded) return;
+            _ownedLoaded = true;
+            try
+            {
+                string path = GetOwnedFilePath();
+                if (!System.IO.File.Exists(path)) return;
+                OnlineOwnedStore.Deserialize(System.IO.File.ReadAllText(path), out _ownedVehicles, out _ownedWeapons);
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("OnlineBackportController.LoadOwned", ex); }
+        }
+
+        private void PersistOwned()
+        {
+            try
+            {
+                string path = GetOwnedFilePath();
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllText(path, OnlineOwnedStore.Serialize(_ownedVehicles, _ownedWeapons));
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("OnlineBackportController.SaveOwned", ex); }
+        }
+
+        private void AdoptCurrentlyCarriedOnlineItems()
+        {
+            bool changed = false;
+            Ped me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+
+            if (me.IsInVehicle())
+            {
+                Vehicle curV = me.CurrentVehicle;
+                if (curV != null && curV.Exists())
+                {
+                    OnlineVehicleDef def = OnlineContentCatalog.FindVehicleByModelHash(curV.Model.Hash);
+                    if (def != null && _ownedVehicles.Add(def.ModelName)) changed = true;
+                }
+            }
+
+            for (int i = 0; i < OnlineContentCatalog.Weapons.Length; i++)
+            {
+                OnlineWeaponDef w = OnlineContentCatalog.Weapons[i];
+                if (Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, me.Handle, w.WeaponHash, false))
+                {
+                    if (_ownedWeapons.Add(w.WeaponName)) changed = true;
+                }
+            }
+            if (changed) PersistOwned();
         }
 
         public void ResetAndCleanup()
@@ -291,18 +358,20 @@ namespace GrandCoopV.Client
             if (_pool != null) return;
 
             _pool = new ObjectPool();
-            _mainMenu = CreateMenu("ONLINE DEALERSHIP & ARSENAL", "Buy GTA Online DLC vehicles & weapons in Story Mode!");
-            _dealershipMenu = CreateMenu("ONLINE DEALERSHIP", "Delivered nearby — save any car in F7 Personal Garage!");
+            _mainMenu = CreateMenu("ONLINE DEALERSHIP & ARSENAL", "Buy & summon GTA Online DLC vehicles & weapons in Story Mode!");
+            _ownedVehiclesMenu = CreateMenu("MY PURCHASED VEHICLES", "Summon any GTA Online vehicle you bought — FREE anytime!");
+            _dealershipMenu = CreateMenu("ONLINE DEALERSHIP", "Buy once, summon free forever from My Purchased Vehicles!");
             _arsenalMenu = CreateMenu("ONLINE ARSENAL", "GTA Online DLC weapons, Mk II upgrades & max attachments.");
 
+            _mainMenu.AddSubMenu(_ownedVehiclesMenu, ">>>");
             _mainMenu.AddSubMenu(_dealershipMenu, ">>>");
             _mainMenu.AddSubMenu(_arsenalMenu, ">>>");
 
-            NativeItem quickAmmo = new NativeItem("Refill All Weapon Ammo", "Tops off ammo for every weapon you carry.", "$150");
+            NativeItem quickAmmo = new NativeItem("Refill All Weapon Ammo", "Tops off ammo for every weapon you carry.", "$100");
             quickAmmo.Activated += (s, a) => BuyRefillAllAmmo();
             _mainMenu.Add(quickAmmo);
 
-            NativeItem quickAttach = new NativeItem("Max Attachments (Current Gun)", "Installs best scope, suppressor, clip, grip & light on held weapon.", "$1,500");
+            NativeItem quickAttach = new NativeItem("Max Attachments (Current Gun)", "Installs best scope, suppressor, clip, grip & light on held weapon.", "$500");
             quickAttach.Activated += (s, a) => BuyMaxAttachmentsForCurrentWeapon();
             _mainMenu.Add(quickAttach);
 
@@ -310,6 +379,7 @@ namespace GrandCoopV.Client
             BuildArsenalMenus();
 
             _pool.Add(_mainMenu);
+            _pool.Add(_ownedVehiclesMenu);
             _pool.Add(_dealershipMenu);
             _pool.Add(_arsenalMenu);
         }
@@ -351,10 +421,13 @@ namespace GrandCoopV.Client
                     {
                         continue;
                     }
-                    string priceTag = "$" + def.Price.ToString("N0", CultureInfo.InvariantCulture);
+                    string priceTag = _ownedVehicles.Contains(def.ModelName)
+                        ? "~g~OWNED"
+                        : ("$" + def.Price.ToString("N0", CultureInfo.InvariantCulture));
                     NativeItem item = new NativeItem(def.DisplayName, def.Description, priceTag);
                     item.Activated += (s, a) => PurchaseOnlineVehicle(def);
                     sub.Add(item);
+                    _vehicleItemsByModel[def.ModelName] = item;
                     added++;
                 }
 
@@ -369,17 +442,17 @@ namespace GrandCoopV.Client
 
         private void BuildArsenalMenus()
         {
-            NativeItem maxAtt = new NativeItem("Max Attachments (Current Gun)", "Equips best suppressor, optic, extended clip, grip & flashlight.", "$1,500");
+            NativeItem maxAtt = new NativeItem("Max Attachments (Current Gun)", "Equips best suppressor, optic, extended clip, grip & flashlight.", "$500");
             maxAtt.Activated += (s, a) => BuyMaxAttachmentsForCurrentWeapon();
             _arsenalMenu.Add(maxAtt);
 
-            NativeItem refill = new NativeItem("Refill All Ammo", "Refills ammo on all owned weapons.", "$150");
+            NativeItem refill = new NativeItem("Refill All Ammo", "Refills ammo on all owned weapons.", "$100");
             refill.Activated += (s, a) => BuyRefillAllAmmo();
             _arsenalMenu.Add(refill);
 
             NativeListItem<string> tintItem = new NativeListItem<string>(
                 "Apply Tint (Current Gun)",
-                "Left/Right picks color, Enter buys tint for held weapon ($300).",
+                "Left/Right picks color, Enter buys tint for held weapon ($100).",
                 TintNames);
             tintItem.Activated += (s, a) => BuyTintForCurrentWeapon(tintItem.SelectedIndex);
             _arsenalMenu.Add(tintItem);
@@ -405,10 +478,13 @@ namespace GrandCoopV.Client
                 {
                     OnlineWeaponDef def = defs[i];
                     if (!Function.Call<bool>(Hash.IS_WEAPON_VALID, def.WeaponHash)) continue;
-                    string priceTag = "$" + def.Price.ToString("N0", CultureInfo.InvariantCulture);
+                    string priceTag = _ownedWeapons.Contains(def.WeaponName)
+                        ? "~g~OWNED"
+                        : ("$" + def.Price.ToString("N0", CultureInfo.InvariantCulture));
                     NativeItem item = new NativeItem(def.DisplayName, def.Description, priceTag);
                     item.Activated += (s, a) => PurchaseOnlineWeapon(def);
                     sub.Add(item);
+                    _weaponItemsByName[def.WeaponName] = item;
                     added++;
                 }
 
@@ -417,6 +493,50 @@ namespace GrandCoopV.Client
                     _weaponCatMenus[cat] = sub;
                     _arsenalMenu.AddSubMenu(sub, ">>>");
                     _pool.Add(sub);
+                }
+            }
+        }
+
+        private void RefreshOwnedVehicleAndWeaponLabels()
+        {
+            if (_ownedVehiclesMenu != null)
+            {
+                _ownedVehiclesMenu.Clear();
+                int count = 0;
+                for (int i = 0; i < OnlineContentCatalog.Vehicles.Length; i++)
+                {
+                    OnlineVehicleDef def = OnlineContentCatalog.Vehicles[i];
+                    if (!_ownedVehicles.Contains(def.ModelName)) continue;
+                    NativeItem item = new NativeItem(def.DisplayName, def.Description, "~g~FREE");
+                    item.Activated += (s, a) => PurchaseOnlineVehicle(def);
+                    _ownedVehiclesMenu.Add(item);
+                    count++;
+                }
+                if (count == 0)
+                {
+                    _ownedVehiclesMenu.Add(new NativeItem("No purchased vehicles yet", "Buy any vehicle in Online Dealership to summon it free anytime!"));
+                }
+            }
+
+            for (int i = 0; i < OnlineContentCatalog.Vehicles.Length; i++)
+            {
+                OnlineVehicleDef def = OnlineContentCatalog.Vehicles[i];
+                if (_vehicleItemsByModel.TryGetValue(def.ModelName, out NativeItem item))
+                {
+                    item.AltTitle = _ownedVehicles.Contains(def.ModelName)
+                        ? "~g~OWNED"
+                        : ("$" + def.Price.ToString("N0", CultureInfo.InvariantCulture));
+                }
+            }
+
+            for (int i = 0; i < OnlineContentCatalog.Weapons.Length; i++)
+            {
+                OnlineWeaponDef def = OnlineContentCatalog.Weapons[i];
+                if (_weaponItemsByName.TryGetValue(def.WeaponName, out NativeItem item))
+                {
+                    item.AltTitle = _ownedWeapons.Contains(def.WeaponName)
+                        ? "~g~OWNED"
+                        : ("$" + def.Price.ToString("N0", CultureInfo.InvariantCulture));
                 }
             }
         }
@@ -435,12 +555,23 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
 
-            _requestPurchase(def.Price, () =>
+            EnsureOwnedLoaded();
+            bool alreadyOwned = _ownedVehicles.Contains(def.ModelName);
+            int price = alreadyOwned ? 0 : def.Price;
+
+            _requestPurchase(price, () =>
             {
+                if (_ownedVehicles.Add(def.ModelName))
+                {
+                    PersistOwned();
+                    RefreshOwnedVehicleAndWeaponLabels();
+                }
                 HideAllMenus();
                 Function.Call(Hash.REQUEST_MODEL, def.ModelHash);
                 _pendingVehicle = new PendingVehicleDelivery { Def = def, StartedAt = DateTime.UtcNow };
-                Notification.PostTicker("~g~Online Dealership:~w~ Delivering ~y~" + def.DisplayName + "~w~...", false);
+                Notification.PostTicker(alreadyOwned
+                    ? ("~g~My Vehicles:~w~ Delivering ~y~" + def.DisplayName + "~w~ (Free)...")
+                    : ("~g~Purchased:~w~ ~y~" + def.DisplayName + "~w~ (now free anytime in My Purchased Vehicles)!"), false);
             });
         }
 
@@ -538,11 +669,18 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
 
-            bool alreadyHas = Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, me.Handle, def.WeaponHash, false);
-            int price = alreadyHas ? Math.Min(def.Price, 250) : def.Price;
+            EnsureOwnedLoaded();
+            bool alreadyHas = _ownedWeapons.Contains(def.WeaponName) ||
+                              Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, me.Handle, def.WeaponHash, false);
+            int price = alreadyHas ? 0 : def.Price;
 
             _requestPurchase(price, () =>
             {
+                if (_ownedWeapons.Add(def.WeaponName))
+                {
+                    PersistOwned();
+                    RefreshOwnedVehicleAndWeaponLabels();
+                }
                 Function.Call(Hash.REQUEST_WEAPON_ASSET, def.WeaponHash, 31, 0);
                 _pendingWeapons.Add(new PendingWeaponGrant
                 {
@@ -580,7 +718,7 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
 
-            _requestPurchase(150, () =>
+            _requestPurchase(100, () =>
             {
                 List<SavedWeaponEntry> owned = PlayerModelService.SnapshotPedWeapons(me);
                 for (int i = 0; i < owned.Count; i++)
@@ -623,7 +761,7 @@ namespace GrandCoopV.Client
                 return;
             }
 
-            _requestPurchase(1500, () =>
+            _requestPurchase(500, () =>
             {
                 int applied = 0;
                 for (int i = 0; i < best.Count; i++)
@@ -653,7 +791,7 @@ namespace GrandCoopV.Client
                 return;
             }
 
-            _requestPurchase(300, () =>
+            _requestPurchase(100, () =>
             {
                 Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, me.Handle, wepHash, tintIndex);
                 if (!_isHost()) CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
