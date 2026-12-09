@@ -145,6 +145,12 @@ namespace GrandCoopV.Client
                 uint held = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, rp.Handle);
                 if (held != st.WeaponHash) continue;
 
+                if (!Function.Call<bool>(Hash.HAS_WEAPON_ASSET_LOADED, st.WeaponHash))
+                {
+                    Function.Call(Hash.REQUEST_WEAPON_ASSET, st.WeaponHash, 31, 0);
+                    continue;
+                }
+
                 int curTint = Function.Call<int>(Hash.GET_PED_WEAPON_TINT_INDEX, rp.Handle, st.WeaponHash);
                 if (curTint != st.TintIndex)
                 {

@@ -489,12 +489,27 @@ namespace GrandCoopV.Client
             {
                 int slot = SyncedPropSlots[i];
                 int cur = Function.Call<int>(Hash.GET_PED_PROP_INDEX, pedHandle, slot);
+                int curTex = cur >= 0 ? Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, pedHandle, slot) : -1;
+                bool wearingHelmet = slot == 0 && Function.Call<bool>(Hash.IS_PED_WEARING_HELMET, pedHandle);
                 if (pIdx[i] < 0)
                 {
-                    if (cur >= 0) Function.Call(Hash.CLEAR_PED_PROP, pedHandle, slot);
+                    if (SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(slot, -1, 0, cur, curTex, wearingHelmet))
+                    {
+                        Function.Call(Hash.REMOVE_PED_HELMET, pedHandle, true);
+                        Function.Call(Hash.CLEAR_PED_PROP, pedHandle, slot);
+                    }
+                    else if (cur >= 0)
+                    {
+                        Function.Call(Hash.CLEAR_PED_PROP, pedHandle, slot);
+                    }
                 }
-                else if (cur != pIdx[i] || Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, pedHandle, slot) != pTex[i])
+                else if (cur != pIdx[i] || curTex != pTex[i])
                 {
+                    if (SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(slot, pIdx[i], pTex[i], cur, curTex, wearingHelmet))
+                    {
+                        Function.Call(Hash.REMOVE_PED_HELMET, pedHandle, true);
+                        Function.Call(Hash.CLEAR_PED_PROP, pedHandle, slot);
+                    }
                     Function.Call(Hash.SET_PED_PROP_INDEX, pedHandle, slot, pIdx[i], pTex[i], true);
                 }
             }

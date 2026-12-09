@@ -52,6 +52,7 @@ namespace GrandCoopV.Client
         private int _lastLocalAppliedPedHandle = 0;
         private int _lastLocalAppliedProfileHash = 0;
         private int _lastLocalAppliedModelHash = 0;
+        private bool _wasInVehicleLocal = false;
 
         // Native LemonUI pool & menus
         private ObjectPool _studioPool = null;
@@ -466,6 +467,15 @@ namespace GrandCoopV.Client
                     _pendingLocalApply = true;
                 }
                 _wasDead = deadNow;
+
+                // Exiting a vehicle can leave a hat/helmet stripped (especially after an in-car auto-swap):
+                // nudge local prop maintenance immediately on exit.
+                bool inVehNow = me.IsInVehicle();
+                if (_wasInVehicleLocal && !inVehNow && !_isHostRole && _profile.Enabled)
+                {
+                    _lastLocalMaintainTick = DateTime.MinValue;
+                }
+                _wasInVehicleLocal = inVehNow;
             }
 
             // Handle deferred / non-blocking model request & swap
@@ -699,6 +709,11 @@ namespace GrandCoopV.Client
                 _lastLocalAppliedModelHash == me.Model.Hash &&
                 me.Model.Hash == _profile.TargetModelHash)
             {
+                bool inVeh = me.IsInVehicle();
+                if (HasLocalPropMismatch(me.Handle, _profile, inVeh))
+                {
+                    ApplyClothingAndPropsOnly(me.Handle, _profile, inVeh);
+                }
                 return;
             }
 
@@ -706,6 +721,38 @@ namespace GrandCoopV.Client
             _lastLocalAppliedPedHandle = me.Handle;
             _lastLocalAppliedProfileHash = curProfileHash;
             _lastLocalAppliedModelHash = me.Model.Hash;
+        }
+
+        private static bool HasLocalPropMismatch(int h, CharProfile p, bool isInVehicle)
+        {
+            for (int i = 0; i < PropSlotIds.Length; i++)
+            {
+                int slot = PropSlotIds[i];
+                int d = p.PropDraw[slot];
+                int t = 0;
+                if (d >= 0)
+                {
+                    int maxDraw = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_DRAWABLE_VARIATIONS, h, slot);
+                    if (maxDraw <= 0)
+                    {
+                        d = -1;
+                    }
+                    else
+                    {
+                        d = Clamp(d, 0, maxDraw - 1);
+                        int maxTex = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_TEXTURE_VARIATIONS, h, slot, d);
+                        t = maxTex > 0 ? Clamp(p.PropTex[slot], 0, maxTex - 1) : 0;
+                    }
+                }
+                int curD = Function.Call<int>(Hash.GET_PED_PROP_INDEX, h, slot);
+                int curT = curD >= 0 ? Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, h, slot) : -1;
+                bool wearingHelmet = slot == 0 && Function.Call<bool>(Hash.IS_PED_WEARING_HELMET, h);
+                if (SavedOutfitSlotStore.ShouldReapplyLocalProp(slot, d, t, curD, curT, isInVehicle, wearingHelmet))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void TickAutoProtagonistOutfitSwitch()
@@ -909,7 +956,7 @@ namespace GrandCoopV.Client
             }
         }
 
-        private static void ApplyClothingAndPropsOnly(int h, CharProfile p)
+        private static void ApplyClothingAndPropsOnly(int h, CharProfile p, bool skipHeadProp = false)
         {
             for (int i = 0; i < ClothingComponentIds.Length; i++)
             {
@@ -932,12 +979,20 @@ namespace GrandCoopV.Client
             for (int i = 0; i < PropSlotIds.Length; i++)
             {
                 int slot = PropSlotIds[i];
+                if (skipHeadProp && slot == 0) continue;
                 int d = p.PropDraw[slot];
                 int curD = Function.Call<int>(Hash.GET_PED_PROP_INDEX, h, slot);
+                int curT = curD >= 0 ? Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, h, slot) : -1;
+                bool wearingHelmet = slot == 0 && Function.Call<bool>(Hash.IS_PED_WEARING_HELMET, h);
 
                 if (d < 0)
                 {
-                    if (curD >= 0)
+                    if (SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(slot, -1, 0, curD, curT, wearingHelmet))
+                    {
+                        Function.Call(Hash.REMOVE_PED_HELMET, h, true);
+                        Function.Call(Hash.CLEAR_PED_PROP, h, slot);
+                    }
+                    else if (curD >= 0)
                     {
                         Function.Call(Hash.CLEAR_PED_PROP, h, slot);
                     }
@@ -947,17 +1002,29 @@ namespace GrandCoopV.Client
                 int maxDraw = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_DRAWABLE_VARIATIONS, h, slot);
                 if (maxDraw <= 0)
                 {
-                    if (curD >= 0) Function.Call(Hash.CLEAR_PED_PROP, h, slot);
+                    if (SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(slot, -1, 0, curD, curT, wearingHelmet))
+                    {
+                        Function.Call(Hash.REMOVE_PED_HELMET, h, true);
+                        Function.Call(Hash.CLEAR_PED_PROP, h, slot);
+                    }
+                    else if (curD >= 0)
+                    {
+                        Function.Call(Hash.CLEAR_PED_PROP, h, slot);
+                    }
                     continue;
                 }
 
                 d = Clamp(d, 0, maxDraw - 1);
                 int maxTex = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_TEXTURE_VARIATIONS, h, slot, d);
                 int t = maxTex > 0 ? Clamp(p.PropTex[slot], 0, maxTex - 1) : 0;
-                int curT = curD >= 0 ? Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, h, slot) : -1;
 
                 if (curD != d || curT != t)
                 {
+                    if (SavedOutfitSlotStore.ShouldClearHelmetBeforePropChange(slot, d, t, curD, curT, wearingHelmet))
+                    {
+                        Function.Call(Hash.REMOVE_PED_HELMET, h, true);
+                        Function.Call(Hash.CLEAR_PED_PROP, h, slot);
+                    }
                     Function.Call(Hash.SET_PED_PROP_INDEX, h, slot, d, t, true);
                 }
             }
