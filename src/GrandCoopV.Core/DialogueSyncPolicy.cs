@@ -287,5 +287,14 @@ namespace GrandCoopV.Core
         {
             return usedPlaybackMask && elapsedSeconds >= 5.5;
         }
+
+        // GTA V's REMOVE_CUTSCENE clears the cutscene manager asynchronously on the same frame, so
+        // calling REQUEST_CUTSCENE_WITH_PLAYBACK_LIST immediately after REMOVE_CUTSCENE drops the
+        // masked request (forcing a 5.5s timeout fallback into section 0). Only remove & defer to
+        // the next frame when a cutscene is actually active or already loaded.
+        public static bool ShouldRemoveAndDeferCutsceneRequest(bool isCutsceneActive, bool hasCutsceneLoaded)
+        {
+            return isCutsceneActive || hasCutsceneLoaded;
+        }
     }
 }

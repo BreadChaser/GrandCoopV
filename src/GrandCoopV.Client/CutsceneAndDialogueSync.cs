@@ -539,12 +539,22 @@ namespace GrandCoopV.Client
                 _pendingCutscene = cname;
                 _pendingCutsceneUsedMask = mask != 0;
                 _pendingCutscenePlainRetry = false;
+                _pendingCutsceneDeferredMask = 0;
                 _pendingCutsceneRequestedAt = DateTime.UtcNow;
                 _outfitSync.PreloadCutsceneStandInModels();
                 if (mask != 0)
                 {
-                    Function.Call(Hash.REMOVE_CUTSCENE);
-                    Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
+                    if (CutsceneSectionPolicy.ShouldRemoveAndDeferCutsceneRequest(
+                        Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE),
+                        Function.Call<bool>(Hash.HAS_CUTSCENE_LOADED)))
+                    {
+                        Function.Call(Hash.REMOVE_CUTSCENE);
+                        _pendingCutsceneDeferredMask = mask;
+                    }
+                    else
+                    {
+                        Function.Call(Hash.REQUEST_CUTSCENE_WITH_PLAYBACK_LIST, cname, mask, 8);
+                    }
                 }
                 else Function.Call(Hash.REQUEST_CUTSCENE, cname, 8);
             });
@@ -821,6 +831,9 @@ namespace GrandCoopV.Client
             {
                 if (_isHost || !_running) return;
                 _pendingCutscene = "";
+                _pendingCutsceneUsedMask = false;
+                _pendingCutscenePlainRetry = false;
+                _pendingCutsceneDeferredMask = 0;
                 _buddyRegroupAt = DateTime.MinValue;
 
                 bool wasInCutscene = _buddyPlayingCutscene ||
