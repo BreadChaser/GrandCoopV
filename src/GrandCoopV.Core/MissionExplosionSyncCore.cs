@@ -11,6 +11,9 @@ namespace GrandCoopV.Core
         public const int FireWindowMs = 4000;
         public const float DedupeRadius = 8f;
         public const float HostScanRadius = 120f;
+        public const float FreeRoamVehicleScanRadius = 95f;
+        public const float FreeRoamFireScanRadius = 65f;
+        public const float FireProbeOffset = 18f;
         public const float ObjectiveRadius = 95f;
         public const int MaxActiveFires = 6;
         public const int FireTtlMs = 20000;
@@ -28,6 +31,29 @@ namespace GrandCoopV.Core
         {
             if (Distance(fire, host) > HostScanRadius) return false;
             return !hasObjective || Distance(fire, objective) <= HostScanRadius;
+        }
+
+        public static float GetVehicleScanRadius(bool missionActive) => missionActive ? HostScanRadius : FreeRoamVehicleScanRadius;
+
+        // Free roam ignores the (stale) mission objective: any fire near the Host counts.
+        public static bool IsFireRelevant(Vec3F fire, Vec3F host, bool missionActive, bool hasObjective, Vec3F objective)
+        {
+            if (!missionActive) return Distance(fire, host) <= FreeRoamFireScanRadius;
+            return IsFireRelevant(fire, host, hasObjective, objective);
+        }
+
+        // Host position plus four cardinal offsets so multi-spot fires (gas trails, Molotov clusters)
+        // discover distinct flames that GET_CLOSEST_FIRE_POS alone would merge into one.
+        public static Vec3F[] GetFireProbePoints(Vec3F hostPos)
+        {
+            return new[]
+            {
+                hostPos,
+                new Vec3F(hostPos.X + FireProbeOffset, hostPos.Y, hostPos.Z),
+                new Vec3F(hostPos.X - FireProbeOffset, hostPos.Y, hostPos.Z),
+                new Vec3F(hostPos.X, hostPos.Y + FireProbeOffset, hostPos.Z),
+                new Vec3F(hostPos.X, hostPos.Y - FireProbeOffset, hostPos.Z),
+            };
         }
 
         // Partner side: start a fire only while under the cap and when no active fire already burns nearby.

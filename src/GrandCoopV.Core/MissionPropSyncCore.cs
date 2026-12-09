@@ -20,6 +20,8 @@ namespace GrandCoopV.Core
     public static class MissionPropSyncCore
     {
         public const float ScanRadius = 450f;
+        public const float FreeRoamScanRadius = 85f;
+        public const int FreeRoamMaxProps = 16;
         public const int MirrorLodDistance = 2500;
         public const int ScanIntervalMs = 500;
         public const int MovingScanIntervalMs = 150;
@@ -34,6 +36,11 @@ namespace GrandCoopV.Core
         private const float MoveEpsilon = 0.15f;
         private const float BoundWorldMoveEpsilon = 0.08f;
         private const float RotEpsilon = 2.0f;
+
+        // Free roam only mirrors nearby script props (planning-board pins, setup props); missions scan the full radius.
+        public static float GetScanRadius(bool missionActive) => missionActive ? ScanRadius : FreeRoamScanRadius;
+
+        public static int GetMaxMissionProps(bool missionActive) => missionActive ? MissionPropSnapshotCodec.MaxProps : FreeRoamMaxProps;
 
         // Keeps the nearest `max` props (key = distance to the Host) in ascending distance order.
         public static List<MissionPropEntry> TakeNearest(List<KeyValuePair<float, MissionPropEntry>> items, int max = MissionPropSnapshotCodec.MaxProps)

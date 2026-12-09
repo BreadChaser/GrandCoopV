@@ -65,6 +65,43 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void GetVehicleScanRadius_ShrinksInFreeRoam()
+        {
+            Assert.Equal(MissionExplosionSyncCore.HostScanRadius, MissionExplosionSyncCore.GetVehicleScanRadius(true));
+            Assert.Equal(120f, MissionExplosionSyncCore.GetVehicleScanRadius(true));
+            Assert.Equal(95f, MissionExplosionSyncCore.GetVehicleScanRadius(false));
+        }
+
+        [Fact]
+        public void IsFireRelevant_FreeRoamIgnoresObjectiveAndUsesShortRadius()
+        {
+            var host = new Vec3F(0, 0, 0);
+            var farObj = new Vec3F(500, 0, 0);
+
+            // mission mode keeps the objective rule
+            Assert.False(MissionExplosionSyncCore.IsFireRelevant(new Vec3F(50, 0, 0), host, true, true, farObj));
+            Assert.True(MissionExplosionSyncCore.IsFireRelevant(new Vec3F(50, 0, 0), host, true, false, farObj));
+
+            // free roam: objective ignored, host range only
+            Assert.True(MissionExplosionSyncCore.IsFireRelevant(new Vec3F(50, 0, 0), host, false, true, farObj));
+            Assert.True(MissionExplosionSyncCore.IsFireRelevant(new Vec3F(64, 0, 0), host, false, false, farObj));
+            Assert.False(MissionExplosionSyncCore.IsFireRelevant(new Vec3F(70, 0, 0), host, false, false, farObj));
+        }
+
+        [Fact]
+        public void GetFireProbePoints_ReturnsHostPlusFourCardinalOffsets()
+        {
+            var host = new Vec3F(100f, 200f, 30f);
+            Vec3F[] pts = MissionExplosionSyncCore.GetFireProbePoints(host);
+            Assert.Equal(5, pts.Length);
+            Assert.Equal(host, pts[0]);
+            Assert.Equal(new Vec3F(118f, 200f, 30f), pts[1]);
+            Assert.Equal(new Vec3F(82f, 200f, 30f), pts[2]);
+            Assert.Equal(new Vec3F(100f, 218f, 30f), pts[3]);
+            Assert.Equal(new Vec3F(100f, 182f, 30f), pts[4]);
+        }
+
+        [Fact]
         public void CanStartFire_CapsCountAndSkipsOverlappingFires()
         {
             var fires = new System.Collections.Generic.List<Vec3F> { new Vec3F(0, 0, 0) };

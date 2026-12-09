@@ -149,7 +149,7 @@ namespace GrandCoopV.Client
             }
             else
             {
-                cur = Game.IsMissionActive ? ScanMissionProps(me) : new List<MissionPropEntry>();
+                cur = ScanMissionProps(me, Game.IsMissionActive);
                 _lastMissionPropCount = cur.Count;
                 AppendMovedDynamicWorldProps(me, cur);
             }
@@ -225,11 +225,11 @@ namespace GrandCoopV.Client
             for (int i = 0; i < stale.Count; i++) _worldPropHomes.Remove(stale[i]);
         }
 
-        private static List<MissionPropEntry> ScanMissionProps(Ped me)
+        private static List<MissionPropEntry> ScanMissionProps(Ped me, bool missionActive)
         {
             var items = new List<KeyValuePair<float, MissionPropEntry>>();
             Vector3 origin = me.Position;
-            Prop[] props = World.GetNearbyProps(origin, MissionPropSyncCore.ScanRadius);
+            Prop[] props = World.GetNearbyProps(origin, MissionPropSyncCore.GetScanRadius(missionActive));
             for (int i = 0; i < props.Length; i++)
             {
                 Prop prop = props[i];
@@ -259,7 +259,7 @@ namespace GrandCoopV.Client
                     pos.DistanceTo(origin),
                     new MissionPropEntry(handle, prop.Model.Hash, pos.X, pos.Y, pos.Z, rot.X, rot.Y, rot.Z, prop.Health, flags)));
             }
-            return MissionPropSyncCore.TakeNearest(items);
+            return MissionPropSyncCore.TakeNearest(items, MissionPropSyncCore.GetMaxMissionProps(missionActive));
         }
 
         // ============================================================
