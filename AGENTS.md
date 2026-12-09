@@ -37,8 +37,8 @@ Quick operational reference for building, testing, and contributing to Grand Coo
 
 ## Audio and appearance code map
 
-- **Client** — `NativeAudioState` guards Host ally task clears and vehicle radio writes. `CutsceneAndDialogueSync` captures Host dialogue, and `PartnerDialogueReplay` owns text-bank loading and native replay. `OutfitSync` applies matching Story outfits, `CharacterStudio` maintains Freemode profiles, `TowRopeSyncController` mirrors Host day-of-week, wind, and tow/Cargobob cables, and `OnlineBackportController` unlocks MP DLC vehicles in SP and provides the F7 Online Dealership & Arsenal.
-- **Core** — `AudioFidelityPolicy`, `DialogueSyncPolicy`, `DialogueReplayScope`, `PedOutfit`, `EnvAndTowSyncCodec`, `OnlineContentCatalog`, and `WorldDiffAnalyzer` provide host-testable audio, replay, appearance, environment/tow, Online backport, and telemetry rules.
+- **Client** — `NativeAudioState` guards Host ally task clears and vehicle radio writes. `CutsceneAndDialogueSync` captures Host dialogue, and `PartnerDialogueReplay` owns text-bank loading and native replay. `OutfitSync` applies matching Story outfits, `CharacterStudio` maintains Freemode profiles (including locally persisted Character Voice), `RemoteAimSync` broadcasts real camera aim targets and drives smooth on-foot aiming, `RemoteBikeSeatController` handles bike knock-off ejects, `TowRopeSyncController` mirrors Host day-of-week, wind, and tow/Cargobob cables, and `OnlineBackportController` unlocks MP DLC vehicles in SP and provides the F7 Online Dealership & Arsenal.
+- **Core** — `AudioFidelityPolicy`, `DialogueSyncPolicy`, `DialogueReplayScope`, `PedOutfit`, `RemoteAimCodec`, `EnvAndTowSyncCodec`, `OnlineContentCatalog`, and `WorldDiffAnalyzer` provide host-testable audio, replay, appearance, aiming, environment/tow, Online backport, and telemetry rules.
 
 ## Play Together code map
 

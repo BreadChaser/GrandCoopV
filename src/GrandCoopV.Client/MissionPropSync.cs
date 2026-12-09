@@ -153,8 +153,8 @@ namespace GrandCoopV.Client
             List<MissionPropEntry> cur;
             if (inCutscene)
             {
-                cur = new List<MissionPropEntry>();
-                _lastMissionPropCount = 0;
+                cur = MissionPropSyncCore.FilterForCutscene(_lastSent);
+                _lastMissionPropCount = cur.Count;
             }
             else
             {

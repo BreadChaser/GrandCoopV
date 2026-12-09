@@ -32,6 +32,8 @@ namespace GrandCoopV.Core
         public const int GoneShotWindowMs = 450;
         public const float MaxHitDistance = 140f;
         public const int DefaultHitWeapon = 0x1B06D571; // WEAPON_PISTOL
+        public const int FerrisCarModelHash = unchecked((int)0x8A451C5Cu);   // prop_ferris_car_01
+        public const int FerrisWheelModelHash = unchecked((int)0xC42C019Au); // prop_ld_ferris_wheel
         public const float ExistingWorldPropBindRadius = 3.2f;
         public const float ReplacedMapGateMaxHorizDist = 3.5f;
         public const float ReplacedMapGateMaxVertDist = 6.5f;
@@ -45,6 +47,25 @@ namespace GrandCoopV.Core
         public static float GetScanRadius(bool missionActive) => missionActive ? ScanRadius : FreeRoamScanRadius;
 
         public static int GetMaxMissionProps(bool missionActive) => missionActive ? MissionPropSnapshotCodec.MaxProps : FreeRoamMaxProps;
+
+        // Ambient Del Perro Pier ride props that story cutscenes (e.g. fin_c2_mcs_1) render characters inside;
+        // Partner's world suppression disables fairgroundhub, so keep these mirrored through the cutscene.
+        public static bool ShouldPreserveDuringCutscene(int modelHash)
+        {
+            return modelHash == FerrisCarModelHash || modelHash == FerrisWheelModelHash;
+        }
+
+        public static List<MissionPropEntry> FilterForCutscene(IReadOnlyList<MissionPropEntry> previous)
+        {
+            var kept = new List<MissionPropEntry>();
+            if (previous == null) return kept;
+            for (int i = 0; i < previous.Count; i++)
+            {
+                if (ShouldPreserveDuringCutscene(previous[i].ModelHash))
+                    kept.Add(previous[i]);
+            }
+            return kept;
+        }
 
         // Keeps the nearest `max` props (key = distance to the Host) in ascending distance order.
         public static List<MissionPropEntry> TakeNearest(List<KeyValuePair<float, MissionPropEntry>> items, int max = MissionPropSnapshotCodec.MaxProps)
