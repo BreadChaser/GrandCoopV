@@ -52,5 +52,17 @@ namespace GrandCoopV.Tests
             Assert.False(MissionTriggerGuardPolicy.ShouldWarnHostPassengerAtTrigger(
                 hostInVehicle: true, hostIsDriver: false, driverIsRemotePlayer: true, nearestTriggerDistMeters: 55f));
         }
+
+        [Fact]
+        public void ResolveEffectiveRemoteWeaponHash_ForcesUnarmedOnlyWhileDisarmed()
+        {
+            const uint serviceCarbine = 0xD1D5F52Bu;
+            Assert.Equal(MissionTriggerGuardPolicy.UnarmedWeaponHash,
+                MissionTriggerGuardPolicy.ResolveEffectiveRemoteWeaponHash(serviceCarbine, disarmedByTriggerGuard: true));
+            Assert.Equal(serviceCarbine,
+                MissionTriggerGuardPolicy.ResolveEffectiveRemoteWeaponHash(serviceCarbine, disarmedByTriggerGuard: false));
+            Assert.Equal(0u,
+                MissionTriggerGuardPolicy.ResolveEffectiveRemoteWeaponHash(0u, disarmedByTriggerGuard: false));
+        }
     }
 }

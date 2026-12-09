@@ -13,6 +13,7 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 using GTA.UI;
+using GrandCoopV.Core;
 using RageCoop.Client;
 using RageCoop.Client.Scripting;
 
@@ -60,7 +61,14 @@ namespace GrandCoopV.Client
                     if (RemotePedAnimStabilizer.DeleteOrphanedWeaponProp(sp, p)) _stabPedWeaponFixes++;
                     if (p == null || !p.Exists() || p.IsDead) continue;
 
-                    uint targetWep = (uint)_spCurWeaponHashProp.GetValue(sp, null);
+                    uint syncedWep = (uint)_spCurWeaponHashProp.GetValue(sp, null);
+                    bool disarmedByGuard = _isHost && _missionTriggerGuard.IsRemotePedDisarmed(p.Handle);
+                    uint targetWep = MissionTriggerGuardPolicy.ResolveEffectiveRemoteWeaponHash(syncedWep, disarmedByGuard);
+                    if (disarmedByGuard && syncedWep != targetWep && _spCurWeaponHashProp.CanWrite)
+                    {
+                        _spCurWeaponHashProp.SetValue(sp, targetWep, null);
+                    }
+                    RemotePedAnimStabilizer.LearnWeaponHash(syncedWep);
                     RemotePedAnimStabilizer.LearnWeaponHash(targetWep);
                     uint curWep = (uint)(int)p.Weapons.Current.Hash;
                     RemotePedAnimStabilizer.LearnWeaponHash(curWep);
@@ -75,6 +83,10 @@ namespace GrandCoopV.Client
                         }
                         else
                         {
+                            if (!Function.Call<bool>(Hash.HAS_WEAPON_ASSET_LOADED, targetWep))
+                            {
+                                Function.Call(Hash.REQUEST_WEAPON_ASSET, targetWep, 31, 0);
+                            }
                             if (!Function.Call<bool>(Hash.HAS_PED_GOT_WEAPON, p.Handle, targetWep, false))
                             {
                                 Function.Call(Hash.GIVE_WEAPON_TO_PED, p.Handle, targetWep, 999, false, true);
