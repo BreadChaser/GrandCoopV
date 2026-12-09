@@ -10,6 +10,7 @@ namespace GrandCoopV.Client
         public static Action CloseStudio { get; set; }
         public static Action StopStudio { get; set; }
         public static Action OpenPersonalGarage { get; set; }
+        public static Action OpenOnlineShop { get; set; }
         public static bool IsLocalFreemodeActive { get; set; }
         public static bool IsInsidePersonalProperty { get; set; }
         public static Func<int, bool> HasFreemodeProfile { get; set; }
@@ -33,6 +34,7 @@ namespace GrandCoopV.Client
             CloseStudio = null;
             StopStudio = null;
             OpenPersonalGarage = null;
+            OpenOnlineShop = null;
             IsLocalFreemodeActive = false;
             IsInsidePersonalProperty = false;
             HasFreemodeProfile = null;

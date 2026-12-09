@@ -109,6 +109,7 @@ namespace GrandCoopV.Client
             if (veh == null || !veh.Exists()) return null;
 
             int handle = veh.Handle;
+            OnlineBackportController.PrepareSpawnedOnlineVehicle(handle);
             ApplyVehicleAppearance(veh, data);
 
             Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, handle, 5.0f);

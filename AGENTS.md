@@ -37,8 +37,8 @@ Quick operational reference for building, testing, and contributing to Grand Coo
 
 ## Audio and appearance code map
 
-- **Client** — `NativeAudioState` guards Host ally task clears and vehicle radio writes. `CutsceneAndDialogueSync` captures Host dialogue, and `PartnerDialogueReplay` owns text-bank loading and native replay. `OutfitSync` applies matching Story outfits, and `CharacterStudio` maintains Freemode profiles.
-- **Core** — `AudioFidelityPolicy`, `DialogueSyncPolicy`, `DialogueReplayScope`, `PedOutfit`, and `WorldDiffAnalyzer` provide host-testable audio, replay, appearance, and telemetry rules.
+- **Client** — `NativeAudioState` guards Host ally task clears and vehicle radio writes. `CutsceneAndDialogueSync` captures Host dialogue, and `PartnerDialogueReplay` owns text-bank loading and native replay. `OutfitSync` applies matching Story outfits, `CharacterStudio` maintains Freemode profiles, and `OnlineBackportController` unlocks MP DLC vehicles in SP and provides the F7 Online Dealership & Arsenal.
+- **Core** — `AudioFidelityPolicy`, `DialogueSyncPolicy`, `DialogueReplayScope`, `PedOutfit`, `OnlineContentCatalog`, and `WorldDiffAnalyzer` provide host-testable audio, replay, appearance, Online backport, and telemetry rules.
 
 ## Play Together code map
 
