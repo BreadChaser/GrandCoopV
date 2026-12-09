@@ -128,6 +128,17 @@ namespace GrandCoopV.Client
             });
             _mainMenu.Add(itemGarage);
 
+            NativeItem itemOnlineShop = new NativeItem(
+                "Online Dealership & Arsenal",
+                "Buy GTA Online DLC vehicles (Deluxo, Oppressor, Raiju, supercars) & DLC/Mk II weapons in Story Mode."
+            );
+            itemOnlineShop.Activated += (s, e) => RunMenuAction(() =>
+            {
+                if (_menuPool != null) _menuPool.HideAll();
+                CoopSessionBus.OpenOnlineShop?.Invoke();
+            });
+            _mainMenu.Add(itemOnlineShop);
+
             _hostSwapItem = new NativeItem(
                 "Claim Host Role (Use My Save)",
                 "Switch Mission Host live so everyone plays on your story save without reconnecting."
