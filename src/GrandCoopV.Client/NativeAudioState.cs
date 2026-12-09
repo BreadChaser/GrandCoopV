@@ -31,5 +31,8 @@ namespace GrandCoopV.Client
 
         public bool CanSyncRadio(bool missionActive) => AudioFidelityPolicy.CanSyncRadio(
             _cutsceneActive, _cutscenePlaying, missionActive, _scriptedConversation, _phoneCall);
+
+        public bool CanReplyToRadioRequest() => AudioFidelityPolicy.CanReplyToRadioRequest(
+            _cutsceneActive, _cutscenePlaying);
     }
 }

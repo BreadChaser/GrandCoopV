@@ -35,6 +35,15 @@ namespace GrandCoopV.Tests
         }
 
         [Theory]
+        [InlineData(false, false, true)]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, false)]
+        public void RadioRequestReplyAllowedOutsideCutscenes(bool cutsceneActive, bool cutscenePlaying, bool expected)
+        {
+            Assert.Equal(expected, AudioFidelityPolicy.CanReplyToRadioRequest(cutsceneActive, cutscenePlaying));
+        }
+
+        [Theory]
         [InlineData("RADIO_01_CLASS_ROCK", "radio_01_class_rock", false)]
         [InlineData("OFF", "off", false)]
         [InlineData(null, "RADIO_01_CLASS_ROCK", false)]

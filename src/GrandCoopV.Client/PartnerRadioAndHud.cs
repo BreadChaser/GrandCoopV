@@ -283,6 +283,11 @@ namespace GrandCoopV.Client
         private DateTime _lastLockedRadioApply = DateTime.MinValue;
         private DateTime _lastDriverEntryBroadcastAt = DateTime.MinValue;
         private bool _pendingDriverEntryBroadcast = false;
+        private int _driverSyncedPeerVehHandle = 0;
+        private int _receivedRadioSyncForVehHandle = 0;
+        private DateTime _lastRadioReqSentAt = DateTime.MinValue;
+        private int _deferredRadioVehHandle = 0;
+        private string _deferredRadioStation = "";
 
         // Passenger radio stepping fallback (GTA V ignores native radio controls when a remote/NPC ped drives)
         private int _pendingPassRadioStepDir = 0;
@@ -437,14 +442,30 @@ namespace GrandCoopV.Client
             if (me == null || !me.Exists() || !me.IsInVehicle()) return;
             Vehicle myVeh = me.CurrentVehicle;
             bool missionActive = IsMissionActive;
-            if (!NativeAudioState.Read().CanSyncRadio(missionActive) ||
-                !IsMatchingRadioVehicle(myVeh, senderId, vehSyncId, vehModelHash, vehPos, missionActive)) return;
+            if (!IsMatchingRadioVehicle(myVeh, senderId, vehSyncId, vehModelHash, vehPos, missionActive)) return;
 
             string norm = NormalizeRadioStationName(stationName);
+            _receivedRadioSyncForVehHandle = myVeh.Handle;
+            _pendingDriverEntryBroadcast = false;
+
+            if (!NativeAudioState.Read().CanSyncRadio(missionActive))
+            {
+                // Defer application until mission speech/phone call ends instead of dropping the tune!
+                _deferredRadioVehHandle = myVeh.Handle;
+                _deferredRadioStation = norm;
+                return;
+            }
+
+            _deferredRadioVehHandle = 0;
+            _deferredRadioStation = "";
+            ApplyRemoteRadioStation(myVeh, norm);
+        }
+
+        private void ApplyRemoteRadioStation(Vehicle myVeh, string norm)
+        {
             string prev = GetLocalRadioStationName();
             if (prev == null) return;
             _lastObservedRadioStation = norm;
-            _pendingDriverEntryBroadcast = false;
             if (!AudioFidelityPolicy.ShouldWriteRadioStation(prev, norm))
             {
                 _lockedRadioVehHandle = 0;
@@ -468,7 +489,7 @@ namespace GrandCoopV.Client
             if (me == null || !me.Exists() || !me.IsInVehicle()) return;
             Vehicle myVeh = me.CurrentVehicle;
             bool missionActive = IsMissionActive;
-            if (!NativeAudioState.Read().CanSyncRadio(missionActive) ||
+            if (!NativeAudioState.Read().CanReplyToRadioRequest() ||
                 !IsMatchingRadioVehicle(myVeh, requesterId, vehSyncId, vehModelHash, vehPos, missionActive)) return;
 
             // Prefer the driver to answer, or any already-seated occupant if driver isn't a local player
@@ -491,6 +512,10 @@ namespace GrandCoopV.Client
                 _pendingPassRadioStepDir = 0;
                 _passWheelWasHeld = false;
                 _pendingDriverEntryBroadcast = false;
+                _driverSyncedPeerVehHandle = 0;
+                _receivedRadioSyncForVehHandle = 0;
+                _deferredRadioVehHandle = 0;
+                _deferredRadioStation = "";
                 return;
             }
 
@@ -499,7 +524,6 @@ namespace GrandCoopV.Client
                 _lockedRadioVehHandle = 0;
                 _pendingPassRadioStepDir = 0;
                 _passWheelWasHeld = false;
-                _pendingDriverEntryBroadcast = false;
                 return;
             }
 
@@ -520,28 +544,53 @@ namespace GrandCoopV.Client
                 _lockedRadioVehHandle = 0;
                 _pendingPassRadioStepDir = 0;
                 _passWheelWasHeld = false;
+                _driverSyncedPeerVehHandle = 0;
                 if (!_roleSession.IsHost) Function.Call(Hash.SET_VEHICLE_RADIO_ENABLED, v.Handle, true);
 
                 if (v.Driver != me)
                 {
                     // Passenger entering a car: ask existing occupants/driver for the live station first!
                     _suppressRadioSendUntil = now.AddMilliseconds(2000);
-                    int syncId = GetVehicleSyncIdForRadio(v);
-                    Vector3 vp = v.Position;
-                    API.SendCustomEvent(CoopEvents.CoopCmd, "RADIO_REQ", API.LocalPlayerID, syncId, v.Model.Hash, vp.X, vp.Y, vp.Z);
+                    SendRadioRequest(v, now);
                 }
                 else if (VehicleHasAnotherRemotePlayer(v))
                 {
+                    _driverSyncedPeerVehHandle = v.Handle;
                     _pendingDriverEntryBroadcast = true;
                     _lastDriverEntryBroadcastAt = now.AddMilliseconds(450);
                 }
                 return;
             }
 
+            // Apply any remote station tune that arrived while a mission conversation/phone call was active
+            if (_deferredRadioVehHandle == v.Handle && !string.IsNullOrEmpty(_deferredRadioStation))
+            {
+                string deferred = _deferredRadioStation;
+                _deferredRadioVehHandle = 0;
+                _deferredRadioStation = "";
+                ApplyRemoteRadioStation(v, deferred);
+                return;
+            }
+
+            // If a remote player boarded after the driver entered (or during mission dialogue), push our station once.
+            if (v.Driver == me && _driverSyncedPeerVehHandle != v.Handle && VehicleHasAnotherRemotePlayer(v))
+            {
+                _driverSyncedPeerVehHandle = v.Handle;
+                _pendingDriverEntryBroadcast = true;
+                _lastDriverEntryBroadcastAt = now.AddMilliseconds(450);
+            }
+
             if (_pendingDriverEntryBroadcast && now >= _lastDriverEntryBroadcastAt)
             {
                 _pendingDriverEntryBroadcast = false;
                 BroadcastVehicleRadioStation(v, curStation);
+            }
+
+            // Passenger retry if initial RADIO_REQ happened before the driver boarded or during a cutscene
+            if (v.Driver != me && _receivedRadioSyncForVehHandle != v.Handle &&
+                (now - _lastRadioReqSentAt).TotalSeconds >= 3.5 && VehicleHasAnotherRemotePlayer(v))
+            {
+                SendRadioRequest(v, now);
             }
 
             if (v.Driver != me && !menuOpen && !API.IsChatFocused && TryStepPassengerRadio(v, curStation, now))
@@ -568,6 +617,14 @@ namespace GrandCoopV.Client
                     BroadcastVehicleRadioStation(v, curStation);
                 }
             }
+        }
+
+        private void SendRadioRequest(Vehicle v, DateTime now)
+        {
+            _lastRadioReqSentAt = now;
+            int syncId = GetVehicleSyncIdForRadio(v);
+            Vector3 vp = v.Position;
+            API.SendCustomEvent(CoopEvents.CoopCmd, "RADIO_REQ", API.LocalPlayerID, syncId, v.Model.Hash, vp.X, vp.Y, vp.Z);
         }
 
         private bool TryStepPassengerRadio(Vehicle vehicle, string currentStation, DateTime now)
