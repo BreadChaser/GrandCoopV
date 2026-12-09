@@ -214,23 +214,15 @@ namespace GrandCoopV.Client
         // ============================================================
         private void HandleBikeSeatSyncReceived(int senderId, int vehSyncId, int seatIdx, bool onBike)
         {
-            if (!_running || senderId == API.LocalPlayerID) return;
-            RemoteBikeSeatState st;
-            if (!_remoteBikeSeats.TryGetValue(senderId, out st))
-            {
-                st = new RemoteBikeSeatState();
-                _remoteBikeSeats[senderId] = st;
-            }
-            st.OnBike = onBike;
-            st.VehSyncId = vehSyncId;
-            st.Seat = seatIdx;
-            st.UpdatedAt = DateTime.UtcNow;
+            if (!_running) return;
+            _bikeSeatSync.HandleReceived(senderId, vehSyncId, seatIdx, onBike);
         }
 
         private void TickBikeSeatAndPedAnimStabilizer()
         {
             DateTime now = DateTime.UtcNow;
-            BroadcastLocalBikeSeatState(now);
+            _bikeSeatSync.BroadcastLocal(now, _radioHud.GetVehicleSyncIdForRadio,
+                (vehSyncId, seatIdx, onBike) => API.SendCustomEvent(EVT_COOP_CMD, "BIKE_SEAT_SYNC", API.LocalPlayerID, vehSyncId, seatIdx, onBike));
 
             if (_pedsByIdField == null) return;
             Dictionary<int, SyncedPed> dp = null;
@@ -255,43 +247,6 @@ namespace GrandCoopV.Client
             }
         }
 
-        private void BroadcastLocalBikeSeatState(DateTime now)
-        {
-            if ((now - _lastLocalBikeCheck).TotalMilliseconds < 120.0) return;
-            _lastLocalBikeCheck = now;
-            try
-            {
-                Ped me = Game.Player.Character;
-                bool onBike = false;
-                int vehSyncId = 0;
-                int seatIdx = -1;
-                if (me != null && me.Exists() && !me.IsDead && me.IsInVehicle())
-                {
-                    Vehicle v = me.CurrentVehicle;
-                    if (v != null && v.Exists() && (v.Model.IsBicycle || v.Model.IsBike || v.ClassType == VehicleClass.Cycles || v.ClassType == VehicleClass.Motorcycles))
-                    {
-                        vehSyncId = _radioHud.GetVehicleSyncIdForRadio(v);
-                        if (vehSyncId != 0)
-                        {
-                            onBike = true;
-                            seatIdx = (int)me.SeatIndex;
-                        }
-                    }
-                }
-
-                string sig = (onBike ? "1" : "0") + "|" + vehSyncId + "|" + seatIdx;
-                bool changed = sig != _lastLocalBikeSig;
-                bool heartbeat = onBike && (now - _lastLocalBikeSend).TotalSeconds >= 1.5;
-                if (changed || heartbeat)
-                {
-                    _lastLocalBikeSig = sig;
-                    _lastLocalBikeSend = now;
-                    API.SendCustomEvent(EVT_COOP_CMD, "BIKE_SEAT_SYNC", API.LocalPlayerID, vehSyncId, seatIdx, onBike);
-                }
-            }
-            catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.BroadcastLocalBikeSeatState", coopEx); }
-        }
-
         private void StabilizeSingleRemotePlayerPed(SyncedPed sp, Dictionary<int, SyncedVehicle> dv, DateTime now)
         {
             if (sp == null || sp.IsLocal || sp.MainPed == null || !sp.MainPed.Exists()) return;
@@ -313,7 +268,7 @@ namespace GrandCoopV.Client
 
                 RemotePedAnimStabilizer.EnsureRemotePlayerVisible(p, Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING) || _buddyPlayingCutscene);
                 RemotePedAnimStabilizer.EnsureRemotePlayerGroupAndPvp(p, _buddyGroup);
-                EnforceRemoteBikeSeatLock(sp, p, ownerId, dv, now);
+                _bikeSeatSync.EnforceOrEject(sp, p, ownerId, dv, now);
                 RemotePedAnimStabilizer.ApplyInVehicleAndTransitions(sp, p, ownerId);
                 StabilizeRemotePedOnFootAnim(sp, p, ownerId);
                 if (ownerId != 0 && _remotePlayerWeapons.TryGetValue(ownerId, out RemoteWeaponLoadout rl) && rl != null)
@@ -341,38 +296,6 @@ namespace GrandCoopV.Client
                 catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.ResolveRemotePedOwnerId.OwnerPlayerProp", coopEx); }
             }
             return ownerId;
-        }
-
-        private void EnforceRemoteBikeSeatLock(SyncedPed sp, Ped p, int ownerId, Dictionary<int, SyncedVehicle> dv, DateTime now)
-        {
-            RemoteBikeSeatState bst;
-            if (ownerId == 0 || dv == null || !_remoteBikeSeats.TryGetValue(ownerId, out bst) ||
-                !bst.OnBike || bst.VehSyncId == 0 || (now - bst.UpdatedAt).TotalSeconds >= 4.5)
-            {
-                return;
-            }
-
-            SyncedVehicle sv;
-            if (!dv.TryGetValue(bst.VehSyncId, out sv) || sv == null || sv.MainVehicle == null || !sv.MainVehicle.Exists())
-                return;
-
-            Vehicle bike = sv.MainVehicle;
-            if (_spSpeedProp != null)
-            {
-                try { _spSpeedProp.SetValue(sp, (byte)4, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock.SpeedProp", coopEx); }
-            }
-            if (_spCurrentVehProp != null)
-            {
-                try { _spCurrentVehProp.SetValue(sp, sv, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock.CurrentVehProp", coopEx); }
-            }
-            if (_spSeatProp != null)
-            {
-                try { _spSeatProp.SetValue(sp, (VehicleSeat)bst.Seat, null); } catch (Exception coopEx) { CoopLog.WarnThrottled("StoryCoopSyncClient.EnforceRemoteBikeSeatLock.SeatProp", coopEx); }
-            }
-            if (!p.IsDead && (!p.IsInVehicle() || p.CurrentVehicle == null || p.CurrentVehicle.Handle != bike.Handle))
-            {
-                Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, bike.Handle, bst.Seat);
-            }
         }
 
         private void StabilizeRemotePedOnFootAnim(SyncedPed sp, Ped p, int ownerId)

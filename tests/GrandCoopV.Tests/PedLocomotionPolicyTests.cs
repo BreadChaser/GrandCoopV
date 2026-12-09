@@ -131,5 +131,64 @@ namespace GrandCoopV.Tests
             Assert.True(PedLocomotionPolicy.IsProtectedWeaponPropScript("gunclub_shop"));
             Assert.False(PedLocomotionPolicy.IsProtectedWeaponPropScript(""));
         }
+
+        [Fact]
+        public void RemotePlayerVehicleEjection_EjectsKnockedOffBikePassengerAndKeepsActiveRider()
+        {
+            // Active bike rider with live bike-seat lock stays seated
+            Assert.False(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
+                localInVehicle: true,
+                bikeSeatLockActive: true,
+                explicitBikeDismounted: false,
+                syncRagdoll: false,
+                syncSpeed: 4,
+                syncHasCurrentVehicle: true,
+                distFromVehicleToSyncPos: 3.0f,
+                vehicleSpeedMps: 25f));
+
+            // Explicit BIKE_SEAT_SYNC(onBike=false) immediately ejects passenger off bike
+            Assert.True(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
+                localInVehicle: true,
+                bikeSeatLockActive: false,
+                explicitBikeDismounted: true,
+                syncRagdoll: false,
+                syncSpeed: 4,
+                syncHasCurrentVehicle: true,
+                distFromVehicleToSyncPos: 1.5f,
+                vehicleSpeedMps: 20f));
+
+            // Peer ragdolling off a bike immediately ejects even before bike dismount packet arrives
+            Assert.True(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
+                localInVehicle: true,
+                bikeSeatLockActive: false,
+                explicitBikeDismounted: false,
+                syncRagdoll: true,
+                syncSpeed: 0,
+                syncHasCurrentVehicle: false,
+                distFromVehicleToSyncPos: 2.0f,
+                vehicleSpeedMps: 18f));
+
+            // Stale CurrentVehicle reflection with peer 232m behind moving bike -> hard separation ejects
+            Assert.True(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
+                localInVehicle: true,
+                bikeSeatLockActive: false,
+                explicitBikeDismounted: false,
+                syncRagdoll: false,
+                syncSpeed: 4,
+                syncHasCurrentVehicle: true,
+                distFromVehicleToSyncPos: 232.9f,
+                vehicleSpeedMps: 30f));
+
+            // Normal seated car passenger slightly lagging behind speeding car stays seated
+            Assert.False(PedLocomotionPolicy.ShouldForceEjectRemotePlayerFromVehicle(
+                localInVehicle: true,
+                bikeSeatLockActive: false,
+                explicitBikeDismounted: false,
+                syncRagdoll: false,
+                syncSpeed: 4,
+                syncHasCurrentVehicle: true,
+                distFromVehicleToSyncPos: 12.0f,
+                vehicleSpeedMps: 30f));
+        }
     }
 }

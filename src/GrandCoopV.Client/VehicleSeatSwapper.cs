@@ -22,6 +22,92 @@ namespace GrandCoopV.Client
         private static DateTime _lastChopGuardAt = DateTime.MinValue;
         private static DateTime _lastHostSeatRedirectAt = DateTime.MinValue;
 
+        // Short round-trip guard after an atomic seat swap so stale pre-swap buddy packets cannot
+        // shove the buddy back into our new seat and eject us out of the car.
+        private static bool _pendingSwapActive;
+        private static DateTime _pendingSwapStartedAt = DateTime.MinValue;
+        private static int _pendingSwapVehHandle;
+        private static int _pendingSwapMySeat = SeatSwapPolicy.NoSeat;
+        private static int _pendingSwapBuddyPedHandle;
+        private static int _pendingSwapBuddySeat = SeatSwapPolicy.NoSeat;
+
+        public static void ClearPendingSwapGuard()
+        {
+            _pendingSwapActive = false;
+            _pendingSwapVehHandle = 0;
+            _pendingSwapBuddyPedHandle = 0;
+            _pendingSwapMySeat = SeatSwapPolicy.NoSeat;
+            _pendingSwapBuddySeat = SeatSwapPolicy.NoSeat;
+        }
+
+        public static void TickPendingSeatSwapGuard(DateTime now)
+        {
+            if (!_pendingSwapActive) return;
+            try
+            {
+                Ped me = Game.Player.Character;
+                bool meDead = me == null || !me.Exists() || me.IsDead;
+                bool vehExists = _pendingSwapVehHandle != 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, _pendingSwapVehHandle);
+                bool exitPressed = Game.IsControlPressed(Control.VehicleExit);
+                double elapsedMs = (now - _pendingSwapStartedAt).TotalMilliseconds;
+
+                if (!SeatSwapPolicy.ShouldMaintainPendingSwapGuard(elapsedMs, exitPressed, meDead, vehExists))
+                {
+                    ClearPendingSwapGuard();
+                    return;
+                }
+
+                PinBuddySyncedSeat(_pendingSwapBuddyPedHandle, _pendingSwapMySeat, _pendingSwapBuddySeat);
+
+                bool meInTargetSeat = me.IsInVehicle() && me.CurrentVehicle != null &&
+                                      me.CurrentVehicle.Handle == _pendingSwapVehHandle &&
+                                      (int)me.SeatIndex == _pendingSwapMySeat;
+                if (!meInTargetSeat)
+                {
+                    if (!Function.Call<bool>(Hash.IS_VEHICLE_SEAT_FREE, _pendingSwapVehHandle, _pendingSwapMySeat, false))
+                    {
+                        Ped occ = Function.Call<Ped>(Hash.GET_PED_IN_VEHICLE_SEAT, _pendingSwapVehHandle, _pendingSwapMySeat, false);
+                        if (occ != null && occ.Exists() && occ.Handle == _pendingSwapBuddyPedHandle)
+                        {
+                            Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, occ.Handle);
+                        }
+                    }
+                    Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, _pendingSwapVehHandle, _pendingSwapMySeat);
+                    if (_pendingSwapBuddyPedHandle != 0 &&
+                        Function.Call<bool>(Hash.DOES_ENTITY_EXIST, _pendingSwapBuddyPedHandle) &&
+                        _pendingSwapBuddySeat >= SeatSwapPolicy.DriverSeat &&
+                        Function.Call<bool>(Hash.IS_VEHICLE_SEAT_FREE, _pendingSwapVehHandle, _pendingSwapBuddySeat, false))
+                    {
+                        Function.Call(Hash.SET_PED_INTO_VEHICLE, _pendingSwapBuddyPedHandle, _pendingSwapVehHandle, _pendingSwapBuddySeat);
+                    }
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("VehicleSeatSwapper.TickPendingSeatSwapGuard", ex); }
+        }
+
+        private static void PinBuddySyncedSeat(int buddyPedHandle, int blockedSeat, int targetSeat)
+        {
+            if (buddyPedHandle == 0 || RageCoopBridge.PedsByIdField == null || RageCoopBridge.SpSeatProp == null) return;
+            try
+            {
+                var peds = RageCoopBridge.PedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
+                if (peds == null) return;
+                foreach (SyncedPed sp in peds.Values)
+                {
+                    if (sp == null || sp.IsLocal || sp.MainPed == null || !sp.MainPed.Exists()) continue;
+                    if (sp.MainPed.Handle != buddyPedHandle) continue;
+                    object curSeatObj = RageCoopBridge.SpSeatProp.GetValue(sp, null);
+                    int curSeat = curSeatObj != null ? Convert.ToInt32(curSeatObj) : SeatSwapPolicy.NoSeat;
+                    if (curSeat == blockedSeat || curSeat != targetSeat)
+                    {
+                        RageCoopBridge.SpSeatProp.SetValue(sp, (VehicleSeat)targetSeat, null);
+                    }
+                    break;
+                }
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("VehicleSeatSwapper.PinBuddySyncedSeat", ex); }
+        }
+
         public static bool IsFrontPassengerReservedForAttachedPed(Vehicle v)
         {
             return IsFrontPassengerReservedForAttachedPed(v, out _);
@@ -351,7 +437,9 @@ namespace GrandCoopV.Client
         private static void PerformAtomicLocalExchange(Ped me, Ped buddyRemotePed, Vehicle v, int myOldSeat, int myNewSeat)
         {
             // Vacate the remote player clone's seat locally on the exact same frame before placing me into it,
-            // then immediately seat the remote clone into my old seat so neither ped leaves the vehicle.
+            // then immediately seat the remote clone into my old seat AND pin its RAGECOOP SyncedPed.Seat so
+            // in-flight pre-swap packets cannot snap the buddy back into my new seat and eject me onto the road.
+            PinBuddySyncedSeat(buddyRemotePed.Handle, myNewSeat, myOldSeat);
             Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, buddyRemotePed.Handle);
             Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, v.Handle, myNewSeat);
             if (myOldSeat >= SeatSwapPolicy.DriverSeat &&
@@ -359,6 +447,12 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.SET_PED_INTO_VEHICLE, buddyRemotePed.Handle, v.Handle, myOldSeat);
             }
+            _pendingSwapActive = true;
+            _pendingSwapStartedAt = DateTime.UtcNow;
+            _pendingSwapVehHandle = v.Handle;
+            _pendingSwapMySeat = myNewSeat;
+            _pendingSwapBuddyPedHandle = buddyRemotePed.Handle;
+            _pendingSwapBuddySeat = myOldSeat;
         }
 
         private static int FindFirstFreePassengerSeat(Vehicle v, int cap)

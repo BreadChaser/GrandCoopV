@@ -54,18 +54,8 @@ namespace GrandCoopV.Client
         private PropertyInfo _spIsOnLadderProp = null;
         private PropertyInfo _plPedIdProp = null;
 
-        // Explicit bike/bicycle/quad seat sync (fixes RageCoop GetPedSpeed() returning 0 on bicycles/bikes -> LeaveVehicle WarpOut!)
-        private sealed class RemoteBikeSeatState
-        {
-            public bool OnBike;
-            public int VehSyncId;
-            public int Seat;
-            public DateTime UpdatedAt;
-        }
-        private DateTime _lastLocalBikeCheck = DateTime.MinValue;
-        private DateTime _lastLocalBikeSend = DateTime.MinValue;
-        private string _lastLocalBikeSig = "";
-        private readonly Dictionary<int, RemoteBikeSeatState> _remoteBikeSeats = new Dictionary<int, RemoteBikeSeatState>();
+        // Explicit bike/bicycle/quad seat sync & desynced vehicle knock-off ejection
+        private readonly RemoteBikeSeatController _bikeSeatSync = new RemoteBikeSeatController();
 
         // Shared non-null empty dictionary to fix RageCoop's Compare(null, null) == false weapon-respawn loop
         private static readonly Dictionary<uint, bool> _emptyWeaponComponents = new Dictionary<uint, bool>();
@@ -164,8 +154,8 @@ namespace GrandCoopV.Client
             _lastLocalWeaponSig = "";
             _remoteCoverStates.Clear();
             _lastLocalCoverSig = "";
-            _remoteBikeSeats.Clear();
-            _lastLocalBikeSig = "";
+            _bikeSeatSync.Clear();
+            VehicleSeatSwapper.ClearPendingSwapGuard();
             RemotePedAnimStabilizer.ClearCaches();
             _meleeSync.Clear();
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: true);
@@ -217,6 +207,7 @@ namespace GrandCoopV.Client
             StabilizeRemoteVehicles();
             StabilizeRemotePedWeapons();
             TickBikeSeatAndPedAnimStabilizer();
+            VehicleSeatSwapper.TickPendingSeatSwapGuard(DateTime.UtcNow);
             TickLocalAndRemoteFlashlight();
             TickLocalAndRemoteCover();
         }

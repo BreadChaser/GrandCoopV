@@ -119,6 +119,8 @@ namespace GrandCoopV.Core
             return new SeatSwapPlan(SeatSwapAction.None, NoSeat, NoSeat);
         }
 
+        public const double PendingSwapGuardDurationMs = 1200.0;
+
         public static bool CanAcceptIncomingSwap(
             int mySeat,
             int targetSeat,
@@ -130,6 +132,21 @@ namespace GrandCoopV.Core
             if (targetSeat < DriverSeat || targetSeat >= passengerCapacity) return false;
             if (targetSeat == mySeat) return false;
             return targetSeatIsFree || targetSeatOccupiedBySender;
+        }
+
+        /// <summary>
+        /// Keeps the atomic seat-swap guard active during the network round-trip (~1.2s) so stale
+        /// pre-swap RAGECOOP packets from the buddy cannot snap the buddy back into our new seat
+        /// and eject us onto the street.
+        /// </summary>
+        public static bool ShouldMaintainPendingSwapGuard(
+            double elapsedMs,
+            bool userPressedExitVehicle,
+            bool localPedDead,
+            bool vehicleExists)
+        {
+            if (userPressedExitVehicle || localPedDead || !vehicleExists) return false;
+            return elapsedMs >= 0.0 && elapsedMs < PendingSwapGuardDurationMs;
         }
     }
 }

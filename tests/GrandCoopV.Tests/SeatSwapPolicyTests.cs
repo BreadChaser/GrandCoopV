@@ -134,5 +134,20 @@ namespace GrandCoopV.Tests
                 isSelfOrRemotePlayer: false, isSeatedInVehicle: false, isAttachedToVehicle: false,
                 isChopModel: true, distanceToVehicle: 10.0f, isMissionActive: false));
         }
+
+        [Fact]
+        public void PendingSwapGuard_HoldsThroughRoundTripAndDropsOnExitOrExpiry()
+        {
+            Assert.True(SeatSwapPolicy.ShouldMaintainPendingSwapGuard(
+                elapsedMs: 150.0, userPressedExitVehicle: false, localPedDead: false, vehicleExists: true));
+            Assert.False(SeatSwapPolicy.ShouldMaintainPendingSwapGuard(
+                elapsedMs: 1500.0, userPressedExitVehicle: false, localPedDead: false, vehicleExists: true));
+            Assert.False(SeatSwapPolicy.ShouldMaintainPendingSwapGuard(
+                elapsedMs: 100.0, userPressedExitVehicle: true, localPedDead: false, vehicleExists: true));
+            Assert.False(SeatSwapPolicy.ShouldMaintainPendingSwapGuard(
+                elapsedMs: 100.0, userPressedExitVehicle: false, localPedDead: true, vehicleExists: true));
+            Assert.False(SeatSwapPolicy.ShouldMaintainPendingSwapGuard(
+                elapsedMs: 100.0, userPressedExitVehicle: false, localPedDead: false, vehicleExists: false));
+        }
     }
 }
