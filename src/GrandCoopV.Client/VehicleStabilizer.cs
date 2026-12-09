@@ -257,10 +257,15 @@ namespace GrandCoopV.Client
             Vehicle myLastVeh = (meValid && me.LastVehicle != null && me.LastVehicle.Exists()) ? me.LastVehicle : null;
             int myLastVehHandle = myLastVeh != null ? myLastVeh.Handle : 0;
 
+            HashSet<int> evictedRemoteIds = !_isHost
+                ? EvictStaleOverlappingRemoteVehicles(snapshot, dv, myCurVehHandle, remotePlayerHandles)
+                : null;
+
             for (int i = 0; i < snapshot.Count; i++)
             {
                 SyncedVehicle sv = snapshot[i];
                 if (sv == null) continue;
+                if (evictedRemoteIds != null && evictedRemoteIds.Contains(sv.ID)) continue;
                 Vehicle v = sv.MainVehicle;
                 if (v == null || !v.Exists()) continue;
 
@@ -306,6 +311,69 @@ namespace GrandCoopV.Client
                 }
                 for (int i = 0; i < stale.Count; i++) _vehLightTracks.Remove(stale[i]);
             }
+        }
+
+        private HashSet<int> EvictStaleOverlappingRemoteVehicles(
+            List<SyncedVehicle> snapshot,
+            Dictionary<int, SyncedVehicle> dv,
+            int myCurVehHandle,
+            HashSet<int> remotePlayerHandles)
+        {
+            HashSet<int> evicted = null;
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                SyncedVehicle sv = snapshot[i];
+                if (sv == null || sv.IsLocal || sv.LastSyncedStopWatch == null) continue;
+                Vehicle v = sv.MainVehicle;
+                if (v == null || !v.Exists()) continue;
+                long thisElapsed = sv.LastSyncedStopWatch.ElapsedMilliseconds;
+                if (thisElapsed < 1500L) continue;
+
+                bool localIn = myCurVehHandle != 0 && v.Handle == myCurVehHandle;
+                bool remoteIn = remotePlayerHandles != null && DoesVehicleContainRemotePlayer(v, remotePlayerHandles);
+                bool protectedRide = _playTogether.ProtectVehicle(v, sv.ID) || _playTogether.Wingman.Protects(0, sv.ID);
+                if (localIn || remoteIn || protectedRide) continue;
+
+                int modelHash = v.Model.Hash;
+                Vector3 pos = v.Position;
+                for (int j = 0; j < snapshot.Count; j++)
+                {
+                    if (i == j) continue;
+                    SyncedVehicle other = snapshot[j];
+                    if (other == null || other.IsLocal || other.LastSyncedStopWatch == null) continue;
+                    Vehicle ov = other.MainVehicle;
+                    if (ov == null || !ov.Exists() || ov.Handle == v.Handle) continue;
+
+                    long otherElapsed = other.LastSyncedStopWatch.ElapsedMilliseconds;
+                    if (!GrandCoopV.Core.DuplicateVehiclePolicy.ShouldPartnerEvictStaleOverlappingRemoteVehicle(
+                        isPartner: true,
+                        sameModel: ov.Model.Hash == modelHash,
+                        distanceMeters: pos.DistanceTo(ov.Position),
+                        thisElapsedMs: thisElapsed,
+                        otherElapsedMs: otherElapsed,
+                        localPlayerInside: false,
+                        remotePlayerInside: false,
+                        isProtectedWingmanOrRace: false))
+                        continue;
+
+                    try
+                    {
+                        Function.Call(Hash.SET_ENTITY_COLLISION, v.Handle, false, false);
+                        Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, v.Handle, true, true);
+                        v.Delete();
+                        dv.Remove(sv.ID);
+                        _delVehsCount++;
+                        if (evicted == null) evicted = new HashSet<int>();
+                        evicted.Add(sv.ID);
+                    }
+                    catch (Exception ex)
+                    {
+                        CoopLog.WarnThrottled("VehicleStabilizer.EvictStaleOverlappingRemoteVehicles", ex);
+                    }
+                    break;
+                }
+            }
+            return evicted;
         }
 
         private void ProtectLocalPlayerVehicles(Ped me, bool meValid, Vehicle myCurVeh, int myCurVehHandle)
