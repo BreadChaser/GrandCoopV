@@ -256,11 +256,13 @@ namespace GrandCoopV.Client
         private void LoadSavedOutfitSlotsFromDisk()
         {
             _savedOutfitSlots.Clear();
+            _autoSwitchProtagOutfits = false;
             try
             {
                 string path = GetOutfitSlotsFilePath();
                 if (!System.IO.File.Exists(path)) return;
-                Dictionary<int, SavedOutfitSlot> loaded = SavedOutfitSlotStore.Deserialize(System.IO.File.ReadAllText(path));
+                Dictionary<int, SavedOutfitSlot> loaded = SavedOutfitSlotStore.Deserialize(System.IO.File.ReadAllText(path), out bool autoSwitch);
+                _autoSwitchProtagOutfits = autoSwitch;
                 foreach (KeyValuePair<int, SavedOutfitSlot> kv in loaded) _savedOutfitSlots[kv.Key] = kv.Value;
             }
             catch (Exception ex) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.LoadOutfitSlots", ex); }
@@ -273,7 +275,7 @@ namespace GrandCoopV.Client
                 string path = GetOutfitSlotsFilePath();
                 string dir = System.IO.Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-                System.IO.File.WriteAllText(path, SavedOutfitSlotStore.Serialize(_savedOutfitSlots));
+                System.IO.File.WriteAllText(path, SavedOutfitSlotStore.Serialize(_savedOutfitSlots, _autoSwitchProtagOutfits));
             }
             catch (Exception ex) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.SaveOutfitSlots", ex); }
         }
@@ -281,6 +283,24 @@ namespace GrandCoopV.Client
         private void PopulateSavedOutfitSlotsMenu()
         {
             _uiOutfitSlotItems.Clear();
+            _uiAutoProtagOutfitsChk = new NativeCheckboxItem(
+                "Auto-Switch Slots 1-3 With Host",
+                "Automatically equip Slot 1 (Michael), Slot 2 (Franklin), or Slot 3 (Trevor) when Host switches protagonist.",
+                _autoSwitchProtagOutfits
+            );
+            _uiAutoProtagOutfitsChk.CheckboxChanged += (s, e) =>
+            {
+                if (_syncingStudioUi) return;
+                _autoSwitchProtagOutfits = _uiAutoProtagOutfitsChk.Checked;
+                _lastAutoProtagSlot = 0;
+                PersistSavedOutfitSlotsToDisk();
+                RefreshOutfitSlotTitles();
+                Notification.PostTicker(_autoSwitchProtagOutfits
+                    ? "~g~Outfit Auto-Switch:~w~ ON (1=Michael, 2=Franklin, 3=Trevor)."
+                    : "~y~Outfit Auto-Switch:~w~ OFF.", false);
+            };
+            _outfitSlotsMenu.Add(_uiAutoProtagOutfitsChk);
+
             for (int slot = 1; slot <= SavedOutfitSlot.MaxSlots; slot++)
             {
                 int slotNum = slot;
@@ -291,9 +311,19 @@ namespace GrandCoopV.Client
             }
         }
 
+        private void RefreshOutfitSlotTitles()
+        {
+            foreach (KeyValuePair<int, NativeListItem<string>> kv in _uiOutfitSlotItems)
+            {
+                if (kv.Value != null) kv.Value.Title = FormatOutfitSlotTitle(kv.Key);
+            }
+        }
+
         private string FormatOutfitSlotTitle(int slot)
         {
-            return _savedOutfitSlots.ContainsKey(slot) ? ("Outfit Slot " + slot + " [Saved]") : ("Outfit Slot " + slot + " (Empty)");
+            string protag = _autoSwitchProtagOutfits ? SavedOutfitSlotStore.GetProtagonistLabelForSlot(slot) : null;
+            string prefix = protag != null ? ("Slot " + slot + " (" + protag + ")") : ("Outfit Slot " + slot);
+            return _savedOutfitSlots.ContainsKey(slot) ? (prefix + " [Saved]") : (prefix + " (Empty)");
         }
 
         private void HandleOutfitSlotAction(int slot, int actionIdx)
@@ -512,6 +542,7 @@ namespace GrandCoopV.Client
             try
             {
                 if (_uiEnabledChk != null) _uiEnabledChk.Checked = _profile.Enabled;
+                if (_uiAutoProtagOutfitsChk != null) _uiAutoProtagOutfitsChk.Checked = _autoSwitchProtagOutfits;
                 if (_uiGenderList != null) _uiGenderList.SelectedIndex = Clamp(_profile.Gender, 0, 1);
                 if (_uiVoiceList != null) _uiVoiceList.SelectedIndex = Clamp(_profile.Voice, 0, GrandCoopV.Core.PartnerBanterCatalog.MaxVoiceIndex);
                 if (_uiStoryPedList != null) _uiStoryPedList.SelectedIndex = Clamp(_profile.StoryPed, 0, StoryPedNames.Length - 1);

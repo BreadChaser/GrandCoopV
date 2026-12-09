@@ -54,6 +54,30 @@ namespace GrandCoopV.Core
     // Pure line-based serializer for Freemode saved outfit slots (1..8) and clothing sync helpers.
     public static class SavedOutfitSlotStore
     {
+        public const int HashMichael = 0x0D7114C9;
+        public const int HashFranklin = unchecked((int)0x9B22DBAFu);
+        public const int HashTrevor = unchecked((int)0x9B810FA2u);
+
+        // Maps Host's active Story Protagonist model hash to automatic outfit slot 1..3 (0 = not a protagonist).
+        public static int GetAutoSlotForHostProtagonist(int hostModelHash)
+        {
+            if (hostModelHash == HashMichael) return 1;
+            if (hostModelHash == HashFranklin) return 2;
+            if (hostModelHash == HashTrevor) return 3;
+            return 0;
+        }
+
+        public static string GetProtagonistLabelForSlot(int slot)
+        {
+            switch (slot)
+            {
+                case 1: return "Michael";
+                case 2: return "Franklin";
+                case 3: return "Trevor";
+                default: return null;
+            }
+        }
+
         // Decides whether a local Freemode ped's actual worn component drawable/texture should replace
         // the configured profile value before saving/broadcasting to remote peers.
         // Handles blank/invalid GTA V DLC drawable gaps (where SET_PED_COMPONENT_VARIATION is a silent no-op)
@@ -73,35 +97,61 @@ namespace GrandCoopV.Core
 
         public static string Serialize(IReadOnlyDictionary<int, SavedOutfitSlot> slots)
         {
-            if (slots == null || slots.Count == 0) return string.Empty;
-            var sb = new StringBuilder(slots.Count * 140);
-            for (int idx = 1; idx <= SavedOutfitSlot.MaxSlots; idx++)
+            return Serialize(slots, false);
+        }
+
+        public static string Serialize(IReadOnlyDictionary<int, SavedOutfitSlot> slots, bool autoSwitchWithProtagonist)
+        {
+            int count = slots != null ? slots.Count : 0;
+            if (count == 0 && !autoSwitchWithProtagonist) return string.Empty;
+            var sb = new StringBuilder(count * 140 + 20);
+            if (autoSwitchWithProtagonist)
             {
-                if (!slots.TryGetValue(idx, out SavedOutfitSlot s) || s == null) continue;
-                sb.Append("slot=").Append(idx.ToString(CultureInfo.InvariantCulture))
-                  .Append(";g=").Append(s.Gender.ToString(CultureInfo.InvariantCulture));
-                for (int c = 0; c < SavedOutfitSlot.ComponentCount; c++)
+                sb.AppendLine("auto_protag=1");
+            }
+            if (slots != null)
+            {
+                for (int idx = 1; idx <= SavedOutfitSlot.MaxSlots; idx++)
                 {
-                    sb.Append(";c").Append(c).Append('=').Append(s.CompDraw[c]).Append(',').Append(s.CompTex[c]);
+                    if (!slots.TryGetValue(idx, out SavedOutfitSlot s) || s == null) continue;
+                    sb.Append("slot=").Append(idx.ToString(CultureInfo.InvariantCulture))
+                      .Append(";g=").Append(s.Gender.ToString(CultureInfo.InvariantCulture));
+                    for (int c = 0; c < SavedOutfitSlot.ComponentCount; c++)
+                    {
+                        sb.Append(";c").Append(c).Append('=').Append(s.CompDraw[c]).Append(',').Append(s.CompTex[c]);
+                    }
+                    for (int p = 0; p < SavedOutfitSlot.PropCount; p++)
+                    {
+                        sb.Append(";p").Append(p).Append('=').Append(s.PropDraw[p]).Append(',').Append(s.PropTex[p]);
+                    }
+                    sb.AppendLine();
                 }
-                for (int p = 0; p < SavedOutfitSlot.PropCount; p++)
-                {
-                    sb.Append(";p").Append(p).Append('=').Append(s.PropDraw[p]).Append(',').Append(s.PropTex[p]);
-                }
-                sb.AppendLine();
             }
             return sb.ToString();
         }
 
         public static Dictionary<int, SavedOutfitSlot> Deserialize(string text)
         {
+            return Deserialize(text, out _);
+        }
+
+        public static Dictionary<int, SavedOutfitSlot> Deserialize(string text, out bool autoSwitchWithProtagonist)
+        {
+            autoSwitchWithProtagonist = false;
             var result = new Dictionary<int, SavedOutfitSlot>();
             if (string.IsNullOrWhiteSpace(text)) return result;
 
             string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < lines.Length; i++)
             {
-                if (TryParseLine(lines[i], out SavedOutfitSlot slot))
+                string trimmed = lines[i].Trim();
+                if (trimmed.StartsWith("auto_protag=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string val = trimmed.Substring("auto_protag=".Length).Trim();
+                    autoSwitchWithProtagonist = val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+                if (TryParseLine(trimmed, out SavedOutfitSlot slot))
                 {
                     result[slot.SlotIndex] = slot;
                 }

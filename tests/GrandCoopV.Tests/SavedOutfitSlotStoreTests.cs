@@ -70,5 +70,43 @@ namespace GrandCoopV.Tests
             Assert.False(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(15, 2, 22, 0, configuredSlotValid: true));
             Assert.False(SavedOutfitSlotStore.ShouldAdoptActualWornComponent(15, 0, -1, 0, configuredSlotValid: false));
         }
+
+        [Fact]
+        public void AutoSwitchProtagonistSetting_RoundTripsAndMapsHostProtagonistsToSlots1Through3()
+        {
+            Assert.Equal(1, SavedOutfitSlotStore.GetAutoSlotForHostProtagonist(SavedOutfitSlotStore.HashMichael));
+            Assert.Equal(2, SavedOutfitSlotStore.GetAutoSlotForHostProtagonist(SavedOutfitSlotStore.HashFranklin));
+            Assert.Equal(3, SavedOutfitSlotStore.GetAutoSlotForHostProtagonist(SavedOutfitSlotStore.HashTrevor));
+            Assert.Equal(0, SavedOutfitSlotStore.GetAutoSlotForHostProtagonist(0x705E61F2));
+            Assert.Equal("Michael", SavedOutfitSlotStore.GetProtagonistLabelForSlot(1));
+            Assert.Equal("Franklin", SavedOutfitSlotStore.GetProtagonistLabelForSlot(2));
+            Assert.Equal("Trevor", SavedOutfitSlotStore.GetProtagonistLabelForSlot(3));
+            Assert.Null(SavedOutfitSlotStore.GetProtagonistLabelForSlot(4));
+
+            // Persists even with zero saved slots when enabled
+            string enabledEmpty = SavedOutfitSlotStore.Serialize(new Dictionary<int, SavedOutfitSlot>(), true);
+            Dictionary<int, SavedOutfitSlot> loadedEmpty = SavedOutfitSlotStore.Deserialize(enabledEmpty, out bool autoEmpty);
+            Assert.True(autoEmpty);
+            Assert.Empty(loadedEmpty);
+
+            // Round-trips alongside saved slots
+            var slots = new Dictionary<int, SavedOutfitSlot>
+            {
+                [1] = SavedOutfitSlot.Capture(1, 0, new int[12], new int[12], new int[8], new int[8]),
+                [3] = SavedOutfitSlot.Capture(3, 0, new int[12], new int[12], new int[8], new int[8])
+            };
+            string rawOn = SavedOutfitSlotStore.Serialize(slots, true);
+            Dictionary<int, SavedOutfitSlot> loadedOn = SavedOutfitSlotStore.Deserialize(rawOn, out bool autoOn);
+            Assert.True(autoOn);
+            Assert.Equal(2, loadedOn.Count);
+            Assert.True(loadedOn.ContainsKey(1));
+            Assert.True(loadedOn.ContainsKey(3));
+
+            // Legacy / disabled file defaults to false
+            string rawOff = SavedOutfitSlotStore.Serialize(slots, false);
+            Dictionary<int, SavedOutfitSlot> loadedOff = SavedOutfitSlotStore.Deserialize(rawOff, out bool autoOff);
+            Assert.False(autoOff);
+            Assert.Equal(2, loadedOff.Count);
+        }
     }
 }
