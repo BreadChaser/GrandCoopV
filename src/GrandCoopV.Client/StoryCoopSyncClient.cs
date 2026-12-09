@@ -45,6 +45,7 @@ namespace GrandCoopV.Client
         private readonly VehicleDoorStabilizer _vehDoorStabilizer = new VehicleDoorStabilizer();
         private readonly NpcAnimationSync _npcAnims = new NpcAnimationSync();
         private DoorSyncController _doorSync;
+        private TowRopeSyncController _towRopeSync;
         private WorldStateSyncController _worldState;
         private MissionPropSyncController _missionProps;
         private MissionExplosionSyncController _explosions;
@@ -185,6 +186,7 @@ namespace GrandCoopV.Client
         {
             _running = true;
             _doorSync = new DoorSyncController(() => _running, () => _isHost, () => _lastSeenHostPos);
+            _towRopeSync = new TowRopeSyncController();
             _worldState = new WorldStateSyncController(() => _running, () => _isHost, SendTelemetry);
             _missionProps = new MissionPropSyncController(() => _running, () => _isHost, GetRemotePlayerPed, SendTelemetry);
             _explosions = new MissionExplosionSyncController(() => _running, () => _isHost, SendTelemetry);
@@ -341,6 +343,7 @@ namespace GrandCoopV.Client
                     RestoreHiddenCutsceneEntities();
                     AbortSmoothRegroupAndEnsureFadedIn();
                     ClearSyncedBlips();
+                    _towRopeSync.Clear();
                     _playTogether?.Stop(PlayTogetherHud.Now);
                     CleanupSyncStabilizer();
                 }
@@ -663,6 +666,7 @@ namespace GrandCoopV.Client
             RestoreHiddenCutsceneEntities();
             ClearSyncedBlips();
             _doorSync.ClearSyncedDoors();
+            _towRopeSync.Clear();
             _fxAndParticipant.Clear(me, allowClearInvincible: !_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied);
             _companions.Clear();
 
@@ -717,6 +721,7 @@ namespace GrandCoopV.Client
             _outfitSync.ResetHostOutfitCache();
             _fxAndParticipant.Clear(Game.Player.Character, allowClearInvincible: !_protectedForHostCutscene && !_buddyDowned && !_smoothRegroupProtectApplied);
             _companions.Clear();
+            _towRopeSync.Clear();
             _cleanWorldEnabled = true;
             _cleanWorldInitialized = false;
 
