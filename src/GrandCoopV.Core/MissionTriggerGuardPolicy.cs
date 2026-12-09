@@ -12,6 +12,17 @@ namespace GrandCoopV.Core
         public const int ScanIntervalMs = 250;
         public const int ShockClearIntervalMs = 250;
         public const int PassengerWarningCooldownMs = 10000;
+        public const uint UnarmedWeaponHash = 0xA2719263u;
+
+        /// <summary>
+        /// When the pre-mission trigger guard disarms a remote ped near a waiting trigger NPC,
+        /// resolve the effective weapon hash to Unarmed so neither PedSyncEnhancer nor RAGECOOP's
+        /// CheckCurrentWeapon() re-creates floating weapon/component props on every tick.
+        /// </summary>
+        public static uint ResolveEffectiveRemoteWeaponHash(uint syncedWeaponHash, bool disarmedByTriggerGuard)
+        {
+            return disarmedByTriggerGuard ? UnarmedWeaponHash : syncedWeaponHash;
+        }
 
         public static bool ShouldRunPreMissionGuard(
             bool isHost,

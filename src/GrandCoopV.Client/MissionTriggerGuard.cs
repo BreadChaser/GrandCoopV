@@ -17,14 +17,18 @@ namespace GrandCoopV.Client
     {
         private readonly List<Ped> _triggerPeds = new List<Ped>();
         private readonly List<Vehicle> _triggerVehs = new List<Vehicle>();
+        private readonly HashSet<int> _disarmedRemoteHandles = new HashSet<int>();
         private DateTime _lastScanAt = DateTime.MinValue;
         private DateTime _lastShockClearAt = DateTime.MinValue;
         private DateTime _lastPassengerWarnAt = DateTime.MinValue;
+
+        public bool IsRemotePedDisarmed(int pedHandle) => _disarmedRemoteHandles.Contains(pedHandle);
 
         public void Reset()
         {
             _triggerPeds.Clear();
             _triggerVehs.Clear();
+            _disarmedRemoteHandles.Clear();
             _lastScanAt = DateTime.MinValue;
             _lastShockClearAt = DateTime.MinValue;
             _lastPassengerWarnAt = DateTime.MinValue;
@@ -32,6 +36,7 @@ namespace GrandCoopV.Client
 
         public void TickHost(Ped me, DateTime now, bool inCutscene, Func<int, Ped> getRemotePlayerPed)
         {
+            _disarmedRemoteHandles.Clear();
             if (me == null || !me.Exists()) return;
 
             Dictionary<int, RageCoop.Client.Player> players = API.Players;
@@ -180,10 +185,12 @@ namespace GrandCoopV.Client
                     if (MissionTriggerGuardPolicy.ShouldDisarmRemoteNearTrigger(dist))
                     {
                         anyRemoteNearTriggerPed = true;
+                        _disarmedRemoteHandles.Add(rp.Handle);
                         if (rp.Weapons.Current != null && rp.Weapons.Current.Hash != WeaponHash.Unarmed)
                         {
-                            Function.Call(Hash.SET_CURRENT_PED_WEAPON, rp.Handle, (uint)WeaponHash.Unarmed, true);
+                            Function.Call(Hash.SET_CURRENT_PED_WEAPON, rp.Handle, MissionTriggerGuardPolicy.UnarmedWeaponHash, true);
                         }
+                        AlignRageCoopUnarmed(rp);
                     }
                 }
 
@@ -207,6 +214,39 @@ namespace GrandCoopV.Client
             }
 
             WarnIfHostPassengerAtTrigger(me, remotePedHandles, now);
+        }
+
+        // Keep RAGECOOP's SyncedPed weapon state aligned to Unarmed while disarmed near a trigger ped;
+        // otherwise RAGECOOP's CheckCurrentWeapon() sees Unarmed != CurrentWeaponHash and spawns
+        // floating weapon + attachment props on every single tick.
+        private static void AlignRageCoopUnarmed(Ped rp)
+        {
+            if (rp == null || !rp.Exists() || RageCoopBridge.GetPedByHandle == null) return;
+            try
+            {
+                object sp = RageCoopBridge.GetPedByHandle.Invoke(null, new object[] { rp.Handle });
+                if (sp == null) return;
+                if (RageCoopBridge.SpCurWeaponHashProp != null && RageCoopBridge.SpCurWeaponHashProp.CanWrite)
+                {
+                    RageCoopBridge.SpCurWeaponHashProp.SetValue(sp, MissionTriggerGuardPolicy.UnarmedWeaponHash, null);
+                }
+                if (RageCoopBridge.SpWeaponObjField != null)
+                {
+                    RageCoopBridge.SpWeaponObjField.SetValue(sp, rp);
+                }
+                if (RageCoopBridge.SpWeaponCompProp != null && RageCoopBridge.SpLastWeaponCompField != null)
+                {
+                    object curComps = RageCoopBridge.SpWeaponCompProp.GetValue(sp, null);
+                    if (curComps != null)
+                    {
+                        RageCoopBridge.SpLastWeaponCompField.SetValue(sp, curComps);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("MissionTriggerGuard.AlignRageCoopUnarmed", ex);
+            }
         }
 
         private void WarnIfHostPassengerAtTrigger(Ped me, HashSet<int> remotePedHandles, DateTime now)
