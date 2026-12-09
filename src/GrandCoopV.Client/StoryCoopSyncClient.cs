@@ -148,6 +148,7 @@ namespace GrandCoopV.Client
         private string _activeCutsceneName = "";
         private bool _pendingCutsceneUsedMask = false;
         private bool _pendingCutscenePlainRetry = false;
+        private int _pendingCutsceneDeferredMask = 0;
         private DateTime _pendingCutsceneRequestedAt = DateTime.MinValue;
         private DateTime _lastCutsceneStartAt = DateTime.MinValue;
         private bool _buddyPlayingCutscene = false;
@@ -652,6 +653,9 @@ namespace GrandCoopV.Client
             }
             _partnerDialogue.Clear();
             _pendingCutscene = "";
+            _pendingCutsceneUsedMask = false;
+            _pendingCutscenePlainRetry = false;
+            _pendingCutsceneDeferredMask = 0;
             _lastHostFullRideAt = DateTime.MinValue;
             _buddyWaitWingmanSyncId = 0;
             _buddyRegroupAt = DateTime.MinValue;
