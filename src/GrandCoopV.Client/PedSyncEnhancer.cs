@@ -221,6 +221,7 @@ namespace GrandCoopV.Client
         private void TickBikeSeatAndPedAnimStabilizer()
         {
             DateTime now = DateTime.UtcNow;
+            _aimSync.TickLocal(Game.Player.Character, now, payload => API.SendCustomEvent(EVT_MELEE_SWING, API.LocalPlayerID, payload, 0));
             _bikeSeatSync.BroadcastLocal(now, _radioHud.GetVehicleSyncIdForRadio,
                 (vehSyncId, seatIdx, onBike) => API.SendCustomEvent(EVT_COOP_CMD, "BIKE_SEAT_SYNC", API.LocalPlayerID, vehSyncId, seatIdx, onBike));
 
@@ -350,6 +351,12 @@ namespace GrandCoopV.Client
                 explicitCoverHdg = cov.Heading;
             }
             bool activeMelee = ownerId != 0 && _meleeSync.IsActive(ownerId);
+            bool syncReloading = RageCoopBridge.SpIsReloadingProp != null && Convert.ToBoolean(RageCoopBridge.SpIsReloadingProp.GetValue(sp, null));
+            bool inCoverAny = explicitCover || (RageCoopBridge.SpIsInCoverProp != null && Convert.ToBoolean(RageCoopBridge.SpIsInCoverProp.GetValue(sp, null)));
+            if (_aimSync.TryApplyOverride(sp, p, ownerId, DateTime.UtcNow, inCoverAny, syncReloading, activeMelee))
+            {
+                return;
+            }
             RemotePedAnimStabilizer.ApplyOnFoot(sp, p, explicitCover, explicitCoverAim, explicitCoverHdg, activeMelee);
         }
 

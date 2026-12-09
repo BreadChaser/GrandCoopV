@@ -56,6 +56,7 @@ namespace GrandCoopV.Client
 
         // Explicit bike/bicycle/quad seat sync & desynced vehicle knock-off ejection
         private readonly RemoteBikeSeatController _bikeSeatSync = new RemoteBikeSeatController();
+        private readonly RemoteAimSync _aimSync = new RemoteAimSync();
 
         // Shared non-null empty dictionary to fix RageCoop's Compare(null, null) == false weapon-respawn loop
         private static readonly Dictionary<uint, bool> _emptyWeaponComponents = new Dictionary<uint, bool>();
@@ -155,6 +156,7 @@ namespace GrandCoopV.Client
             _remoteCoverStates.Clear();
             _lastLocalCoverSig = "";
             _bikeSeatSync.Clear();
+            _aimSync.Clear();
             VehicleSeatSwapper.ClearPendingSwapGuard();
             RemotePedAnimStabilizer.ClearCaches();
             _meleeSync.Clear();
