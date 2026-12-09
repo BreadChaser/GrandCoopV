@@ -86,6 +86,23 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void ProfileStorage_PreservesVoiceAcrossLegacySavesAndLocalPreferenceRoundTrip()
+        {
+            string existing = "v=1;en=1;g=0;sp=0;vc=5;fa=0";
+            string legacyIncoming = "v=1;en=1;g=0;sp=0;fa=0";
+            string modernIncoming = "v=1;en=1;g=0;sp=0;vc=0;fa=0";
+
+            Assert.Equal("v=1;en=1;g=0;sp=0;fa=0;vc=5", ProfileStorage.PreserveVoiceIfOmitted(existing, legacyIncoming));
+            Assert.Equal(modernIncoming, ProfileStorage.PreserveVoiceIfOmitted(existing, modernIncoming));
+            Assert.Equal("5", ProfileStorage.SerializeVoicePreference(5, 13));
+            Assert.Equal("13", ProfileStorage.SerializeVoicePreference(99, 13));
+            Assert.True(ProfileStorage.TryParseVoicePreference(" 5\r\n", 13, out int parsed));
+            Assert.Equal(5, parsed);
+            Assert.False(ProfileStorage.TryParseVoicePreference("99", 13, out _));
+            Assert.False(ProfileStorage.TryParseVoicePreference("abc", 13, out _));
+        }
+
+        [Fact]
         public void ServerPaths_RootedAtDataFolderAndMigratesRealRageCoopLayout()
         {
             string tmpRoot = Path.Combine(Path.GetTempPath(), "grandcoopv-layout-" + Guid.NewGuid().ToString("N"));

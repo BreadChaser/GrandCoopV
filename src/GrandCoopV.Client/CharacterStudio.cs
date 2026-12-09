@@ -322,7 +322,9 @@ namespace GrandCoopV.Client
                 {
                     _profile = CharProfile.CreateDefault(0);
                     _dirty = false;
+                    ApplyPersistedVoicePreference();
                     UpdateSharedFreemodeFlags();
+                    if (_studioPool != null) SyncStudioUiFromProfile();
 
                     if (_profile.Enabled && _roleKnown && !_isHostRole)
                     {
@@ -336,7 +338,9 @@ namespace GrandCoopV.Client
 
                 _profile = CharProfile.Deserialize(raw);
                 _dirty = false;
+                ApplyPersistedVoicePreference();
                 UpdateSharedFreemodeFlags();
+                if (_studioPool != null) SyncStudioUiFromProfile();
 
                 if (_profile.Enabled && _roleKnown && !_isHostRole)
                 {

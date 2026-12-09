@@ -197,6 +197,7 @@ namespace GrandCoopV.Client
             {
                 if (_syncingStudioUi) return;
                 _profile.Voice = Clamp(_uiVoiceList.SelectedIndex, 0, GrandCoopV.Core.PartnerBanterCatalog.MaxVoiceIndex);
+                PersistLocalVoicePreference(_profile.Voice);
                 UpdateSharedFreemodeFlags();
                 PreviewSelectedVoice();
                 MarkModifiedAndApply(false);
@@ -251,6 +252,62 @@ namespace GrandCoopV.Client
         {
             string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrandCoopV");
             return System.IO.Path.Combine(dir, "outfit_slots.txt");
+        }
+
+        private static string GetVoicePreferenceFilePath()
+        {
+            string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrandCoopV");
+            return System.IO.Path.Combine(dir, "voice_pref.txt");
+        }
+
+        private bool TryLoadLocalVoicePreference(out int voiceIndex)
+        {
+            voiceIndex = 0;
+            try
+            {
+                string path = GetVoicePreferenceFilePath();
+                if (!System.IO.File.Exists(path)) return false;
+                return ProfileStorage.TryParseVoicePreference(
+                    System.IO.File.ReadAllText(path),
+                    GrandCoopV.Core.PartnerBanterCatalog.MaxVoiceIndex,
+                    out voiceIndex);
+            }
+            catch (Exception ex)
+            {
+                CoopLog.WarnThrottled("StoryCoopCharacterStudio.LoadVoicePref", ex);
+                return false;
+            }
+        }
+
+        private void PersistLocalVoicePreference(int voiceIndex)
+        {
+            try
+            {
+                string path = GetVoicePreferenceFilePath();
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllText(
+                    path,
+                    ProfileStorage.SerializeVoicePreference(voiceIndex, GrandCoopV.Core.PartnerBanterCatalog.MaxVoiceIndex));
+            }
+            catch (Exception ex) { CoopLog.WarnThrottled("StoryCoopCharacterStudio.SaveVoicePref", ex); }
+        }
+
+        private void ApplyPersistedVoicePreference()
+        {
+            if (_profile == null) return;
+            if (TryLoadLocalVoicePreference(out int localVoice))
+            {
+                if (_profile.Voice != localVoice)
+                {
+                    _profile.Voice = localVoice;
+                    _dirty = true;
+                }
+            }
+            else if (_profile.Voice > 0)
+            {
+                PersistLocalVoicePreference(_profile.Voice);
+            }
         }
 
         private void LoadSavedOutfitSlotsFromDisk()

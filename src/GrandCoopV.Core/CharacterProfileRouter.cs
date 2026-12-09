@@ -83,6 +83,11 @@ namespace GrandCoopV.Core
             }
 
             string appearanceOnly = ProfileStorage.ExtractAppearanceOnly(rawPayload);
+            if (!ProfileStorage.TryExtractVoiceToken(appearanceOnly, out _))
+            {
+                string existing = _persistence.LoadProfile(username ?? string.Empty);
+                appearanceOnly = ProfileStorage.PreserveVoiceIfOmitted(existing, appearanceOnly);
+            }
             if (!_persistence.SaveProfile(username ?? string.Empty, appearanceOnly))
             {
                 _transport.SendToClient(playerId, CoopEvents.CoopCmd, "PROFILE_SAVE_ERR", "Server failed to write profile to disk.");
