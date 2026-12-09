@@ -100,28 +100,23 @@ namespace GrandCoopV.Client
             if ((now - _lastScan).TotalMilliseconds < MissionExplosionSyncCore.ScanIntervalMs) return;
             _lastScan = now;
 
-            if (!Game.IsMissionActive)
-            {
-                ResetHostState();
-                _lastScan = now;
-                return;
-            }
+            // Cutscene swaps move the ped and stream world props; scanning then would fire spurious events.
+            if (Function.Call<bool>(Hash.IS_CUTSCENE_ACTIVE) || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING)) return;
 
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
             Vector3 hostPos = me.Position;
             long nowMs = (long)(now - DateTime.MinValue).TotalMilliseconds;
+            bool missionActive = Game.IsMissionActive;
 
-            ScanExplodedVehicles(hostPos, nowMs);
-            Vector3 firePos;
-            bool hasFire = TryFindRelevantFire(hostPos, out firePos);
-            if (hasFire) TrySend(firePos, 0, true, nowMs);
-            ScanObjectiveExplosion(firePos, hasFire, nowMs);
+            ScanExplodedVehicles(hostPos, missionActive, nowMs);
+            ScanFires(hostPos, missionActive, nowMs, out Vector3 primaryFirePos, out bool hasPrimaryFire);
+            if (missionActive) ScanObjectiveExplosion(primaryFirePos, hasPrimaryFire, nowMs);
         }
 
-        private void ScanExplodedVehicles(Vector3 hostPos, long nowMs)
+        private void ScanExplodedVehicles(Vector3 hostPos, bool missionActive, long nowMs)
         {
-            Vehicle[] vehs = World.GetNearbyVehicles(hostPos, MissionExplosionSyncCore.HostScanRadius);
+            Vehicle[] vehs = World.GetNearbyVehicles(hostPos, MissionExplosionSyncCore.GetVehicleScanRadius(missionActive));
             if (_aliveSeen.Count > MaxTrackedVehicles) _aliveSeen.Clear();
             if (_deadReported.Count > MaxTrackedVehicles) _deadReported.Clear();
             for (int i = 0; i < vehs.Length; i++)
@@ -143,14 +138,26 @@ namespace GrandCoopV.Client
             }
         }
 
-        private bool TryFindRelevantFire(Vector3 hostPos, out Vector3 firePos)
+        // Probes several points around the Host so distinct flames of a multi-spot fire (gas trail, Molotov
+        // cluster) are each sent; sends are bounded by the dedupe window and the server rate limit.
+        private void ScanFires(Vector3 hostPos, bool missionActive, long nowMs, out Vector3 primaryFirePos, out bool hasPrimaryFire)
         {
-            firePos = Vector3.Zero;
-            var outPos = new OutputArgument();
-            if (!Function.Call<bool>(Hash.GET_CLOSEST_FIRE_POS, outPos, hostPos.X, hostPos.Y, hostPos.Z)) return false;
-            firePos = outPos.GetResult<Vector3>();
-            return MissionExplosionSyncCore.IsFireRelevant(
-                ToVec(firePos), ToVec(hostPos), _hasObjective, ToVec(_objective));
+            primaryFirePos = Vector3.Zero;
+            hasPrimaryFire = false;
+            Vec3F[] probes = MissionExplosionSyncCore.GetFireProbePoints(ToVec(hostPos));
+            for (int i = 0; i < probes.Length; i++)
+            {
+                var outPos = new OutputArgument();
+                if (!Function.Call<bool>(Hash.GET_CLOSEST_FIRE_POS, outPos, probes[i].X, probes[i].Y, probes[i].Z)) continue;
+                Vector3 firePos = outPos.GetResult<Vector3>();
+                if (!MissionExplosionSyncCore.IsFireRelevant(ToVec(firePos), ToVec(hostPos), missionActive, _hasObjective, ToVec(_objective))) continue;
+                if (!hasPrimaryFire)
+                {
+                    primaryFirePos = firePos;
+                    hasPrimaryFire = true;
+                }
+                TrySend(firePos, 0, true, nowMs);
+            }
         }
 
         // A scripted blast near the objective (e.g. a house blow-up) with no vehicle involved: replay it at the fire if

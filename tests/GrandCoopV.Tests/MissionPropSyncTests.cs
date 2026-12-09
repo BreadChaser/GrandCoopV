@@ -86,6 +86,20 @@ namespace GrandCoopV.Tests
         }
 
         [Fact]
+        public void ScanPolicy_WideDuringMission_TightInFreeRoam()
+        {
+            Assert.Equal(MissionPropSyncCore.ScanRadius, MissionPropSyncCore.GetScanRadius(true));
+            Assert.Equal(450f, MissionPropSyncCore.GetScanRadius(true));
+            Assert.Equal(MissionPropSyncCore.FreeRoamScanRadius, MissionPropSyncCore.GetScanRadius(false));
+            Assert.Equal(85f, MissionPropSyncCore.GetScanRadius(false));
+
+            Assert.Equal(MissionPropSnapshotCodec.MaxProps, MissionPropSyncCore.GetMaxMissionProps(true));
+            Assert.Equal(32, MissionPropSyncCore.GetMaxMissionProps(true));
+            Assert.Equal(MissionPropSyncCore.FreeRoamMaxProps, MissionPropSyncCore.GetMaxMissionProps(false));
+            Assert.Equal(16, MissionPropSyncCore.GetMaxMissionProps(false));
+        }
+
+        [Fact]
         public void ShouldSend_OnlyOnChangeHeartbeatOrSingleClear()
         {
             var a = new List<MissionPropEntry> { Prop(1), Prop(2) };
