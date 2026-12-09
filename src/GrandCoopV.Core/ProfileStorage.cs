@@ -145,5 +145,51 @@ namespace GrandCoopV.Core
             }
             return false;
         }
+
+        public static bool TryExtractVoiceToken(string serializedProfile, out string token)
+        {
+            token = string.Empty;
+            if (string.IsNullOrWhiteSpace(serializedProfile)) return false;
+            string[] parts = serializedProfile.Split(';');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i].Trim();
+                if (part.StartsWith("vc=", StringComparison.OrdinalIgnoreCase) && part.Length > 3)
+                {
+                    token = part;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Prevents an older cached client (predating vc=) from wiping a player's saved voice on reconnect
+        // before the server pushes the hot-reloaded client DLL.
+        public static string PreserveVoiceIfOmitted(string existingProfile, string incomingProfile)
+        {
+            if (string.IsNullOrWhiteSpace(incomingProfile)) return incomingProfile ?? string.Empty;
+            if (TryExtractVoiceToken(incomingProfile, out _)) return incomingProfile;
+            if (!TryExtractVoiceToken(existingProfile, out string existingToken)) return incomingProfile;
+            return incomingProfile.EndsWith(";", StringComparison.Ordinal)
+                ? incomingProfile + existingToken
+                : incomingProfile + ";" + existingToken;
+        }
+
+        public static string SerializeVoicePreference(int voiceIndex, int maxVoiceIndex)
+        {
+            int clamped = voiceIndex < 0 ? 0 : (voiceIndex > maxVoiceIndex ? maxVoiceIndex : voiceIndex);
+            return clamped.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        public static bool TryParseVoicePreference(string raw, int maxVoiceIndex, out int voiceIndex)
+        {
+            voiceIndex = 0;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            if (!int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed))
+                return false;
+            if (parsed < 0 || parsed > maxVoiceIndex) return false;
+            voiceIndex = parsed;
+            return true;
+        }
     }
 }
