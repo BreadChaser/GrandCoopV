@@ -10,7 +10,7 @@ using Lidgren.Network;
 
 namespace GrandCoopV.WireTest
 {
-    internal static class ChoreoAndReplay
+    internal static partial class ChoreoAndReplay
     {
         private const int ModelFreemodeMale = 1885233650; // mp_m_freemode_01
         private const int ModelBuffalo2 = 736902334;      // buffalo2 (4-seat sports sedan)

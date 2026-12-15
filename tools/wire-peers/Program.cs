@@ -570,6 +570,7 @@ namespace GrandCoopV.WireTest
                 Console.WriteLine("  GrandCoopV.WireTest suite <host> <port> [password]");
                 Console.WriteLine("  GrandCoopV.WireTest standby-host <host> <port> <durationSec> <money> [password]");
                 Console.WriteLine("  GrandCoopV.WireTest choreo <host> <port> [partner|host] [durationSec] [zOffset] [password]");
+                Console.WriteLine("  GrandCoopV.WireTest pose <host> <port> <name> <stand|car> <fwd> <right> <faceDeg> [durationSec] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest physics-fight <host> <port> [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest anim-stress <host> <port> [zOffset] [password]");
                 Console.WriteLine("  GrandCoopV.WireTest coop-bugs <host> <port> [zOffset] [password]");
@@ -609,6 +610,13 @@ namespace GrandCoopV.WireTest
                 float zOffset = args.Length > 5 ? float.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture) : 0f;
                 string pass = args.Length > 6 ? args[6] : string.Empty;
                 return ChoreoAndReplay.RunChoreo(host, port, role, durationSec, zOffset, pass);
+            }
+            if (mode == "pose")
+            {
+                if (args.Length < 8) return 1;
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                return ChoreoAndReplay.RunPose(host, port, args[3], args[4], float.Parse(args[5], inv), float.Parse(args[6], inv),
+                    float.Parse(args[7], inv), args.Length > 8 ? int.Parse(args[8]) : 120, args.Length > 9 ? args[9] : string.Empty);
             }
             if (mode == "physics-fight")
             {
