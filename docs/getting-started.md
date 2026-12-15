@@ -106,10 +106,18 @@ from loading.
    This is the client Grand Coop V is played and tested with. It is the
    official `1.5.12.x` client plus fixes for current ScriptHookVDotNet builds
    and game updates.
-   > The official [RAGECOOP-V Nightly](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly)
-   > client (built 2026-02-04) can show *"Unrecoverable fault - Please restart
-   > the game"* on current GTA V Legacy builds, even before connecting to a
-   > server. Use the Legacy build above if you see that.
+
+   RAGECOOP-V clients on GTA V Legacy `1.0.3889` (tested 2026-12-15):
+
+   | Client | Works | Notes |
+   |---|---|---|
+   | Legacy dev-nightly (above) | Yes | ScriptHookVDotNet nightly `.188` and `.219`. Use the official nightly server. |
+   | [RageCoop+](https://www.gta5-mods.com/scripts/ragecoop) 1.1 | Yes | ScriptHookVDotNet nightly `.219`. Use the RageCoop+ server. Its installer adds the menu text files. |
+   | Official [nightly](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly) `1.5.12.15` | No | Built for an older ScriptHookVDotNet nightly: its main script does not start (`PostTicker` "Method not found" in `ScriptHookVDotNet.log`). |
+   | Official `1.5.4.7` | No | Needs ScriptHookVDotNet `3.6.0`, which does not start on game `1.0.3889`. |
+
+   Grand Coop V itself loads on all four, so the last two work again once they
+   are updated for the current game.
 2. Create a `scripts/` folder inside `Grand Theft Auto V/` if it doesn't exist
    yet, and extract the `RageCoop/` folder inside it (in the Legacy zip it is
    under `Client/Scripts/RageCoop/`).
@@ -176,6 +184,8 @@ After the script finishes, skip to
 1. Download the **Nightly (`1.5.12.x`) Server** zip from
    [RAGECOOP/RAGECOOP-V Nightly](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly)
    for your OS (`RageCoop.Server-win-x64.zip` or `RageCoop.Server-linux-x64.zip`).
+   If your group plays on RageCoop+, use the server from the RageCoop+ download
+   instead: client and server must come from the same RAGECOOP-V family.
 2. Extract it into its own folder (for example `C:\grandcoopv-server` or
    `~/grandcoopv-server`). On Linux, run `chmod +x RageCoop.Server`.
 3. Copy [`server-template/Settings.xml`](../server-template/Settings.xml) into
@@ -305,8 +315,10 @@ If something doesn't load, check these four log files in order:
 ### Common issues
 
 - **"Unrecoverable fault - Please restart the game", even with no server
-  running:** this happens before Grand Coop V is loaded, inside the RAGECOOP-V
-  client. Install the Legacy dev-nightly client from Step 4.
+  running, or `ScriptHookVDotNet.log` shows "Method not found" for
+  `PostTicker` or `SHVDN.NativeMemory.FindPattern`:** the problem is inside the
+  RAGECOOP-V client, before Grand Coop V loads. Use a client marked "Yes" in
+  Step 4.
 
 - **`F9` does nothing in-game:** Check `asiloader.log` first. On Windows, make
   sure BattlEye is disabled in Rockstar Games Launcher and `-nobattleye` is set.

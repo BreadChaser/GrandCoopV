@@ -114,7 +114,7 @@ Legacy (PC) with BattlEye disabled (`-nobattleye`),
 [ScriptHookVDotNet v3.7.0 Nightly](https://github.com/scripthookvdotnet/scripthookvdotnet-nightly/releases),
 and the RAGECOOP-V `1.5.12.x` client from the
 [Legacy dev-nightly release](https://github.com/Draythianna/RAGECOOP-V/releases/tag/Legacy)
-(the official Feb 2026 nightly client can crash on current game builds).
+(RageCoop+ also works; the official nightly and 1.5.4.7 clients do not start on the current game update, see the getting-started table).
 
 For the full walkthrough (Windows & Linux/Proton launch options, exact folder
 layout, `Settings.xml` flags, port forwarding, and log troubleshooting), see
