@@ -1,6 +1,6 @@
 # Repository Guide (Grand Coop V)
 
-Quick operational reference for building, testing, and contributing to Grand Coop V. See [docs/architecture.md](docs/architecture.md) for the full module and layer map.
+Quick operational reference for building, testing, and contributing to Grand Coop V. See [docs/architecture.md](docs/architecture.md) for the full module and layer map. Player docs: [install](docs/install.md), [hosting](docs/hosting.md), [troubleshooting](docs/troubleshooting.md); README screenshots live in `docs/screenshots/`.
 
 ## Commands
 

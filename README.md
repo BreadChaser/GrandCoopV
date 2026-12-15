@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="docs/getting-started.md">Guide</a> ·
+  <a href="docs/install.md">Guide</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="https://github.com/BreadChaser/GrandCoopV/issues/new">Report a problem</a>
@@ -19,9 +19,10 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/menu-f7.png" width="260" alt="The co-op menu, opened with F7"><br><sub>Co-op menu</sub></td>
-    <td align="center"><img src="docs/screenshots/character-studio-f6.png" width="260" alt="Character Studio, opened with F6"><br><sub>Character Studio</sub></td>
-    <td align="center"><img src="docs/screenshots/prologue-north-yankton.png" width="260" alt="The North Yankton prologue played together"><br><sub>The prologue, together</sub></td>
+    <td align="center"><img src="docs/screenshots/coop-menu.jpg" width="200" alt="The co-op menu, opened with F7, at Vespucci Beach"><br><sub>Co-op menu</sub></td>
+    <td align="center"><img src="docs/screenshots/character-studio.jpg" width="200" alt="Character Studio, opened with F6, with a teammate driving by"><br><sub>Character Studio</sub></td>
+    <td align="center"><img src="docs/screenshots/online-character.jpg" width="200" alt="A GTA Online character in a suit, with the co-op status bar"><br><sub>Your own character</sub></td>
+    <td align="center"><img src="docs/screenshots/prologue-north-yankton.png" width="200" alt="The North Yankton prologue played together"><br><sub>The prologue, together</sub></td>
   </tr>
 </table>
 
@@ -55,8 +56,9 @@ and only the server installs it: friends get it automatically when they join.
 1. Run `tools/setup-client.bat` (Windows) or `tools/setup-client.sh` (Linux / Steam Deck).
 2. Start GTA V Story Mode, press `F9`, and connect to the Host.
 
-Doing it by hand, or stuck? The [Guide](docs/getting-started.md) has every step,
-the RAGECOOP-V versions that work, and fixes for common problems.
+Step-by-step guides: [Install](docs/install.md) (every player, including the
+RAGECOOP-V versions that work) · [Host a server](docs/hosting.md) ·
+[Troubleshooting](docs/troubleshooting.md)
 
 ## Controls
 
@@ -95,7 +97,9 @@ On the server, under your RAGECOOP-V username. It loads when you join.
 
 ## More
 
-- [Guide](docs/getting-started.md): full setup, server options, troubleshooting
+- [Install](docs/install.md): set up GTA V and RAGECOOP-V, then join
+- [Host a server](docs/hosting.md): server setup and options
+- [Troubleshooting](docs/troubleshooting.md): logs to check and common fixes
 - [Architecture](docs/architecture.md): code map and building from source
 
 Grand Coop V is MIT licensed and not affiliated with Rockstar Games, Take-Two
