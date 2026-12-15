@@ -71,6 +71,13 @@ if [ "${GRANDCOOP_DEVTOOLS:-0}" != "1" ]; then
   fi
 fi
 
+COMPAT_REFS_DIR="${COMPAT_REFS_DIR:-$ROOT_DIR/.ci-refs}"
+if [ -d "$COMPAT_REFS_DIR/compat" ]; then
+  bash "$ROOT_DIR/scripts/compat-check.sh" "$OUT_CLI/GrandCoopV_Client_${CLIENT_VER}.dll" "$OUT_SRV/GrandCoopV.dll" "$COMPAT_REFS_DIR"
+else
+  echo "NOTE: skipping RAGECOOP/SHVDN compatibility check ($COMPAT_REFS_DIR/compat missing; run scripts/fetch-ci-refs.sh)"
+fi
+
 echo "==> Bundling setup tools and server-template..."
 mkdir -p "$ROOT_DIR/dist/tools"
 cp "$ROOT_DIR"/tools/setup-*.sh "$ROOT_DIR"/tools/setup-*.ps1 "$ROOT_DIR"/tools/setup-*.bat "$ROOT_DIR/dist/tools/"

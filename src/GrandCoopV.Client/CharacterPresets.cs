@@ -466,7 +466,7 @@ namespace GrandCoopV.Client
             _profile.Enabled = true;
             ApplyPresetValues(_profile, presetIndex);
             MarkModifiedAndApply(true);
-            Notification.PostTicker("~g~Character Studio:~w~ Applied ~y~" + name + "~w~ preset!", false);
+            GameApi.Ticker("~g~Character Studio:~w~ Applied ~y~" + name + "~w~ preset!", false);
         }
 
         private void RandomizeLook()
@@ -527,7 +527,7 @@ namespace GrandCoopV.Client
             }
 
             MarkModifiedAndApply(true);
-            Notification.PostTicker("~g~Character Studio:~w~ Randomized Online character!", false);
+            GameApi.Ticker("~g~Character Studio:~w~ Randomized Online character!", false);
         }
 
         private void MarkModifiedAndApply(bool immediateModelCheck)

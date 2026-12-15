@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Fetches SHA-256-verified upstream release assemblies (RAGECOOP-V, SHVDN3, LemonUI)
 # into a local cache directory so CI and headless builds compile Server and Client
-# without committing third-party binaries to git.
+# without committing third-party binaries to git. compat/ holds the other RAGECOOP-V
+# and ScriptHookVDotNet builds players use; scripts/compat-check.sh checks against them.
 
 OUT_DIR="${1:-$(pwd)/.ci-refs}"
 mkdir -p "$OUT_DIR/server" "$OUT_DIR/server-bin" "$OUT_DIR/gtav/scripts/RageCoop" "$OUT_DIR/lemon"
@@ -31,6 +32,34 @@ ASSETS = {
     "lemon": (
         "https://github.com/LemonUIbyLemon/LemonUI/releases/download/v2.2/LemonUI.zip",
         "ef95724eaa3389f02d44a4c87bd9b21e4626ebf34201167b0abeba84ef810ed6",
+    ),
+    # Most downloaded RAGECOOP-V release.
+    "rc1547_client": (
+        "https://github.com/RAGECOOP/RAGECOOP-V/releases/download/1.5.4.7/RageCoop.Client.zip",
+        "c88aa91a807ed5dcacd6b66786061569b9c521ab126991b184d92034deffd2e2",
+    ),
+    "rc1547_server": (
+        "https://github.com/RAGECOOP/RAGECOOP-V/releases/download/1.5.4.7/RageCoop.Server-linux-x64.zip",
+        "85cb91487993138f30f913ed2fe7bffbcc5c9e2f2c2b59eba91480ce1016fd8d",
+    ),
+    # Community 1.5.12.x client with fixes for current game and SHVDN builds (our live test client).
+    "rc_legacy_fork": (
+        "https://github.com/Draythianna/RAGECOOP-V/releases/download/Legacy/Legacy_RageCOOP-V-dev-nightly-20261016-112700.zip",
+        "46a4ef70e0f6795a6d03aa0c1a6547450f6ff21f83ab3a2e59642da548dc4e04",
+    ),
+    # RageCoop+ (gta5-mods.com/scripts/ragecoop, "Client Installer + Server (FIXED) 1.1").
+    "rc_plus": (
+        "https://files.gta5-mods.com/uploads/ragecoop/99e178-RageCoOp.Plus.zip",
+        "bff2fa315e6aae0e702593054c7cfe2f89ea9b4deb72b3f81501211d686e1f2d",
+    ),
+    # Stable SHVDN that the RAGECOOP-V 1.5.4.7 release lists, and the newest nightly.
+    "shvdn_360": (
+        "https://github.com/scripthookvdotnet/scripthookvdotnet/releases/download/v3.6.0/ScriptHookVDotNet.zip",
+        "b6b4b61bce0437e295ebab065ca437c95ed938e0169197726150047861478211",
+    ),
+    "shvdn_219": (
+        "https://github.com/scripthookvdotnet/scripthookvdotnet-nightly/releases/download/v3.7.0-nightly.219/ScriptHookVDotNet-v3.7.0-nightly.219.zip",
+        "f15c8455e3a903d5213314ad334801374a5d56c5fd37df0c6362a96dab87551d",
     ),
 }
 
@@ -116,6 +145,30 @@ with zipfile.ZipFile(shvdn_zip) as zf:
 lemon_zip = download_verified("lemon")
 with zipfile.ZipFile(lemon_zip) as zf:
     open(os.path.join(out_dir, "lemon", "LemonUI.SHVDN3.dll"), "wb").write(zf.read("SHVDN3/LemonUI.SHVDN3.dll"))
+
+def copy_members(key, members, dest_dir):
+    os.makedirs(dest_dir, exist_ok=True)
+    with zipfile.ZipFile(download_verified(key)) as zf:
+        for member in members:
+            open(os.path.join(dest_dir, os.path.basename(member)), "wb").write(zf.read(member))
+
+compat = os.path.join(out_dir, "compat")
+copy_members("rc1547_client", ["RageCoop/RageCoop.Client.dll", "RageCoop/RageCoop.Core.dll"],
+             os.path.join(compat, "client", "ragecoop-1.5.4.7"))
+with zipfile.ZipFile(download_verified("rc1547_server")) as zf:
+    dest = os.path.join(compat, "server", "ragecoop-1.5.4.7")
+    os.makedirs(dest, exist_ok=True)
+    extract_dotnet_singlefile(zf.read("RageCoop.Server"), {"RageCoop.Server.dll", "RageCoop.Core.dll"}, dest)
+copy_members("rc_legacy_fork", ["Client/Scripts/RageCoop/RageCoop.Client.dll", "Client/Scripts/RageCoop/RageCoop.Core.dll"],
+             os.path.join(compat, "client", "legacy-fork"))
+copy_members("rc_legacy_fork", ["Server/RageCoop.Server.dll", "Server/RageCoop.Core.dll"],
+             os.path.join(compat, "server", "legacy-fork"))
+copy_members("rc_plus", ["Client/RageCoop.Client.dll", "Client/RageCoop.Core.dll"],
+             os.path.join(compat, "client", "ragecoop-plus"))
+copy_members("rc_plus", ["Server/RageCoop.Server.dll", "Server/RageCoop.Core.dll"],
+             os.path.join(compat, "server", "ragecoop-plus"))
+copy_members("shvdn_360", ["ScriptHookVDotNet3.dll"], os.path.join(compat, "shvdn", "3.6.0"))
+copy_members("shvdn_219", ["ScriptHookVDotNet3.dll"], os.path.join(compat, "shvdn", "nightly.219"))
 
 print("All pinned reference assemblies verified and extracted to", out_dir)
 PYEOF

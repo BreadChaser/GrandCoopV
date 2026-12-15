@@ -51,7 +51,7 @@ namespace GrandCoopV.Client
             }
             if (!string.IsNullOrEmpty(recNotice))
             {
-                Notification.PostTicker("~y~Grand Coop V:~w~ " + recNotice, false);
+                GameApi.Ticker("~y~Grand Coop V:~w~ " + recNotice, false);
             }
         }
 
@@ -73,7 +73,7 @@ namespace GrandCoopV.Client
                 !string.IsNullOrEmpty(failNotice))
             {
                 CoopLog.Warning("ExitPartnerSession: " + failNotice);
-                Notification.PostTicker("~r~Grand Coop V:~w~ " + failNotice, false);
+                GameApi.Ticker("~r~Grand Coop V:~w~ " + failNotice, false);
             }
         }
 
@@ -89,7 +89,7 @@ namespace GrandCoopV.Client
                 PlayerModelService.GiveWeaponsToPed(me, starter, PartnerLoadoutPersistence.StarterPistolHash);
                 string path = BuildPartnerLoadoutPath();
                 if (!string.IsNullOrWhiteSpace(path)) PartnerLoadoutPersistence.SaveToFile(path, starter);
-                Notification.PostTicker("~g~Grand Coop V:~w~ Reset your co-op weapons to starter kit (Pistol & Knife).", false);
+                GameApi.Ticker("~g~Grand Coop V:~w~ Reset your co-op weapons to starter kit (Pistol & Knife).", false);
             }
             catch (Exception ex)
             {
@@ -184,7 +184,7 @@ namespace GrandCoopV.Client
                 {
                     if (ok) CoopLog.Info("CrashBaseline[RetrySucceeded]: " + retryNotice);
                     else CoopLog.Warning("CrashBaseline[RetryExhausted]: " + retryNotice);
-                    Notification.PostTicker("~y~Grand Coop V:~w~ " + retryNotice, false);
+                    GameApi.Ticker("~y~Grand Coop V:~w~ " + retryNotice, false);
                 }
             }
         }

@@ -161,7 +161,7 @@ namespace GrandCoopV.Client
                     }
                 }
                 Cleanup();
-                Notification.PostTicker("~y~Bug Report:~w~ Cancelled.", false);
+                GameApi.Ticker("~y~Bug Report:~w~ Cancelled.", false);
             }
         }
 

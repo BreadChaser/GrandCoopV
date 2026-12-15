@@ -91,7 +91,7 @@ namespace GrandCoopV.Client
                 CoopWorldInteractions.PlayBriefActionScenario(me, "WORLD_HUMAN_SMOKING_POT", 6500);
                 Function.Call(Hash.ANIMPOSTFX_PLAY, BongFxName, 10000, false);
                 _bongFxEndAt = now.AddSeconds(10.0);
-                Notification.PostTicker("~g~Apartment:~w~ Took a bong rip (+50 HP)!", false);
+                GameApi.Ticker("~g~Apartment:~w~ Took a bong rip (+50 HP)!", false);
             }
             catch (Exception ex) { CoopLog.WarnThrottled("ApartmentActivities.SmokeBong", ex); }
         }

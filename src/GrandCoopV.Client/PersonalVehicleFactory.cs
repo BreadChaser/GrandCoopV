@@ -104,7 +104,7 @@ namespace GrandCoopV.Client
             if (!model.IsLoaded) model.Request(1500);
             if (!model.IsLoaded) return null;
 
-            Vehicle veh = Vehicle.Create(model, pos, heading);
+            Vehicle veh = GameApi.CreateVehicle(model, pos, heading);
             model.MarkAsNoLongerNeeded();
             if (veh == null || !veh.Exists()) return null;
 

@@ -257,13 +257,13 @@ namespace GrandCoopV.Client
                 Action<int, Action, Action<string>> purchase = CoopSessionBus.RequestPartnerShopPurchase;
                 if (purchase == null)
                 {
-                    Notification.PostTicker("~r~Shop purchase declined:~w~ Session not ready.", false);
+                    GameApi.Ticker("~r~Shop purchase declined:~w~ Session not ready.", false);
                     return;
                 }
                 purchase(
                     price,
                     onApproved,
-                    reason => Notification.PostTicker("~r~Shop purchase declined:~w~ " + reason, false));
+                    reason => GameApi.Ticker("~r~Shop purchase declined:~w~ " + reason, false));
                 return;
             }
 
@@ -273,7 +273,7 @@ namespace GrandCoopV.Client
                 onApproved();
                 return;
             }
-            Notification.PostTicker("~r~Not enough cash!~w~ Need ~g~$" + price, false);
+            GameApi.Ticker("~r~Not enough cash!~w~ Need ~g~$" + price, false);
         }
 
         private void EnsureShopMenusInitialized()
@@ -318,7 +318,7 @@ namespace GrandCoopV.Client
                     Function.Call(Hash.SET_PED_AMMO, me.Handle, owned[i].WeaponHash, maxAmmo);
                 }
                 CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Refilled ammo for all weapons!", false);
+                GameApi.Ticker("~g~Ammu-Nation:~w~ Refilled ammo for all weapons!", false);
             });
             _ammuMenu.Add(refillItem);
 
@@ -328,7 +328,7 @@ namespace GrandCoopV.Client
                 Ped me = Game.Player.Character;
                 if (me == null || !me.Exists()) return;
                 me.Armor = 100;
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped Super Heavy Armor!", false);
+                GameApi.Ticker("~g~Ammu-Nation:~w~ Equipped Super Heavy Armor!", false);
             });
             _ammuMenu.Add(armorItem);
 
@@ -339,7 +339,7 @@ namespace GrandCoopV.Client
                 if (me == null || !me.Exists()) return;
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, unchecked((uint)WeaponHash.Parachute), 1, false, false);
                 CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped Parachute!", false);
+                GameApi.Ticker("~g~Ammu-Nation:~w~ Equipped Parachute!", false);
             });
             _ammuMenu.Add(chuteItem);
 
@@ -375,7 +375,7 @@ namespace GrandCoopV.Client
                         Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, def.Hash, def.DefaultAmmo, false, true);
                         Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, def.Hash, true);
                         CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                        Notification.PostTicker("~g~Ammu-Nation:~w~ " + (already ? "Restocked " : "Purchased ") + def.Name + "!", false);
+                        GameApi.Ticker("~g~Ammu-Nation:~w~ " + (already ? "Restocked " : "Purchased ") + def.Name + "!", false);
                     });
                 };
                 _ammuWeaponsMenu.Add(wItem);
@@ -462,7 +462,7 @@ namespace GrandCoopV.Client
                     if (p == null || !p.Exists()) return;
                     Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, p.Handle, weaponHash, selectedTint);
                     CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                    Notification.PostTicker("~g~Ammu-Nation:~w~ Applied " + WeaponTintNames[selectedTint] + " tint to " + weaponName + "!", false);
+                    GameApi.Ticker("~g~Ammu-Nation:~w~ Applied " + WeaponTintNames[selectedTint] + " tint to " + weaponName + "!", false);
                 });
             };
             _ammuAttachMenu.Add(tintList);
@@ -536,7 +536,7 @@ namespace GrandCoopV.Client
                 }
                 if (toBuy.Count == 0)
                 {
-                    Notification.PostTicker("~g~Ammu-Nation:~w~ " + weaponName + " already has all best attachments!", false);
+                    GameApi.Ticker("~g~Ammu-Nation:~w~ " + weaponName + " already has all best attachments!", false);
                     return;
                 }
                 RequestShopPurchase(toBuy.Count * 250, () =>
@@ -550,7 +550,7 @@ namespace GrandCoopV.Client
                     bundleItem.AltTitle = "~g~Maxed";
                     RefreshAttachmentBadges(activePed, weaponHash, itemRefs);
                     CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                    Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped " + toBuy.Count + " top attachments on " + weaponName + "!", false);
+                    GameApi.Ticker("~g~Ammu-Nation:~w~ Equipped " + toBuy.Count + " top attachments on " + weaponName + "!", false);
                 });
             };
             _ammuAttachMenu.Add(bundleItem);
@@ -570,7 +570,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, p.Handle, weaponHash, info.Hash);
                 RefreshAttachmentBadges(p, weaponHash, itemRefs);
                 CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker("~y~Ammu-Nation:~w~ Restored " + info.DisplayName + ".", false);
+                GameApi.Ticker("~y~Ammu-Nation:~w~ Restored " + info.DisplayName + ".", false);
                 return;
             }
 
@@ -579,7 +579,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.REMOVE_WEAPON_COMPONENT_FROM_PED, p.Handle, weaponHash, info.Hash);
                 RefreshAttachmentBadges(p, weaponHash, itemRefs);
                 CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker("~y~Ammu-Nation:~w~ Removed " + info.DisplayName + ".", false);
+                GameApi.Ticker("~y~Ammu-Nation:~w~ Removed " + info.DisplayName + ".", false);
                 return;
             }
 
@@ -590,7 +590,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, activePed.Handle, weaponHash, info.Hash);
                 RefreshAttachmentBadges(activePed, weaponHash, itemRefs);
                 CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker("~g~Ammu-Nation:~w~ Equipped " + info.DisplayName + "!", false);
+                GameApi.Ticker("~g~Ammu-Nation:~w~ Equipped " + info.DisplayName + "!", false);
             });
         }
 
@@ -627,7 +627,7 @@ namespace GrandCoopV.Client
                 Ped me = Game.Player.Character;
                 if (me == null || !me.Exists()) return;
                 me.Armor = Math.Min(100, me.Armor + 50);
-                Notification.PostTicker("~g~Store:~w~ Equipped Light Body Armor!", false);
+                GameApi.Ticker("~g~Store:~w~ Equipped Light Body Armor!", false);
             });
             _convMenu.Add(storeArmor);
 
@@ -637,7 +637,7 @@ namespace GrandCoopV.Client
                 Ped me = Game.Player.Character;
                 if (me == null || !me.Exists()) return;
                 me.Armor = 100;
-                Notification.PostTicker("~g~Store:~w~ Equipped Super Heavy Armor!", false);
+                GameApi.Ticker("~g~Store:~w~ Equipped Super Heavy Armor!", false);
             });
             _convMenu.Add(heavyArmor);
         }
@@ -651,7 +651,7 @@ namespace GrandCoopV.Client
                 if (me == null || !me.Exists()) return;
                 me.Health = Math.Min(me.MaxHealth, me.Health + heal);
                 CoopWorldInteractions.PlayBriefActionScenario(me, scenario, 2500);
-                Notification.PostTicker("~g~Store:~w~ Enjoyed " + title + "!", false);
+                GameApi.Ticker("~g~Store:~w~ Enjoyed " + title + "!", false);
             });
             _convMenu.Add(item);
         }

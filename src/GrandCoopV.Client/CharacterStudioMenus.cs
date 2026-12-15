@@ -151,7 +151,6 @@ namespace GrandCoopV.Client
         {
             return new NativeMenu("CHARACTER STUDIO", subtitle, description)
             {
-                MouseBehavior = MenuMouseBehavior.Movement,
                 RotateCamera = true,
                 CloseOnInvalidClick = false
             };
@@ -352,7 +351,7 @@ namespace GrandCoopV.Client
                 _lastAutoProtagSlot = 0;
                 PersistSavedOutfitSlotsToDisk();
                 RefreshOutfitSlotTitles();
-                Notification.PostTicker(_autoSwitchProtagOutfits
+                GameApi.Ticker(_autoSwitchProtagOutfits
                     ? "~g~Outfit Auto-Switch:~w~ ON (1=Michael, 2=Franklin, 3=Trevor)."
                     : "~y~Outfit Auto-Switch:~w~ OFF.", false);
             };
@@ -389,28 +388,28 @@ namespace GrandCoopV.Client
             {
                 if (!_savedOutfitSlots.TryGetValue(slot, out SavedOutfitSlot saved) || saved == null)
                 {
-                    Notification.PostTicker("~y~Outfit Slot " + slot + ":~w~ Empty — pick 'Save Current' first.", false);
+                    GameApi.Ticker("~y~Outfit Slot " + slot + ":~w~ Empty — pick 'Save Current' first.", false);
                     return;
                 }
                 EnsureOnlineEnabled();
                 saved.ApplyTo(_profile.CompDraw, _profile.CompTex, _profile.PropDraw, _profile.PropTex);
                 MarkModifiedAndApply(true);
                 SyncStudioUiFromProfile();
-                Notification.PostTicker("~g~Outfit Slot " + slot + ":~w~ Equipped & synced!", false);
+                GameApi.Ticker("~g~Outfit Slot " + slot + ":~w~ Equipped & synced!", false);
             }
             else if (actionIdx == 1)
             {
                 _savedOutfitSlots[slot] = SavedOutfitSlot.Capture(slot, _profile.Gender, _profile.CompDraw, _profile.CompTex, _profile.PropDraw, _profile.PropTex);
                 PersistSavedOutfitSlotsToDisk();
                 if (_uiOutfitSlotItems.TryGetValue(slot, out NativeListItem<string> it)) it.Title = FormatOutfitSlotTitle(slot);
-                Notification.PostTicker("~g~Outfit Slot " + slot + ":~w~ Saved current outfit!", false);
+                GameApi.Ticker("~g~Outfit Slot " + slot + ":~w~ Saved current outfit!", false);
             }
             else if (actionIdx == 2)
             {
                 _savedOutfitSlots.Remove(slot);
                 PersistSavedOutfitSlotsToDisk();
                 if (_uiOutfitSlotItems.TryGetValue(slot, out NativeListItem<string> it)) it.Title = FormatOutfitSlotTitle(slot);
-                Notification.PostTicker("~y~Outfit Slot " + slot + ":~w~ Cleared.", false);
+                GameApi.Ticker("~y~Outfit Slot " + slot + ":~w~ Cleared.", false);
             }
         }
 
@@ -677,7 +676,7 @@ namespace GrandCoopV.Client
                 if (_isHostRole)
                 {
                     if (_studioPool != null) _studioPool.HideAll();
-                    Notification.PostTicker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
+                    GameApi.Ticker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
                     return;
                 }
                 EnsureStudioMenusInitialized();

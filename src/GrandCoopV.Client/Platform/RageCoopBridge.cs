@@ -216,7 +216,7 @@ namespace GrandCoopV.Client
                 {
                     string summary = string.Join(", ", missing);
                     CoopLog.Warning("RAGECOOP bridge missing required member(s): " + summary);
-                    Notification.PostTicker("~y~Grand Coop V:~w~ RAGECOOP compatibility notice (missing: " + summary + ")", false);
+                    GameApi.Ticker("~y~Grand Coop V:~w~ RAGECOOP compatibility notice (missing: " + summary + ")", false);
                 }
 
                 var optionalMissing = new List<string>();

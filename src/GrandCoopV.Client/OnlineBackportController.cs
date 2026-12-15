@@ -388,7 +388,6 @@ namespace GrandCoopV.Client
         {
             return new NativeMenu("GTA ONLINE CATALOG", subtitle, description)
             {
-                MouseBehavior = MenuMouseBehavior.Movement,
                 RotateCamera = true,
                 CloseOnInvalidClick = false
             };
@@ -549,7 +548,7 @@ namespace GrandCoopV.Client
             if (def == null) return;
             if (_pendingVehicle != null)
             {
-                Notification.PostTicker("~y~Online Dealership:~w~ Delivery already in progress...", false);
+                GameApi.Ticker("~y~Online Dealership:~w~ Delivery already in progress...", false);
                 return;
             }
             Ped me = Game.Player.Character;
@@ -569,7 +568,7 @@ namespace GrandCoopV.Client
                 HideAllMenus();
                 Function.Call(Hash.REQUEST_MODEL, def.ModelHash);
                 _pendingVehicle = new PendingVehicleDelivery { Def = def, StartedAt = DateTime.UtcNow };
-                Notification.PostTicker(alreadyOwned
+                GameApi.Ticker(alreadyOwned
                     ? ("~g~My Vehicles:~w~ Delivering ~y~" + def.DisplayName + "~w~ (Free)...")
                     : ("~g~Purchased:~w~ ~y~" + def.DisplayName + "~w~ (now free anytime in My Purchased Vehicles)!"), false);
             });
@@ -586,7 +585,7 @@ namespace GrandCoopV.Client
                 {
                     Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, def.ModelHash);
                     _pendingVehicle = null;
-                    Notification.PostTicker("~r~Online Dealership:~w~ Failed to stream " + def.DisplayName + ".", false);
+                    GameApi.Ticker("~r~Online Dealership:~w~ Failed to stream " + def.DisplayName + ".", false);
                 }
                 return;
             }
@@ -627,16 +626,16 @@ namespace GrandCoopV.Client
                 }
             }
 
-            if (World.GetGroundHeight(spawnPos + new Vector3(0f, 0f, 3f), out float groundZ, GetGroundHeightMode.Normal))
+            if (GameApi.TryGetGroundZ(spawnPos + new Vector3(0f, 0f, 3f), out float groundZ))
             {
                 spawnPos = new Vector3(spawnPos.X, spawnPos.Y, groundZ + 0.5f);
             }
 
-            Vehicle veh = Vehicle.Create(new Model(def.ModelHash), spawnPos, heading);
+            Vehicle veh = GameApi.CreateVehicle(new Model(def.ModelHash), spawnPos, heading);
             Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, def.ModelHash);
             if (veh == null || !veh.Exists())
             {
-                Notification.PostTicker("~r~Online Dealership:~w~ Could not spawn " + def.DisplayName + " here.", false);
+                GameApi.Ticker("~r~Online Dealership:~w~ Could not spawn " + def.DisplayName + " here.", false);
                 return;
             }
 
@@ -660,7 +659,7 @@ namespace GrandCoopV.Client
                 _lastDeliveredBlipExpiresAt = DateTime.UtcNow.AddSeconds(45.0);
             }
 
-            Notification.PostTicker("~g~Delivered:~w~ " + def.DisplayName + "! Tip: save it in ~y~F7 -> Personal Garage~w~.", false);
+            GameApi.Ticker("~g~Delivered:~w~ " + def.DisplayName + "! Tip: save it in ~y~F7 -> Personal Garage~w~.", false);
         }
 
         private void PurchaseOnlineWeapon(OnlineWeaponDef def)
@@ -708,7 +707,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, grant.WeaponHash, grant.Ammo, false, true);
                 Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, grant.WeaponHash, true);
                 if (!_isHost()) CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker("~g~Online Arsenal:~w~ Equipped ~y~" + grant.DisplayName + "~w~!", false);
+                GameApi.Ticker("~g~Online Arsenal:~w~ Equipped ~y~" + grant.DisplayName + "~w~!", false);
                 _pendingWeapons.RemoveAt(i);
             }
         }
@@ -737,7 +736,7 @@ namespace GrandCoopV.Client
                     }
                 }
                 if (!_isHost()) CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker("~g~Online Arsenal:~w~ All weapon ammo refilled!", false);
+                GameApi.Ticker("~g~Online Arsenal:~w~ All weapon ammo refilled!", false);
             });
         }
 
@@ -749,7 +748,7 @@ namespace GrandCoopV.Client
             uint wepHash = unchecked((uint)(int)me.Weapons.Current.Hash);
             if (wepHash == 0u || wepHash == 0xA2719263u)
             {
-                Notification.PostTicker("~y~Online Arsenal:~w~ Hold a gun first to upgrade its attachments.", false);
+                GameApi.Ticker("~y~Online Arsenal:~w~ Hold a gun first to upgrade its attachments.", false);
                 return;
             }
 
@@ -757,7 +756,7 @@ namespace GrandCoopV.Client
             List<WeaponAttachmentInfo> best = WeaponAttachmentCatalog.SelectBestAttachmentsPerSlot(compatible);
             if (best.Count == 0)
             {
-                Notification.PostTicker("~y~Online Arsenal:~w~ No extra attachments available for this weapon.", false);
+                GameApi.Ticker("~y~Online Arsenal:~w~ No extra attachments available for this weapon.", false);
                 return;
             }
 
@@ -773,7 +772,7 @@ namespace GrandCoopV.Client
                     }
                 }
                 if (!_isHost()) CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
-                Notification.PostTicker(applied > 0
+                GameApi.Ticker(applied > 0
                     ? "~g~Online Arsenal:~w~ Installed " + applied + " max attachments!"
                     : "~y~Online Arsenal:~w~ Already fully upgraded!", false);
             });
@@ -787,7 +786,7 @@ namespace GrandCoopV.Client
             uint wepHash = unchecked((uint)(int)me.Weapons.Current.Hash);
             if (wepHash == 0u || wepHash == 0xA2719263u)
             {
-                Notification.PostTicker("~y~Online Arsenal:~w~ Hold a gun first to paint it.", false);
+                GameApi.Ticker("~y~Online Arsenal:~w~ Hold a gun first to paint it.", false);
                 return;
             }
 
@@ -796,7 +795,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_PED_WEAPON_TINT_INDEX, me.Handle, wepHash, tintIndex);
                 if (!_isHost()) CoopSessionBus.SavePartnerCoopLoadout?.Invoke();
                 string tintName = (tintIndex >= 0 && tintIndex < TintNames.Length) ? TintNames[tintIndex] : "Custom";
-                Notification.PostTicker("~g~Online Arsenal:~w~ Applied ~y~" + tintName + "~w~ tint!", false);
+                GameApi.Ticker("~g~Online Arsenal:~w~ Applied ~y~" + tintName + "~w~ tint!", false);
             });
         }
 

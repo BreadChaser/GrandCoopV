@@ -685,7 +685,7 @@ namespace GrandCoopV.Client
             DiscoverDialogueGlobals();
             RefreshMenuState();
             SendTelemetry((roleChanged ? "SWAP_TO_HOST" : "INIT_HOST") + " dlgBase=" + _dialogueBase + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
-            Notification.PostTicker(
+            GameApi.Ticker(
                 "~g~Grand Coop V v" + CoopVersion.DisplayVersion + " (HOST):~w~ You are the Mission Host!\n" +
                 "~y~F7~w~=Menu | ~y~F8~w~=Wingman | ~y~Shift+F11~w~=Unfreeze",
                 false
@@ -743,7 +743,7 @@ namespace GrandCoopV.Client
 
             RefreshMenuState();
             SendTelemetry((roleChanged ? "SWAP_TO_BUDDY" : "INIT_BUDDY") + " limits=" + limRes + " refPed=" + (_getPedByHandle != null) + " refVeh=" + (_getVehicleByHandle != null));
-            Notification.PostTicker(
+            GameApi.Ticker(
                 "~g~Grand Coop V v" + CoopVersion.DisplayVersion + " (PARTNER):~w~ ~y~F6~w~=Online Character | ~y~F7~w~=Menu | ~y~F8~w~=Ride/Join Host",
                 false
             );

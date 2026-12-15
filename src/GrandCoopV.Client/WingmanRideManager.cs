@@ -93,7 +93,7 @@ namespace GrandCoopV.Client
             {
                 // On Host, F8 spawns a Wingman ride for a Buddy right beside Host!
                 StartHostWingmanSpawn(true, 0);
-                Notification.PostTicker("~g~Co-op Ride:~w~ Spawning matching Wingman ride for your buddy!", false);
+                GameApi.Ticker("~g~Co-op Ride:~w~ Spawning matching Wingman ride for your buddy!", false);
                 return;
             }
 
@@ -130,7 +130,7 @@ namespace GrandCoopV.Client
                 {
                     if (TrySeatLocalPedInVehicle(me, hostVeh, freeSeat))
                     {
-                        Notification.PostTicker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
+                        GameApi.Ticker("~g~Co-op Ride:~w~ Hopped into Host's vehicle!", false);
                         SendTelemetry("BUDDY_FAST_SEAT veh=" + hostVeh.Handle + " seat=" + (int)freeSeat);
                         return;
                     }
@@ -141,7 +141,7 @@ namespace GrandCoopV.Client
             //    - If Host has a free seat (and Buddy isn't already inside Host's car) -> Host tells Buddy to warp right into that free seat!
             //    - If Host's car is FULL (2-seater with NPC, bike, Seashark) OR Buddy is already in Host's car wanting own ride -> Host spawns a matching Wingman vehicle!
             API.SendCustomEvent(EVT_COOP_CMD, "SPAWN_WINGMAN_RIDE", alreadyInHostVeh ? 1 : 0, API.LocalPlayerID);
-            Notification.PostTicker("~y~Co-op Ride:~w~ Joining Host / summoning ride...", false);
+            GameApi.Ticker("~y~Co-op Ride:~w~ Joining Host / summoning ride...", false);
         }
 
         private void StartHostWingmanSpawn(bool forceWingman = false, int requesterPlayerId = 0)
@@ -277,7 +277,7 @@ namespace GrandCoopV.Client
                 _playTogether.Wingman.PartnerSeated(ride, _buddyMyWingmanSyncId, now, _lastHostInMission);
                 _playTogether.Wingman.TickPartner(hostVehicle, _playTogether.AuthoredRaceRides, now);
                 _buddyWaitWingmanSyncId = 0;
-                Notification.PostTicker("~g~Co-op Ride:~w~ Wingman ride ready!", false);
+                GameApi.Ticker("~g~Co-op Ride:~w~ Wingman ride ready!", false);
                 return;
             }
 

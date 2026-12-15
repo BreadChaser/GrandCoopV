@@ -453,7 +453,7 @@ namespace GrandCoopV.Client
             RestoreHiddenCutsceneEntities();
             if (me != null && me.Exists()) me.IsVisible = true;
 
-            Notification.PostTicker("~g~Story Co-op:~w~ Unfroze controls, vehicle, death-FX & camera!", false);
+            GameApi.Ticker("~g~Story Co-op:~w~ Unfroze controls, vehicle, death-FX & camera!", false);
         }
 
         private void TeleportToBuddy(bool autoSeatPassenger, int preferredPlayerId = 0)
@@ -518,7 +518,7 @@ namespace GrandCoopV.Client
 
             if (!found)
             {
-                Notification.PostTicker("~y~Story Co-op:~w~ No connected teammate found.", false);
+                GameApi.Ticker("~y~Story Co-op:~w~ No connected teammate found.", false);
                 return;
             }
 
@@ -529,7 +529,7 @@ namespace GrandCoopV.Client
                 {
                     buddyVeh.LockStatus = VehicleLockStatus.Unlocked;
                     me.SetIntoVehicle(buddyVeh, freeSeat);
-                    Notification.PostTicker("~g~Story Co-op:~w~ Warped into " + targetName + "'s vehicle!", false);
+                    GameApi.Ticker("~g~Story Co-op:~w~ Warped into " + targetName + "'s vehicle!", false);
                     return;
                 }
             }
@@ -598,7 +598,7 @@ namespace GrandCoopV.Client
             {
                 me.Position = dest;
             }
-            Notification.PostTicker("~g~Story Co-op:~w~ Teleported to " + targetName + "!", false);
+            GameApi.Ticker("~g~Story Co-op:~w~ Teleported to " + targetName + "!", false);
         }
     }
 }

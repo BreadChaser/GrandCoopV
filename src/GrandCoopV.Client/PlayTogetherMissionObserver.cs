@@ -34,7 +34,7 @@ namespace GrandCoopV.Client
         public Ped Rival { get; private set; }
         public bool CanOpen => CurrentProfile != null && (_stageReady || Objective.Handle != 0 || _targetSamples >= 2);
         public bool HoldingControl => _blockedSince >= 0;
-        public int GameBuild => Game.FileVersion.Build;
+        public int GameBuild => GameApi.GameBuild();
 
         public PlayTogetherMissionObserver(Func<int, Ped> peer)
         {

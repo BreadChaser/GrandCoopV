@@ -149,7 +149,7 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || !me.IsInVehicle() || me.CurrentVehicle == null || !me.CurrentVehicle.Exists())
             {
-                Notification.PostTicker("~y~Car Wash:~w~ Drive a vehicle into the wash bay first.", false);
+                GameApi.Ticker("~y~Car Wash:~w~ Drive a vehicle into the wash bay first.", false);
                 return;
             }
             _requestPurchase(15, () =>
@@ -160,7 +160,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_VEHICLE_DIRT_LEVEL, v.Handle, 0.0f);
                 Function.Call(Hash.WASH_DECALS_FROM_VEHICLE, v.Handle, 1.0f);
                 if (v.BodyHealth < 980f) v.BodyHealth = 1000f;
-                Notification.PostTicker("~g~Car Wash:~w~ Vehicle washed & waxed!", false);
+                GameApi.Ticker("~g~Car Wash:~w~ Vehicle washed & waxed!", false);
             });
         }
 
@@ -281,7 +281,7 @@ namespace GrandCoopV.Client
                 _lastAnimEndAt = now.AddSeconds(2.0);
                 int cash = CoopSessionBus.GetCoopWalletCash != null ? CoopSessionBus.GetCoopWalletCash() : -1;
                 string balStr = cash >= 0 ? "~g~$" + cash.ToString("N0") : "~y~Syncing...";
-                Notification.PostTicker("~b~Maze Bank ATM:~w~ Shared Co-op Wallet Balance: " + balStr, false);
+                GameApi.Ticker("~b~Maze Bank ATM:~w~ Shared Co-op Wallet Balance: " + balStr, false);
                 return;
             }
 
@@ -305,7 +305,7 @@ namespace GrandCoopV.Client
                 string item = kind == WorldPropInteractionKind.VendingSnack ? "snack"
                     : kind == WorldPropInteractionKind.VendingCoffee ? "coffee"
                     : kind == WorldPropInteractionKind.VendingWater ? "water" : "soda";
-                Notification.PostTicker("~g~Vending Machine:~w~ Enjoyed a " + item + " (+35 HP)!", false);
+                GameApi.Ticker("~g~Vending Machine:~w~ Enjoyed a " + item + " (+35 HP)!", false);
             });
             _lastAnimEndAt = now.AddSeconds(2.5);
         }
@@ -361,7 +361,7 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.SET_VEHICLE_FIXED, v.Handle);
                 Function.Call(Hash.SET_VEHICLE_DIRT_LEVEL, v.Handle, 0.0f);
-                Notification.PostTicker("~g~LS Customs:~w~ Vehicle repaired & detailed!", false);
+                GameApi.Ticker("~g~LS Customs:~w~ Vehicle repaired & detailed!", false);
             });
             _lscMenu.Add(repairItem);
 
@@ -376,7 +376,7 @@ namespace GrandCoopV.Client
                 }
                 Function.Call(Hash.TOGGLE_VEHICLE_MOD, v.Handle, 18, true);
                 Function.Call(Hash.SET_VEHICLE_TYRES_CAN_BURST, v.Handle, false);
-                Notification.PostTicker("~g~LS Customs:~w~ Max performance tune installed!", false);
+                GameApi.Ticker("~g~LS Customs:~w~ Max performance tune installed!", false);
             });
             _lscMenu.Add(maxTuneItem);
 
@@ -406,7 +406,7 @@ namespace GrandCoopV.Client
                 ApplyToVehicle(200, v =>
                 {
                     Function.Call(Hash.SET_VEHICLE_COLOURS, v.Handle, LscColorIds[idx], (int)v.Mods.SecondaryColor);
-                    Notification.PostTicker("~g~LS Customs:~w~ Painted primary " + LscColorNames[idx] + "!", false);
+                    GameApi.Ticker("~g~LS Customs:~w~ Painted primary " + LscColorNames[idx] + "!", false);
                 });
             };
             _lscPaintMenu.Add(primCol);
@@ -418,7 +418,7 @@ namespace GrandCoopV.Client
                 ApplyToVehicle(200, v =>
                 {
                     Function.Call(Hash.SET_VEHICLE_COLOURS, v.Handle, (int)v.Mods.PrimaryColor, LscColorIds[idx]);
-                    Notification.PostTicker("~g~LS Customs:~w~ Painted secondary " + LscColorNames[idx] + "!", false);
+                    GameApi.Ticker("~g~LS Customs:~w~ Painted secondary " + LscColorNames[idx] + "!", false);
                 });
             };
             _lscPaintMenu.Add(secCol);
@@ -430,7 +430,7 @@ namespace GrandCoopV.Client
                 ApplyToVehicle(250, v =>
                 {
                     Function.Call(Hash.SET_VEHICLE_EXTRA_COLOURS, v.Handle, LscColorIds[idx], (int)v.Mods.RimColor);
-                    Notification.PostTicker("~g~LS Customs:~w~ Applied " + LscColorNames[idx] + " pearlescent!", false);
+                    GameApi.Ticker("~g~LS Customs:~w~ Applied " + LscColorNames[idx] + " pearlescent!", false);
                 });
             };
             _lscPaintMenu.Add(pearlCol);
@@ -443,7 +443,7 @@ namespace GrandCoopV.Client
                 {
                     Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
                     Function.Call(Hash.SET_VEHICLE_WINDOW_TINT, v.Handle, LscWindowTintIds[idx]);
-                    Notification.PostTicker("~g~LS Customs:~w~ Applied " + LscWindowTintNames[idx] + " tint!", false);
+                    GameApi.Ticker("~g~LS Customs:~w~ Applied " + LscWindowTintNames[idx] + " tint!", false);
                 });
             };
             _lscPaintMenu.Add(tintItem);
@@ -463,11 +463,11 @@ namespace GrandCoopV.Client
                     if (enable)
                     {
                         Function.Call(Hash.SET_VEHICLE_NEON_COLOUR, v.Handle, NeonRgb[idx, 0], NeonRgb[idx, 1], NeonRgb[idx, 2]);
-                        Notification.PostTicker("~g~LS Customs:~w~ Installed " + NeonColorNames[idx] + " Neon Underglow!", false);
+                        GameApi.Ticker("~g~LS Customs:~w~ Installed " + NeonColorNames[idx] + " Neon Underglow!", false);
                     }
                     else
                     {
-                        Notification.PostTicker("~y~LS Customs:~w~ Neon Underglow removed.", false);
+                        GameApi.Ticker("~y~LS Customs:~w~ Neon Underglow removed.", false);
                     }
                 });
             };
@@ -480,7 +480,7 @@ namespace GrandCoopV.Client
                 ApplyToVehicle(100, v =>
                 {
                     Function.Call(Hash.SET_VEHICLE_NUMBER_PLATE_TEXT_INDEX, v.Handle, idx);
-                    Notification.PostTicker("~g~LS Customs:~w~ Applied " + LscPlateNames[idx] + " plate!", false);
+                    GameApi.Ticker("~g~LS Customs:~w~ Applied " + LscPlateNames[idx] + " plate!", false);
                 });
             };
             _lscPaintMenu.Add(plateItem);
@@ -490,7 +490,7 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.SET_VEHICLE_MOD_KIT, v.Handle, 0);
                 Function.Call(Hash.TOGGLE_VEHICLE_MOD, v.Handle, 22, true);
-                Notification.PostTicker("~g~LS Customs:~w~ Installed Xenon Headlights!", false);
+                GameApi.Ticker("~g~LS Customs:~w~ Installed Xenon Headlights!", false);
             });
             _lscPaintMenu.Add(xenonItem);
         }
@@ -533,7 +533,7 @@ namespace GrandCoopV.Client
                     {
                         Function.Call(Hash.SET_VEHICLE_MOD_KIT, veh.Handle, 0);
                         Function.Call(Hash.SET_VEHICLE_MOD, veh.Handle, slot.SlotId, modIdx, false);
-                        Notification.PostTicker("~g~LS Customs:~w~ Installed " + slot.Name + " (" + opts[listItem.SelectedIndex] + ")!", false);
+                        GameApi.Ticker("~g~LS Customs:~w~ Installed " + slot.Name + " (" + opts[listItem.SelectedIndex] + ")!", false);
                     });
                 };
                 _lscPerfMenu.Add(listItem);
@@ -544,7 +544,7 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.SET_VEHICLE_MOD_KIT, veh.Handle, 0);
                 Function.Call(Hash.TOGGLE_VEHICLE_MOD, veh.Handle, 18, true);
-                Notification.PostTicker("~g~LS Customs:~w~ Installed Turbo Tuning!", false);
+                GameApi.Ticker("~g~LS Customs:~w~ Installed Turbo Tuning!", false);
             });
             _lscPerfMenu.Add(turbo);
 
@@ -552,7 +552,7 @@ namespace GrandCoopV.Client
             bpTires.Activated += (s, a) => ApplyToVehicle(1200, veh =>
             {
                 Function.Call(Hash.SET_VEHICLE_TYRES_CAN_BURST, veh.Handle, false);
-                Notification.PostTicker("~g~LS Customs:~w~ Installed Bulletproof Tires!", false);
+                GameApi.Ticker("~g~LS Customs:~w~ Installed Bulletproof Tires!", false);
             });
             _lscPerfMenu.Add(bpTires);
         }
@@ -591,7 +591,7 @@ namespace GrandCoopV.Client
                     {
                         Function.Call(Hash.SET_VEHICLE_MOD_KIT, veh.Handle, 0);
                         Function.Call(Hash.SET_VEHICLE_MOD, veh.Handle, slot.SlotId, modIdx, false);
-                        Notification.PostTicker("~g~LS Customs:~w~ Installed " + slot.Name + " (" + opts[listItem.SelectedIndex] + ")!", false);
+                        GameApi.Ticker("~g~LS Customs:~w~ Installed " + slot.Name + " (" + opts[listItem.SelectedIndex] + ")!", false);
                     });
                 };
                 _lscBodyMenu.Add(listItem);
@@ -634,7 +634,7 @@ namespace GrandCoopV.Client
                 me.ClearBloodDamage();
                 PlayBriefActionScenario(me, "WORLD_HUMAN_SUNBATHE_BACK", 2500);
                 _safehouseMenu.Visible = false;
-                Notification.PostTicker("~g~Safehouse:~w~ Rested up — health 100% restored!", false);
+                GameApi.Ticker("~g~Safehouse:~w~ Rested up — health 100% restored!", false);
             };
             _safehouseMenu.Add(rest);
 
@@ -646,7 +646,7 @@ namespace GrandCoopV.Client
                 me.Health = Math.Min(me.MaxHealth, me.Health + 50);
                 PlayBriefActionScenario(me, "WORLD_HUMAN_DRINKING", 3000);
                 _safehouseMenu.Visible = false;
-                Notification.PostTicker("~g~Safehouse:~w~ Poured a drink (+50 HP)!", false);
+                GameApi.Ticker("~g~Safehouse:~w~ Poured a drink (+50 HP)!", false);
             };
             _safehouseMenu.Add(drink);
 
@@ -657,7 +657,7 @@ namespace GrandCoopV.Client
                 if (me == null || !me.Exists()) return;
                 PlayBriefActionScenario(me, "WORLD_HUMAN_SMOKING_POT", 3500);
                 _safehouseMenu.Visible = false;
-                Notification.PostTicker("~g~Safehouse:~w~ Taking a breather...", false);
+                GameApi.Ticker("~g~Safehouse:~w~ Taking a breather...", false);
             };
             _safehouseMenu.Add(relax);
         }
@@ -671,7 +671,7 @@ namespace GrandCoopV.Client
                 if (me == null || !me.Exists()) return;
                 me.Health = Math.Min(me.MaxHealth, me.Health + heal);
                 PlayBriefActionScenario(me, scenario, 3000);
-                Notification.PostTicker("~g~Bar:~w~ Ordered " + title + "!", false);
+                GameApi.Ticker("~g~Bar:~w~ Ordered " + title + "!", false);
             });
             menu.Add(item);
         }
@@ -680,7 +680,7 @@ namespace GrandCoopV.Client
         {
             if (GetLocalVehicle() == null)
             {
-                Notification.PostTicker("~y~LS Customs:~w~ Sit inside a vehicle first.", false);
+                GameApi.Ticker("~y~LS Customs:~w~ Sit inside a vehicle first.", false);
                 return;
             }
             _requestPurchase(price, () =>

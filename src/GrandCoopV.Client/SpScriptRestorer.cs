@@ -216,7 +216,7 @@ namespace GrandCoopV.Client
                 _notifyOnComplete = false;
                 if (_restoredCount > 0)
                 {
-                    Notification.PostTicker(
+                    GameApi.Ticker(
                         "~g~Grand Coop V:~w~ Restored " + _restoredCount + " Story mission trigger(s) — missions are ready!",
                         false);
                 }

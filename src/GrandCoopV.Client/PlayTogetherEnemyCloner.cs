@@ -180,7 +180,7 @@ namespace GrandCoopV.Client
                 p => ClearOfPlayers(p, team))) return false;
 
             var position = Native(placement.Position);
-            Vehicle ride = Vehicle.Create(original.Model, position, placement.Heading);
+            Vehicle ride = GameApi.CreateVehicle(original.Model, position, placement.Heading);
             if (!Exists(ride)) return false;
             _vehicles.Add(ride);
             try
@@ -243,7 +243,7 @@ namespace GrandCoopV.Client
         private bool SpawnPed(Ped source, Vector3 p, Vehicle ride, int seat, Ped[] team,
             Action<Entity, PlayTogetherKillKind> watch)
         {
-            Ped clone = Ped.Create(source.Model, p, source.Heading);
+            Ped clone = GameApi.CreatePed(source.Model, p, source.Heading);
             if (!Exists(clone)) return false;
             try
             {

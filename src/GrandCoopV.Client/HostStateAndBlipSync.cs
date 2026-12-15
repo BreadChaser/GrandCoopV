@@ -340,7 +340,8 @@ namespace GrandCoopV.Client
                     Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
                     Function.Call(Hash.SET_PED_CONFIG_FLAG, p.Handle, 128, false); // Disable agitation from nearby Buddy gunfire
                     bool targetingBuddy = false;
-                    if (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle))
+                    int combatTarget = GameApi.CombatTargetHandle(p);
+                    if (combatTarget != 0 && remotePlayerHandles.Contains(combatTarget))
                     {
                         targetingBuddy = true;
                     }
@@ -372,14 +373,10 @@ namespace GrandCoopV.Client
                 else if (relToMe >= 4 || relGroup >= 4)
                 {
                     SetMutualRel(1, pGroup, buddyGroupHash);
-                    if (p.IsInCombat)
+                    int target = GameApi.CombatTargetHandle(p);
+                    if (target != 0 && remotePlayerHandles.Contains(target) && audio.CanClearAllyTasks(p.Handle))
                     {
-                        Ped target = p.CombatTarget;
-                        if (target != null && target.Exists() && remotePlayerHandles.Contains(target.Handle) &&
-                            audio.CanClearAllyTasks(p.Handle))
-                        {
-                            p.Task.ClearAll();
-                        }
+                        p.Task.ClearAll();
                     }
                 }
             }
@@ -413,8 +410,8 @@ namespace GrandCoopV.Client
                 if ((relToMe >= 0 && relToMe <= 2) || (relGroup >= 0 && relGroup <= 2)) continue;
                 if (relToMe != 5 && relGroup != 5) continue;
 
-                bool fightingHostOrAllies = p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() &&
-                                            !remotePlayerHandles.Contains(p.CombatTarget.Handle);
+                int combatTarget = GameApi.CombatTargetHandle(p);
+                bool fightingHostOrAllies = combatTarget != 0 && !remotePlayerHandles.Contains(combatTarget);
                 bool damagedInFight = p.Health > 0 && p.Health < p.MaxHealth;
                 if (fightingHostOrAllies || p.IsShooting || damagedInFight)
                 {
@@ -876,7 +873,7 @@ namespace GrandCoopV.Client
                     if (driver != null && driver.Exists() && driver != me && remotePlayerHandles.Contains(driver.Handle))
                     {
                         _lastMissionVehWarn = DateTime.UtcNow;
-                        Notification.PostTicker(
+                        GameApi.Ticker(
                             "~y~Co-op Warning:~w~ Buddy is driving a ~b~Mission Vehicle~w~! Host should drive mission vehicles so triggers don't freeze.",
                             false
                         );

@@ -467,7 +467,7 @@ namespace GrandCoopV.Client
             }
 
             TeleportToBuddy(true);
-            Notification.PostTicker("~g~Co-op Revive:~w~ Revived with a 3s shield", false);
+            GameApi.Ticker("~g~Co-op Revive:~w~ Revived with a 3s shield", false);
             SendTelemetry("BUDDY_RESPAWNED regroup initiated");
             return true;
         }

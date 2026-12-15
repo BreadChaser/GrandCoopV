@@ -37,7 +37,7 @@ namespace GrandCoopV.Client
             {
                 if (_refreshing || (hostOnly && !_isHost())) return;
                 write(item.Checked);
-                if (announce) Notification.PostTicker(title + " = " + (read() ? "~g~ON" : "~r~OFF"), false);
+                if (announce) GameApi.Ticker(title + " = " + (read() ? "~g~ON" : "~r~OFF"), false);
             };
             _menu.Add(item);
             _refresh.Add(() =>

@@ -14,7 +14,7 @@ GrandCoopV.Core     (netstandard2.0)   <-- Pure domain logic & ServerSessionRout
   ┌─────┴──────────────────────────┐
   │                                │
 GrandCoopV.Server (net6.0)   GrandCoopV.Client (net48)
-  │   Thin RAGECOOP adapter        ├── Platform/ (RageCoopBridge, PlayerModelService, CoopSessionBus, CoopLog)
+  │   Thin RAGECOOP adapter        ├── Platform/ (RageCoopBridge, GameApi, PlayerModelService, CoopSessionBus, CoopLog)
   │                                └── Gameplay & UI modules
   ▲
 GrandCoopV.Tests (net6.0)          Unit, contract, and 4-client server integration harness
@@ -77,6 +77,7 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Server/StoryCoopSync.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `ServerSessionRouter` plus config & optional dev hot-reload/snapshots |
 | `src/GrandCoopV.Server/CharacterProfileServer.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `CharacterProfileRouter` |
 | `src/GrandCoopV.Client/Platform/RageCoopBridge.cs` | Sole holder of `BindingFlags.NonPublic` RAGECOOP interop with 15-member startup self-check |
+| `src/GrandCoopV.Client/Platform/GameApi.cs` | Game calls that work on both ScriptHookVDotNet 3.6.0 and the 3.7 nightlies |
 | `src/GrandCoopV.Client/Platform/PlayerModelService.cs` | Sole `SET_PLAYER_MODEL` call site and cached weapon/component inventory snapshotter |
 | `src/GrandCoopV.Client/Platform/CoopSessionBus.cs` | Typed in-process session bus (zero `AppDomain` shared-store keys) |
 | `src/GrandCoopV.Client/Platform/CoopLog.cs` | Throttled warning logger using semantic `Class.Method` tags (zero empty catches) |

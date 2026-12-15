@@ -268,7 +268,7 @@ namespace GrandCoopV.Client
                             sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodeProgressPacket(
                                 0, _hostObjectiveTarget, GetObjectiveUnitTag(detected)));
                         }
-                        Notification.PostTicker(
+                        GameApi.Ticker(
                             "~b~Co-op Director:~w~ " + detected.MissionName + " — Partner Role: ~g~" + detected.PartnerRole,
                             false);
                     }
@@ -536,7 +536,7 @@ namespace GrandCoopV.Client
                 if (!PartnerMiniObjectives.TryFindWaterSpawnNear(partner.Position, me.Position, NextRng, out Vector3 waterPos, out float heading))
                     return;
 
-                Vehicle boat = Vehicle.Create(new Model(vehHash), waterPos, heading);
+                Vehicle boat = GameApi.CreateVehicle(new Model(vehHash), waterPos, heading);
                 if (boat == null || !boat.Exists()) return;
 
                 boat.IsEngineRunning = true;
@@ -554,7 +554,7 @@ namespace GrandCoopV.Client
                 }
                 _directorVehs.Add(new TrackedDirectorVeh { Vehicle = boat, Blip = vb, IsPatrolBoat = true });
 
-                Ped driver = Ped.Create(new Model(pedHash), waterPos + new Vector3(0f, 0f, 1.5f), heading);
+                Ped driver = GameApi.CreatePed(new Model(pedHash), waterPos + new Vector3(0f, 0f, 1.5f), heading);
                 if (driver != null && driver.Exists())
                 {
                     Function.Call(Hash.SET_PED_INTO_VEHICLE, driver.Handle, boat.Handle, -1);
@@ -564,7 +564,7 @@ namespace GrandCoopV.Client
 
                 if (boat.PassengerCapacity >= 1)
                 {
-                    Ped gunner = Ped.Create(new Model(pedHash), waterPos + new Vector3(1f, 0f, 1.5f), heading);
+                    Ped gunner = GameApi.CreatePed(new Model(pedHash), waterPos + new Vector3(1f, 0f, 1.5f), heading);
                     if (gunner != null && gunner.Exists())
                     {
                         Function.Call(Hash.SET_PED_INTO_VEHICLE, gunner.Handle, boat.Handle, 0);
@@ -608,7 +608,7 @@ namespace GrandCoopV.Client
 
             try
             {
-                Ped animal = Ped.Create(new Model(pedHash), safePos + new Vector3(0f, 0f, 0.25f), (float)NextRng(360));
+                Ped animal = GameApi.CreatePed(new Model(pedHash), safePos + new Vector3(0f, 0f, 0.25f), (float)NextRng(360));
                 if (animal == null || !animal.Exists()) return;
 
                 Function.Call(Hash.TASK_WANDER_IN_AREA, animal.Handle, safePos.X, safePos.Y, safePos.Z, 38f, 4f, 8f);
@@ -675,7 +675,7 @@ namespace GrandCoopV.Client
                 try
                 {
                     Vector3 pos = safePos + new Vector3((i - 0.5f) * 2.0f, (i % 2) * 1.4f, 0.2f);
-                    Ped p = Ped.Create(new Model(pedHash), pos, (float)NextRng(360));
+                    Ped p = GameApi.CreatePed(new Model(pedHash), pos, (float)NextRng(360));
                     if (p == null || !p.Exists()) continue;
 
                     int wep = loadout.WeaponHashes[NextRng(loadout.WeaponHashes.Length)];
@@ -701,7 +701,7 @@ namespace GrandCoopV.Client
                 if (!PartnerDirectorSpawnHelpers.TryFindRoadNodeNear(probe, anchor, me.Position, out Vector3 roadPos, out float roadHeading))
                     return;
 
-                Vehicle v = Vehicle.Create(new Model(vehHash), roadPos, roadHeading);
+                Vehicle v = GameApi.CreateVehicle(new Model(vehHash), roadPos, roadHeading);
                 if (v == null || !v.Exists()) return;
 
                 v.IsEngineRunning = true;
@@ -719,7 +719,7 @@ namespace GrandCoopV.Client
                 }
                 _directorVehs.Add(new TrackedDirectorVeh { Vehicle = v, Blip = vb, IsPursuitCar = true });
 
-                Ped driver = Ped.Create(new Model(pedHash), roadPos + new Vector3(0f, 0f, 1.5f), roadHeading);
+                Ped driver = GameApi.CreatePed(new Model(pedHash), roadPos + new Vector3(0f, 0f, 1.5f), roadHeading);
                 if (driver != null && driver.Exists())
                 {
                     Function.Call(Hash.SET_PED_INTO_VEHICLE, driver.Handle, v.Handle, -1);
@@ -729,7 +729,7 @@ namespace GrandCoopV.Client
 
                 if (v.PassengerCapacity >= 1)
                 {
-                    Ped shooter = Ped.Create(new Model(pedHash), roadPos + new Vector3(1f, 0f, 1.5f), roadHeading);
+                    Ped shooter = GameApi.CreatePed(new Model(pedHash), roadPos + new Vector3(1f, 0f, 1.5f), roadHeading);
                     if (shooter != null && shooter.Exists())
                     {
                         Function.Call(Hash.SET_PED_INTO_VEHICLE, shooter.Handle, v.Handle, 0);
@@ -757,7 +757,7 @@ namespace GrandCoopV.Client
                     center.Y + (float)Math.Sin(angle) * 135f,
                     Math.Max(center.Z + 22f, 90f));
 
-                Vehicle v = Vehicle.Create(new Model(vehHash), spawnPos, (float)NextRng(360));
+                Vehicle v = GameApi.CreateVehicle(new Model(vehHash), spawnPos, (float)NextRng(360));
                 if (v == null || !v.Exists()) return;
 
                 v.IsEngineRunning = true;
@@ -777,7 +777,7 @@ namespace GrandCoopV.Client
                 FactionLoadout loadout = PartnerMissionCatalog.GetFactionLoadout(ResolveEffectiveFaction(_activeSpec));
                 int wep = loadout.WeaponHashes[0];
 
-                Ped pilot = Ped.Create(new Model(pedHash), spawnPos + new Vector3(0, 0, 2f), 0f);
+                Ped pilot = GameApi.CreatePed(new Model(pedHash), spawnPos + new Vector3(0, 0, 2f), 0f);
                 if (pilot != null && pilot.Exists())
                 {
                     Function.Call(Hash.SET_PED_INTO_VEHICLE, pilot.Handle, v.Handle, -1);
@@ -788,7 +788,7 @@ namespace GrandCoopV.Client
 
                 if (v.PassengerCapacity >= 1)
                 {
-                    Ped gunner = Ped.Create(new Model(pedHash), spawnPos + new Vector3(1, 0, 2f), 0f);
+                    Ped gunner = GameApi.CreatePed(new Model(pedHash), spawnPos + new Vector3(1, 0, 2f), 0f);
                     if (gunner != null && gunner.Exists())
                     {
                         Function.Call(Hash.SET_PED_INTO_VEHICLE, gunner.Handle, v.Handle, 0);
