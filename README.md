@@ -19,9 +19,9 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/coop-menu.jpg" width="200" alt="The co-op menu, opened with F7, at Vespucci Beach"><br><sub>Co-op menu</sub></td>
-    <td align="center"><img src="docs/screenshots/character-studio.jpg" width="200" alt="Character Studio, opened with F6, with a teammate driving by"><br><sub>Character Studio</sub></td>
-    <td align="center"><img src="docs/screenshots/online-character.jpg" width="200" alt="A GTA Online character in a suit, with the co-op status bar"><br><sub>Your own character</sub></td>
+    <td align="center"><img src="docs/screenshots/playing-together.jpg" width="200" alt="Franklin and a partner with a custom GTA Online character at Vespucci Beach"><br><sub>Playing together</sub></td>
+    <td align="center"><img src="docs/screenshots/coop-menu.jpg" width="200" alt="The co-op menu with two players connected"><br><sub>Co-op menu</sub></td>
+    <td align="center"><img src="docs/screenshots/partner-car.jpg" width="200" alt="A partner pulling up in their car downtown"><br><sub>Your partner's ride</sub></td>
     <td align="center"><img src="docs/screenshots/prologue-north-yankton.png" width="200" alt="The North Yankton prologue played together"><br><sub>The prologue, together</sub></td>
   </tr>
 </table>
