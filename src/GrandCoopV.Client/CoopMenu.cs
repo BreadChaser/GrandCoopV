@@ -85,7 +85,6 @@ namespace GrandCoopV.Client
         {
             return new NativeMenu("GRAND COOP V", subtitle, description)
             {
-                MouseBehavior = MenuMouseBehavior.Movement,
                 RotateCamera = true,
                 CloseOnInvalidClick = false
             };
@@ -361,7 +360,7 @@ namespace GrandCoopV.Client
         private static void RunMenuAction(Action action)
         {
             try { action(); }
-            catch (Exception ex) { Notification.PostTicker("~r~Grand Coop V Error:~w~ " + ex.Message, false); }
+            catch (Exception ex) { GameApi.Ticker("~r~Grand Coop V Error:~w~ " + ex.Message, false); }
         }
 
         private void OpenOnlineCharacterStudio()
@@ -376,13 +375,13 @@ namespace GrandCoopV.Client
                 }
                 else
                 {
-                    Notification.PostTicker("~y~Grand Coop V:~w~ Press ~g~F6~w~ to open the Online Character & Swag Studio!", false);
+                    GameApi.Ticker("~y~Grand Coop V:~w~ Press ~g~F6~w~ to open the Online Character & Swag Studio!", false);
                 }
             }
             catch (Exception ex)
             {
                 CoopLog.WarnThrottled("CoopMenu.OpenStudio", ex);
-                Notification.PostTicker("~y~Grand Coop V:~w~ Press ~g~F6~w~ to open the Online Character & Swag Studio!", false);
+                GameApi.Ticker("~y~Grand Coop V:~w~ Press ~g~F6~w~ to open the Online Character & Swag Studio!", false);
             }
         }
 
@@ -457,18 +456,18 @@ namespace GrandCoopV.Client
                 case "SUMMON":
                     SafeArgs.TryGetInt(args, 1, out int senderId);
                     TeleportToBuddy(true, senderId);
-                    Notification.PostTicker("~g~Grand Coop V:~w~ Summoned to squad!", false);
+                    GameApi.Ticker("~g~Grand Coop V:~w~ Summoned to squad!", false);
                     return true;
                 case "HEAL":
                     me.Health = me.MaxHealth;
                     me.Armor = 100;
-                    Notification.PostTicker("~g~Grand Coop V:~w~ Health & Armor restored!", false);
+                    GameApi.Ticker("~g~Grand Coop V:~w~ Health & Armor restored!", false);
                     return true;
                 case "CLEAR_WANTED":
                     ClearLocalWantedLevelCompletely();
                     _lastAppliedHostWanted = 0;
                     _wantedClearSuppressUntil = DateTime.UtcNow.AddSeconds(WantedClearSuppressSeconds);
-                    Notification.PostTicker("~g~Grand Coop V:~w~ Wanted level cleared!", false);
+                    GameApi.Ticker("~g~Grand Coop V:~w~ Wanted level cleared!", false);
                     return true;
                 case "SKIP_CUTSCENE":
                     _pendingCutscene = "";
@@ -504,26 +503,26 @@ namespace GrandCoopV.Client
                     return true;
                 case "CMD_REJECTED":
                     if (SafeArgs.TryGetString(args, 2, out string rejectReason, 256) && !string.IsNullOrEmpty(rejectReason))
-                        Notification.PostTicker("~y~Grand Coop V:~w~ " + rejectReason, false);
+                        GameApi.Ticker("~y~Grand Coop V:~w~ " + rejectReason, false);
                     return true;
                 case "PROFILE_SAVE_ERR":
                     if (SafeArgs.TryGetString(args, 1, out string saveErr, 256) && !string.IsNullOrEmpty(saveErr))
-                        Notification.PostTicker("~r~Character Studio:~w~ Save failed (" + saveErr + ")", false);
+                        GameApi.Ticker("~r~Character Studio:~w~ Save failed (" + saveErr + ")", false);
                     return true;
                 case "PROTOCOL_MISMATCH":
                     if (SafeArgs.TryGetInt(args, 1, out int serverProto) && SafeArgs.TryGetInt(args, 2, out int clientProto))
-                        Notification.PostTicker("~r~Grand Coop V:~w~ Version mismatch (client proto " + clientProto + ", server proto " + serverProto + "). Reconnect to update.", false);
+                        GameApi.Ticker("~r~Grand Coop V:~w~ Version mismatch (client proto " + clientProto + ", server proto " + serverProto + "). Reconnect to update.", false);
                     return true;
                 case "HOST_CHANGED":
                     if (SafeArgs.TryGetString(args, 1, out string newHostName, 64))
                     {
                         RefreshMenuState();
-                        Notification.PostTicker("~g~Grand Coop V:~w~ " + (string.IsNullOrEmpty(newHostName) ? "Host" : newHostName) + " is now the Mission Host!", false);
+                        GameApi.Ticker("~g~Grand Coop V:~w~ " + (string.IsNullOrEmpty(newHostName) ? "Host" : newHostName) + " is now the Mission Host!", false);
                     }
                     return true;
                 case "HOST_SWAP_MSG":
                     if (SafeArgs.TryGetString(args, 1, out string swapMsg, 256) && !string.IsNullOrEmpty(swapMsg))
-                        Notification.PostTicker("~y~Grand Coop V:~w~ " + swapMsg, false);
+                        GameApi.Ticker("~y~Grand Coop V:~w~ " + swapMsg, false);
                     return true;
                 default:
                     return false;
@@ -697,31 +696,31 @@ namespace GrandCoopV.Client
                 RegroupTrigger.HostCharacterSwitch, dist, dz, me.IsInVehicle(), inVeh, false, false))
             {
                 BeginSmoothRegroup(destPos, inVeh, vehSyncId, freeSeatIdx, "host_switch");
-                Notification.PostTicker("~g~Grand Coop V:~w~ Host switched across map — regrouping!", false);
+                GameApi.Ticker("~g~Grand Coop V:~w~ Host switched across map — regrouping!", false);
             }
         }
 
         private void ClaimHostRole()
         {
             API.SendCustomEvent(EVT_HOST_SWAP, "CLAIM");
-            Notification.PostTicker("~y~Grand Coop V:~w~ Claiming Mission Host role...", false);
+            GameApi.Ticker("~y~Grand Coop V:~w~ Claiming Mission Host role...", false);
         }
 
         private void PassHostToNextPlayer()
         {
             API.SendCustomEvent(EVT_HOST_SWAP, "PASS");
-            Notification.PostTicker("~y~Grand Coop V:~w~ Passing Mission Host role to next player...", false);
+            GameApi.Ticker("~y~Grand Coop V:~w~ Passing Mission Host role to next player...", false);
         }
 
         private void SummonBuddyToMe()
         {
             if (!_isHost)
             {
-                Notification.PostTicker("~y~Grand Coop V:~w~ Only the Mission Host can summon the squad.", false);
+                GameApi.Ticker("~y~Grand Coop V:~w~ Only the Mission Host can summon the squad.", false);
                 return;
             }
             API.SendCustomEvent(EVT_COOP_CMD, "SUMMON", API.LocalPlayerID);
-            Notification.PostTicker("~g~Grand Coop V:~w~ Summoning connected players to your location...", false);
+            GameApi.Ticker("~g~Grand Coop V:~w~ Summoning connected players to your location...", false);
         }
 
         private void HealBothPlayers()
@@ -735,11 +734,11 @@ namespace GrandCoopV.Client
             if (_isHost)
             {
                 API.SendCustomEvent(EVT_COOP_CMD, "HEAL");
-                Notification.PostTicker("~g~Grand Coop V:~w~ Healed & armored all players!", false);
+                GameApi.Ticker("~g~Grand Coop V:~w~ Healed & armored all players!", false);
             }
             else
             {
-                Notification.PostTicker("~g~Grand Coop V:~w~ Restored your health & armor!", false);
+                GameApi.Ticker("~g~Grand Coop V:~w~ Restored your health & armor!", false);
             }
         }
 
@@ -761,7 +760,7 @@ namespace GrandCoopV.Client
             _lastAppliedHostWanted = 0;
             _wantedClearSuppressUntil = DateTime.UtcNow.AddSeconds(WantedClearSuppressSeconds);
             API.SendCustomEvent(EVT_COOP_CMD, "CLEAR_WANTED");
-            Notification.PostTicker("~g~Grand Coop V:~w~ Cleared police stars for all players!", false);
+            GameApi.Ticker("~g~Grand Coop V:~w~ Cleared police stars for all players!", false);
         }
 
         private void SkipCutsceneBoth()
@@ -777,11 +776,11 @@ namespace GrandCoopV.Client
             {
                 SendHostCutsceneStop();
                 API.SendCustomEvent(EVT_COOP_CMD, "SKIP_CUTSCENE");
-                Notification.PostTicker("~g~Grand Coop V:~w~ Skipped cutscene & unfroze all players!", false);
+                GameApi.Ticker("~g~Grand Coop V:~w~ Skipped cutscene & unfroze all players!", false);
             }
             else
             {
-                Notification.PostTicker("~g~Grand Coop V:~w~ Skipped local cutscene & unfroze!", false);
+                GameApi.Ticker("~g~Grand Coop V:~w~ Skipped local cutscene & unfroze!", false);
             }
         }
 
@@ -792,7 +791,7 @@ namespace GrandCoopV.Client
             me.IsInvincible = false;
             me.Health = 0;
             me.Kill();
-            Notification.PostTicker("~r~Grand Coop V:~w~ Triggered retry! (After 3 fails, press Space to skip buggy stage)", false);
+            GameApi.Ticker("~r~Grand Coop V:~w~ Triggered retry! (After 3 fails, press Space to skip buggy stage)", false);
         }
 
         private void RepairCurrentVehicle()
@@ -802,14 +801,14 @@ namespace GrandCoopV.Client
             Vehicle v = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
             if (v == null || !v.Exists())
             {
-                Notification.PostTicker("~y~Grand Coop V:~w~ Get in a vehicle first.", false);
+                GameApi.Ticker("~y~Grand Coop V:~w~ Get in a vehicle first.", false);
                 return;
             }
             v.Repair();
             v.PlaceOnGround();
             v.LockStatus = VehicleLockStatus.Unlocked;
             Function.Call(Hash.SET_VEHICLE_UNDRIVEABLE, v.Handle, false);
-            Notification.PostTicker("~g~Grand Coop V:~w~ Repaired & unlocked vehicle!", false);
+            GameApi.Ticker("~g~Grand Coop V:~w~ Repaired & unlocked vehicle!", false);
         }
 
         private void WarpToMissionObjective()
@@ -849,7 +848,7 @@ namespace GrandCoopV.Client
 
             if (!found)
             {
-                Notification.PostTicker("~y~Grand Coop V:~w~ No active mission objective or waypoint found.", false);
+                GameApi.Ticker("~y~Grand Coop V:~w~ No active mission objective or waypoint found.", false);
                 return;
             }
 
@@ -872,7 +871,7 @@ namespace GrandCoopV.Client
             {
                 me.Position = target;
             }
-            Notification.PostTicker("~g~Grand Coop V:~w~ Warped to mission objective!", false);
+            GameApi.Ticker("~g~Grand Coop V:~w~ Warped to mission objective!", false);
         }
 
         private void PullNearestMissionVehicle()
@@ -898,7 +897,7 @@ namespace GrandCoopV.Client
 
             if (best == null)
             {
-                Notification.PostTicker("~y~Grand Coop V:~w~ No mission vehicle found nearby.", false);
+                GameApi.Ticker("~y~Grand Coop V:~w~ No mission vehicle found nearby.", false);
                 return;
             }
 
@@ -909,7 +908,7 @@ namespace GrandCoopV.Client
             best.LockStatus = VehicleLockStatus.Unlocked;
             best.Repair();
             Function.Call(Hash.SET_VEHICLE_UNDRIVEABLE, best.Handle, false);
-            Notification.PostTicker("~g~Grand Coop V:~w~ Pulled mission vehicle in front of you & unlocked it!", false);
+            GameApi.Ticker("~g~Grand Coop V:~w~ Pulled mission vehicle in front of you & unlocked it!", false);
         }
 
         private void ClearStuckMissionEnemies()
@@ -931,7 +930,8 @@ namespace GrandCoopV.Client
 
                 int rel = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_PEDS, p.Handle, me.Handle);
                 int relG = Function.Call<int>(Hash.GET_RELATIONSHIP_BETWEEN_GROUPS, pg, myGroup);
-                bool isCop = (p.PedType == PedType.Cop || p.PedType == PedType.Swat || p.PedType == PedType.Army);
+                int pedType = GameApi.PedType(p);
+                bool isCop = pedType == GameApi.PedTypeCop || pedType == GameApi.PedTypeSwat || pedType == GameApi.PedTypeArmy;
 
                 if (!isCop && (rel == 5 || relG == 5 || p.IsInCombatAgainst(me)))
                 {
@@ -942,14 +942,14 @@ namespace GrandCoopV.Client
                 }
             }
 
-            Notification.PostTicker("~g~Grand Coop V:~w~ Cleared " + killed + " stuck hostile enemies!", false);
+            GameApi.Ticker("~g~Grand Coop V:~w~ Cleared " + killed + " stuck hostile enemies!", false);
         }
 
         private void ForceResyncNow()
         {
             BoostHostEntityFullSync();
             SendPeriodicTelemetry();
-            Notification.PostTicker("~g~Grand Coop V:~w~ Forced full re-sync of nearby cars & NPCs!", false);
+            GameApi.Ticker("~g~Grand Coop V:~w~ Forced full re-sync of nearby cars & NPCs!", false);
         }
 
         private void SetCleanWorld(bool enabled, bool broadcast)
@@ -963,7 +963,7 @@ namespace GrandCoopV.Client
             }
             RefreshMenuState();
             if (broadcast && _isHost) API.SendCustomEvent(EVT_COOP_CMD, "CLEAN_WORLD", _cleanWorldEnabled);
-            Notification.PostTicker("~y~Grand Coop V:~w~ Buddy Clean World = " + (_cleanWorldEnabled ? "~g~ON" : "~r~OFF"), false);
+            GameApi.Ticker("~y~Grand Coop V:~w~ Buddy Clean World = " + (_cleanWorldEnabled ? "~g~ON" : "~r~OFF"), false);
         }
 
         private void SetMediaSync(bool enabled, bool broadcast)
@@ -977,7 +977,7 @@ namespace GrandCoopV.Client
             }
             RefreshMenuState();
             if (broadcast && _isHost) API.SendCustomEvent(EVT_COOP_CMD, "MEDIA_SYNC", _mediaSyncEnabled);
-            Notification.PostTicker("~y~Grand Coop V:~w~ Dialogue & Cutscene Sync = " + (_mediaSyncEnabled ? "~g~ON" : "~r~OFF"), false);
+            GameApi.Ticker("~y~Grand Coop V:~w~ Dialogue & Cutscene Sync = " + (_mediaSyncEnabled ? "~g~ON" : "~r~OFF"), false);
         }
     }
 }

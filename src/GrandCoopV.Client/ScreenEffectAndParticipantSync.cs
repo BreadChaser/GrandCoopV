@@ -204,7 +204,7 @@ namespace GrandCoopV.Client
                 if (!_partnerScubaActive)
                 {
                     _partnerScubaActive = true;
-                    Notification.PostTicker("~b~Co-op Gear:~w~ Scuba gear equipped for underwater mission!", false, false);
+                    GameApi.Ticker("~b~Co-op Gear:~w~ Scuba gear equipped for underwater mission!", false, false);
                 }
             }
             else if (_partnerScubaActive)

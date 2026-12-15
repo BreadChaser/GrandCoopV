@@ -269,7 +269,7 @@ namespace GrandCoopV.Client
 
         // Bulletproof live remote-player Ped resolver:
         // RageCoop's pl.Character.MainPed can go NULL or point to a recycled random NPC handle after respawns/cutscenes/model swaps!
-        // Uses optional Player.PedID when present, otherwise scans live SyncedPed entries (IsPlayer / OwnerID) verified against pl.Position.
+        // Uses Player.PedID (forks) or Player.ID (upstream, equals the ped ID), otherwise scans live SyncedPed entries (IsPlayer / OwnerID) verified against pl.Position.
         private Ped GetRemotePlayerPed(int playerId)
         {
             try
@@ -285,7 +285,7 @@ namespace GrandCoopV.Client
                     Dictionary<int, SyncedPed> dp = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
                     if (dp != null && dp.Count > 0)
                     {
-                        // 1. Direct lookup via Player.PedID (exact live SyncedPed!)
+                        // 1. Direct lookup via Player.PedID / Player.ID (exact live SyncedPed!)
                         if (pl != null && _plPedIdProp != null)
                         {
                             try
@@ -453,7 +453,7 @@ namespace GrandCoopV.Client
             RestoreHiddenCutsceneEntities();
             if (me != null && me.Exists()) me.IsVisible = true;
 
-            Notification.PostTicker("~g~Story Co-op:~w~ Unfroze controls, vehicle, death-FX & camera!", false);
+            GameApi.Ticker("~g~Story Co-op:~w~ Unfroze controls, vehicle, death-FX & camera!", false);
         }
 
         private void TeleportToBuddy(bool autoSeatPassenger, int preferredPlayerId = 0)
@@ -518,7 +518,7 @@ namespace GrandCoopV.Client
 
             if (!found)
             {
-                Notification.PostTicker("~y~Story Co-op:~w~ No connected teammate found.", false);
+                GameApi.Ticker("~y~Story Co-op:~w~ No connected teammate found.", false);
                 return;
             }
 
@@ -529,7 +529,7 @@ namespace GrandCoopV.Client
                 {
                     buddyVeh.LockStatus = VehicleLockStatus.Unlocked;
                     me.SetIntoVehicle(buddyVeh, freeSeat);
-                    Notification.PostTicker("~g~Story Co-op:~w~ Warped into " + targetName + "'s vehicle!", false);
+                    GameApi.Ticker("~g~Story Co-op:~w~ Warped into " + targetName + "'s vehicle!", false);
                     return;
                 }
             }
@@ -598,7 +598,7 @@ namespace GrandCoopV.Client
             {
                 me.Position = dest;
             }
-            Notification.PostTicker("~g~Story Co-op:~w~ Teleported to " + targetName + "!", false);
+            GameApi.Ticker("~g~Story Co-op:~w~ Teleported to " + targetName + "!", false);
         }
     }
 }

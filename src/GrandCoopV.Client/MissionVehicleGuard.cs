@@ -355,7 +355,8 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, pGrp, buddyGroupHash);
                 Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, p.Handle, false, false);
                 Function.Call(Hash.SET_PED_CONFIG_FLAG, p.Handle, 128, false);
-                bool targetingBuddy = (p.IsInCombat && p.CombatTarget != null && p.CombatTarget.Exists() && remotePlayerHandles.Contains(p.CombatTarget.Handle));
+                int combatTarget = GameApi.CombatTargetHandle(p);
+                bool targetingBuddy = combatTarget != 0 && remotePlayerHandles.Contains(combatTarget);
                 if (!targetingBuddy)
                 {
                     foreach (int rh in remotePlayerHandles)

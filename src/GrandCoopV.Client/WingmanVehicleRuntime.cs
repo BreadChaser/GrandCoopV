@@ -130,7 +130,7 @@ namespace GrandCoopV.Client
         private void Spawn(Request req, Vehicle source, WingmanPlacement placement, long now, (Vehicle Host, Vehicle Rival) racers)
         {
             if (_rides.Count >= 8 || World.GetAllVehicles().Length >= PlayTogetherEnemyScalerPolicy.MaxSafeVehiclePoolUsed) return;
-            Vehicle ride = Vehicle.Create(new Model(req.Model), Native(placement.Position), placement.Heading);
+            Vehicle ride = GameApi.CreateVehicle(new Model(req.Model), Native(placement.Position), placement.Heading);
             if (!Exists(ride)) return;
             var owned = new Ride { Vehicle = ride, Source = source, Automatic = req.Automatic, Peer = req.Peer,
                 Created = now, Placement = placement, MissionNeighbors = MissionNeighbors(ride, Game.IsMissionActive), ShieldUntil = now + WingmanVelocityMatchPolicy.NoCollisionMs };

@@ -1,6 +1,6 @@
 # Repository Guide (Grand Coop V)
 
-Quick operational reference for building, testing, and contributing to Grand Coop V. See [docs/architecture.md](docs/architecture.md) for the full module and layer map.
+Quick operational reference for building, testing, and contributing to Grand Coop V. See [docs/architecture.md](docs/architecture.md) for the full module and layer map. Player docs: [install](docs/install.md), [hosting](docs/hosting.md), [troubleshooting](docs/troubleshooting.md); README screenshots live in `docs/screenshots/`.
 
 ## Commands
 
@@ -34,6 +34,12 @@ Quick operational reference for building, testing, and contributing to Grand Coo
     -p:LemonUiDll="$PWD/.ci-refs/lemon/LemonUI.SHVDN3.dll" \
     -p:DefineConstants=GRANDCOOP_DEVTOOLS
   ```
+
+## Supported RAGECOOP-V / ScriptHookVDotNet builds
+
+- Client and server must work on RAGECOOP-V **1.5.4.7** (most used), the official **1.5.12.x nightly**, the Draythianna **Legacy** fork (our live-test client) and **RageCoop+**, with ScriptHookVDotNet **3.6.0** and the **3.7 nightlies**.
+- `scripts/fetch-ci-refs.sh` pins each of them under `.ci-refs/compat/`. `build.sh` then runs `scripts/compat-check.sh`, which uses `tools/ragecoop-compat` to fail the build when a DLL binds to a type or member one of them lacks (LemonUI is read from inside each RAGECOOP client).
+- Game calls that differ between SHVDN 3.6 and 3.7 go through `Platform/GameApi.cs` (feed ticker, entity creation, combat target, ped type, ground height, game build).
 
 ## Audio and appearance code map
 

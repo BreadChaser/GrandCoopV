@@ -277,7 +277,7 @@ namespace GrandCoopV.Client
                 (now - _lastPassengerWarnAt).TotalMilliseconds >= MissionTriggerGuardPolicy.PassengerWarningCooldownMs)
             {
                 _lastPassengerWarnAt = now;
-                Notification.PostTicker("~y~Mission Start nearby:~w~ Step out or drive in yourself so the trigger isn't disrupted.", false, false);
+                GameApi.Ticker("~y~Mission Start nearby:~w~ Step out or drive in yourself so the trigger isn't disrupted.", false, false);
             }
         }
     }

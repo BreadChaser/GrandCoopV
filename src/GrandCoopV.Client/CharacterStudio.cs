@@ -197,7 +197,7 @@ namespace GrandCoopV.Client
                 if (!_running) return;
                 if (_isHostRole)
                 {
-                    Notification.PostTicker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
+                    GameApi.Ticker("~y~Character Studio:~w~ Mission Host must play as Michael, Franklin, or Trevor so story missions work. Custom Online characters are for Co-op Partners.", false);
                     return;
                 }
                 EnsureStudioMenusInitialized();
@@ -245,11 +245,11 @@ namespace GrandCoopV.Client
             {
                 if (_profile.Enabled)
                 {
-                    Notification.PostTicker("~g~Character Studio:~w~ Saved & synced custom Online look!", false);
+                    GameApi.Ticker("~g~Character Studio:~w~ Saved & synced custom Online look!", false);
                 }
                 else
                 {
-                    Notification.PostTicker("~y~Character Studio:~w~ Saved preference (Story Protagonist).", false);
+                    GameApi.Ticker("~y~Character Studio:~w~ Saved preference (Story Protagonist).", false);
                 }
             }
         }
@@ -284,7 +284,7 @@ namespace GrandCoopV.Client
                 {
                     _pendingLocalApply = true;
                     _pendingSyncAfterApply = false;
-                    Notification.PostTicker("~y~Grand Coop V:~w~ Mission Host uses Story Protagonist (Michael/Franklin/Trevor) so story missions trigger. Your Online character stays saved for Partner mode.", false);
+                    GameApi.Ticker("~y~Grand Coop V:~w~ Mission Host uses Story Protagonist (Michael/Franklin/Trevor) so story missions trigger. Your Online character stays saved for Partner mode.", false);
                 }
             }
             else
@@ -301,7 +301,7 @@ namespace GrandCoopV.Client
                         _pendingSyncAfterApply = true;
                         if (hadRole && wasHost)
                         {
-                            Notification.PostTicker("~g~Character Studio:~w~ Restored your saved GTA Online character! (~y~F6~w~ to edit)", false);
+                            GameApi.Ticker("~g~Character Studio:~w~ Restored your saved GTA Online character! (~y~F6~w~ to edit)", false);
                         }
                     }
                 }
@@ -331,7 +331,7 @@ namespace GrandCoopV.Client
                         RememberCurrentStoryPed();
                         _pendingLocalApply = true;
                         _pendingSyncAfterApply = true;
-                        Notification.PostTicker("~g~Character Studio:~w~ Custom Online character active! Press ~y~F6~w~ to customize.", false);
+                        GameApi.Ticker("~g~Character Studio:~w~ Custom Online character active! Press ~y~F6~w~ to customize.", false);
                     }
                     return;
                 }
@@ -347,7 +347,7 @@ namespace GrandCoopV.Client
                     RememberCurrentStoryPed();
                     _pendingLocalApply = true;
                     _pendingSyncAfterApply = true;
-                    Notification.PostTicker("~g~Character Studio:~w~ Loaded your saved GTA Online character! (~y~F6~w~ to edit)", false);
+                    GameApi.Ticker("~g~Character Studio:~w~ Loaded your saved GTA Online character! (~y~F6~w~ to edit)", false);
                 }
             });
         }
@@ -615,7 +615,7 @@ namespace GrandCoopV.Client
                     Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, targetHash);
                     _streamingModelHash = 0;
                     _pendingLocalApply = false;
-                    Notification.PostTicker("~r~Character Studio:~w~ Model failed to stream in time.", false);
+                    GameApi.Ticker("~r~Character Studio:~w~ Model failed to stream in time.", false);
                 }
                 return;
             }
@@ -792,7 +792,7 @@ namespace GrandCoopV.Client
             MarkModifiedAndApply(true);
             SyncStudioUiFromProfile();
             string label = SavedOutfitSlotStore.GetProtagonistLabelForSlot(targetSlot) ?? ("Slot " + targetSlot);
-            Notification.PostTicker("~g~Outfit Auto-Switch:~w~ Equipped Slot " + targetSlot + " (" + label + ").", false);
+            GameApi.Ticker("~g~Outfit Auto-Switch:~w~ Equipped Slot " + targetSlot + " (" + label + ").", false);
         }
 
         private void ApplyRemoteProfileIfNeeded(int playerId, CharProfile prof, int profileHash)
@@ -895,8 +895,9 @@ namespace GrandCoopV.Client
             ApplyClothingAndPropsOnly(ped.Handle, p);
         }
 
-        // GET_PED_HEAD_BLEND_DATA writes nine fields in eight-byte native slots.
-        [StructLayout(LayoutKind.Explicit, Size = 72)]
+        // GET_PED_HEAD_BLEND_DATA writes ten fields in eight-byte native slots (0x50 bytes).
+        // The tenth (IsParent) must be in the buffer: a 72-byte buffer lets the game write past it.
+        [StructLayout(LayoutKind.Explicit, Size = HeadBlendDataSize)]
         private struct HeadBlendData
         {
             [FieldOffset(0)] public int ShapeFirst;
@@ -908,7 +909,10 @@ namespace GrandCoopV.Client
             [FieldOffset(48)] public float ShapeMix;
             [FieldOffset(56)] public float SkinMix;
             [FieldOffset(64)] public float ThirdMix;
+            [FieldOffset(72)] public int IsParent;
         }
+
+        private const int HeadBlendDataSize = 80;
 
         private static bool HeadBlendMatches(int handle, CharProfile profile)
         {

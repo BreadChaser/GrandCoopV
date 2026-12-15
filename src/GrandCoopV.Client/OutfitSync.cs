@@ -840,12 +840,12 @@ namespace GrandCoopV.Client
             {
                 _lastLocalOutfitSig = "";
                 CheckAndSendLocalOutfit();
-                Notification.PostTicker("~g~Co-op:~w~ Broadcasted your current outfit to buddy!", false);
+                GameApi.Ticker("~g~Co-op:~w~ Broadcasted your current outfit to buddy!", false);
                 return;
             }
             if (!_hasHostOutfit || _hostModelHash == 0)
             {
-                Notification.PostTicker("~y~Co-op:~w~ Waiting for Host outfit data...", false);
+                GameApi.Ticker("~y~Co-op:~w~ Waiting for Host outfit data...", false);
                 return;
             }
 
@@ -866,14 +866,14 @@ namespace GrandCoopV.Client
             {
                 ApplyComponentsToPed(me, _hostDraw, _hostTex, _hostPal);
                 ApplyPropsToPed(me, _hostPropIdx, _hostPropTex);
-                Notification.PostTicker("~g~Co-op:~w~ Matched Host's character & outfit!", false);
+                GameApi.Ticker("~g~Co-op:~w~ Matched Host's character & outfit!", false);
             }
         }
 
         private void ToggleOutfitSync()
         {
             _syncHostOutfitToBuddy = !_syncHostOutfitToBuddy;
-            Notification.PostTicker("~y~Co-op:~w~ Auto-Match Host Outfit = " + (_syncHostOutfitToBuddy ? "~g~ON" : "~r~OFF"), false);
+            GameApi.Ticker("~y~Co-op:~w~ Auto-Match Host Outfit = " + (_syncHostOutfitToBuddy ? "~g~ON" : "~r~OFF"), false);
         }
     }
 }

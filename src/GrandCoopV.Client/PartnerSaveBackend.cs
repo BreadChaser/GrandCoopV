@@ -115,7 +115,7 @@ namespace GrandCoopV.Client
                 if (!me.Weapons.HasWeapon(wh))
                 {
                     me.Weapons.Give(wh, Math.Max(250, ammo), false, true);
-                    Notification.PostTicker("~g~Co-op Weapon Unlocked:~w~ " + wh.ToString(), false);
+                    GameApi.Ticker("~g~Co-op Weapon Unlocked:~w~ " + wh.ToString(), false);
                 }
                 else
                 {

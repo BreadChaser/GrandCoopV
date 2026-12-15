@@ -14,7 +14,7 @@ GrandCoopV.Core     (netstandard2.0)   <-- Pure domain logic & ServerSessionRout
   ┌─────┴──────────────────────────┐
   │                                │
 GrandCoopV.Server (net6.0)   GrandCoopV.Client (net48)
-  │   Thin RAGECOOP adapter        ├── Platform/ (RageCoopBridge, PlayerModelService, CoopSessionBus, CoopLog)
+  │   Thin RAGECOOP adapter        ├── Platform/ (RageCoopBridge, GameApi, PlayerModelService, CoopSessionBus, CoopLog)
   │                                └── Gameplay & UI modules
   ▲
 GrandCoopV.Tests (net6.0)          Unit, contract, and 4-client server integration harness
@@ -77,6 +77,7 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Server/StoryCoopSync.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `ServerSessionRouter` plus config & optional dev hot-reload/snapshots |
 | `src/GrandCoopV.Server/CharacterProfileServer.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `CharacterProfileRouter` |
 | `src/GrandCoopV.Client/Platform/RageCoopBridge.cs` | Sole holder of `BindingFlags.NonPublic` RAGECOOP interop with 15-member startup self-check |
+| `src/GrandCoopV.Client/Platform/GameApi.cs` | Game calls that work on both ScriptHookVDotNet 3.6.0 and the 3.7 nightlies |
 | `src/GrandCoopV.Client/Platform/PlayerModelService.cs` | Sole `SET_PLAYER_MODEL` call site and cached weapon/component inventory snapshotter |
 | `src/GrandCoopV.Client/Platform/CoopSessionBus.cs` | Typed in-process session bus (zero `AppDomain` shared-store keys) |
 | `src/GrandCoopV.Client/Platform/CoopLog.cs` | Throttled warning logger using semantic `Class.Method` tags (zero empty catches) |
@@ -129,3 +130,27 @@ The `synthetic` fixture argument runs an unranked road course for local playback
 - Full local & CI build + package: `./build.sh` compiles Server (`GrandCoopV.dll`, .NET 6), Release Client (.NET Framework 4.8), verifies absence of DevTools hot-reload, snapshot and Play Together capture symbols, and validates the exact 4-DLL zip manifest (using local `dotnet` when present or Docker SDK 6.0 otherwise).
 - Headless server smoke & migration test: `bash scripts/smoke-server.sh <RageCoop.Server>` unpacks the built release zip, seeds a synthetic legacy `StoryCoopSync` config and profile, boots `RageCoop.Server`, and verifies `Loaded 2 script(s) in GrandCoopV.dll` plus migration into `Resources/Server/data/GrandCoopV/`.
 - CI (`.github/workflows/ci.yml`): caches pinned references keyed by `hashFiles('scripts/fetch-ci-refs.sh')`, runs `./build.sh`, runs `scripts/smoke-server.sh`, builds DevTools Client, and uploads the packaged release zip artifact.
+
+## Building from source
+
+Server and test builds target `.NET 6.0` (Docker or local `dotnet` SDK) against
+`RageCoop.Server.dll` and `RageCoop.Core.dll`. Client builds target
+`.NET Framework 4.8` against `ScriptHookVDotNet3.dll`, `RageCoop.Client.dll`,
+`RageCoop.Core.dll`, and `LemonUI.SHVDN3.dll`.
+
+```bash
+git clone https://github.com/BreadChaser/GrandCoopV.git
+cd GrandCoopV
+
+GTAV_DIR="/path/to/Grand Theft Auto V" \
+SERVER_REFS_DIR="/path/to/ragecoop-server-dlls" \
+LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
+./build.sh
+```
+
+The packaged resource lands in `dist/GrandCoopV-v1_0_1.zip` (versioned from
+`Version.props`). On Windows, you can also open
+`src/GrandCoopV.Server/GrandCoopV.Server.csproj`,
+`src/GrandCoopV.Client/GrandCoopV.Client.csproj`, and
+`tests/GrandCoopV.Tests/GrandCoopV.Tests.csproj` directly with `dotnet build`
+or Visual Studio.

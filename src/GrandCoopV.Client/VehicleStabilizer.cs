@@ -592,11 +592,11 @@ namespace GrandCoopV.Client
                 }
 
                 // Counteract RAGECOOP's DisplayVehicle() adding degrees*0.2 directly to radians/sec RotationVelocity.
-                Vector3 curAng = v.LocalRotationVelocity;
+                Vector3 curAng = v.WorldRotationVelocity;
                 float maxAng = isAir ? 6.0f : 3.2f;
                 if (curAng.Length() > maxAng)
                 {
-                    v.LocalRotationVelocity = ClampRotVelocity(curAng, isAir ? 3.0f : 1.8f);
+                    v.WorldRotationVelocity = ClampRotVelocity(curAng, isAir ? 3.0f : 1.8f);
                     if (!isAir && !decision.SnapPositionToSync)
                     {
                         v.Quaternion = Quaternion.Slerp(v.Quaternion, syncQuat, 0.35f);

@@ -127,7 +127,7 @@ namespace GrandCoopV.Client
             {
                 PartnerMissionBannerUi.PlayChime();
                 string label = FormatPayReason(reasonTag);
-                Notification.PostTicker("~g~Co-op Bonus (+$" + amount + "):~w~ " + label, false);
+                GameApi.Ticker("~g~Co-op Bonus (+$" + amount + "):~w~ " + label, false);
                 return true;
             }
 
@@ -273,7 +273,7 @@ namespace GrandCoopV.Client
                 {
                     Game.Player.Money += amount;
                 }
-                Notification.PostTicker("~g~Co-op Director:~w~ " + reasonLabel + " (~g~+$" + amount + "~w~)", false);
+                GameApi.Ticker("~g~Co-op Director:~w~ " + reasonLabel + " (~g~+$" + amount + "~w~)", false);
                 sendRelayPacket?.Invoke(PartnerMissionCatalog.EncodePayBonusPacket(amount, reasonTag));
             }
             catch (Exception ex) { CoopLog.WarnThrottled("PartnerMiniObjectives.AwardBonusCash", ex); }

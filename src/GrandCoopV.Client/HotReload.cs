@@ -150,7 +150,7 @@ namespace GrandCoopV.Client
                 if (newScripts.Count == 0)
                 {
                     _hotReloadInProgress = false;
-                    Notification.PostTicker("~r~Grand Coop V:~w~ Hot-reload rejected (no ClientScript found in " + dllName + ").", false);
+                    GameApi.Ticker("~r~Grand Coop V:~w~ Hot-reload rejected (no ClientScript found in " + dllName + ").", false);
                     return;
                 }
 
@@ -209,7 +209,7 @@ namespace GrandCoopV.Client
                 {
                     API.Logger?.Error("[GrandCoopV] Live hot-reload failed after stopping previous client (reconnect to recover): " + ex.Message);
                 }
-                Notification.PostTicker("~r~Grand Coop V:~w~ Hot-reload failed: " + ex.Message, false);
+                GameApi.Ticker("~r~Grand Coop V:~w~ Hot-reload failed: " + ex.Message, false);
             }
         }
 
@@ -238,7 +238,7 @@ namespace GrandCoopV.Client
             if (string.IsNullOrWhiteSpace(text)) return;
             if (text.Length <= 95)
             {
-                Notification.PostTicker(text, false);
+                GameApi.Ticker(text, false);
                 return;
             }
             GTA.Native.Function.Call(GTA.Native.Hash.BEGIN_TEXT_COMMAND_THEFEED_POST, "CELL_EMAIL_BCON");

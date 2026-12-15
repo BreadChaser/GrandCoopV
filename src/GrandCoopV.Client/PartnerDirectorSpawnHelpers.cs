@@ -237,7 +237,7 @@ namespace GrandCoopV.Client
                         {
                             Function.Call(Hash.APPLY_DAMAGE_TO_PED, g.Handle, 500, true);
                             if (!g.IsDead) g.Health = 0;
-                            Notification.PostTicker("~g~Co-op Rescue:~w~ Your partner took out the hostage-taker!", false);
+                            GameApi.Ticker("~g~Co-op Rescue:~w~ Your partner took out the hostage-taker!", false);
                             guardLastHp.Remove(g.Handle);
                             return;
                         }

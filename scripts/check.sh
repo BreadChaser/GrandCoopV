@@ -39,6 +39,12 @@ if grep -rnE "AppDomain\.CurrentDomain\.(Get|Set)Data" src/; then
   echo "FAIL: AppDomain shared-store keys found in src/ (use CoopSessionBus)"
   exit 1
 fi
+# GET_PED_HEAD_BLEND_DATA writes ten 8-byte slots; a smaller buffer corrupts the heap (issue #128).
+if ! grep -q "HeadBlendDataSize = 80;" src/GrandCoopV.Client/CharacterStudio.cs ||
+   ! grep -q "FieldOffset(72)\] public int IsParent;" src/GrandCoopV.Client/CharacterStudio.cs; then
+  echo "FAIL: HeadBlendData must be 80 bytes with IsParent at offset 72 (GET_PED_HEAD_BLEND_DATA buffer)"
+  exit 1
+fi
 SET_MODEL_CALLS="$(grep -rn "Hash\.SET_PLAYER_MODEL" src/ | wc -l)"
 if [ "$SET_MODEL_CALLS" -ne 1 ]; then
   echo "FAIL: expected exactly 1 Hash.SET_PLAYER_MODEL call site (found $SET_MODEL_CALLS)"

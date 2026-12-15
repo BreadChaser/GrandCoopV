@@ -12,7 +12,8 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $ShvdnApiUrl     = "https://api.github.com/repos/scripthookvdotnet/scripthookvdotnet-nightly/releases/latest"
-$RageCoopApiUrl  = "https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/tags/nightly"
+# Tested client: official 1.5.12.x plus fixes for current game and ScriptHookVDotNet builds.
+$RageCoopApiUrl  = "https://api.github.com/repos/Draythianna/RAGECOOP-V/releases/tags/Legacy"
 $ScriptHookVUrl  = "http://www.dev-c.com/gtav/scripthookv/"
 $UserAgent       = "GrandCoopV-Setup"
 
@@ -259,7 +260,7 @@ try {
     # ------------------------------------------------------------------
     Write-Step "Downloading latest RAGECOOP-V Client..."
     $rcRelease = Invoke-GitHubReleaseApi $RageCoopApiUrl
-    $rcAsset = $rcRelease.assets | Where-Object { $_.name -like "*Client*.zip" } | Select-Object -First 1
+    $rcAsset = $rcRelease.assets | Where-Object { $_.name -like "Legacy_RageCOOP-V-dev-nightly-*.zip" } | Select-Object -First 1
     if (-not $rcAsset) {
         throw "Could not find a Client .zip asset in the latest RAGECOOP-V release."
     }
@@ -273,11 +274,14 @@ try {
     $rcDest = Join-Path $targetDir "scripts\RageCoop"
     New-Item -ItemType Directory -Path $rcDest -Force | Out-Null
 
-    # Handle archives that wrap contents in RageCoop/ or scripts/RageCoop/
+    # Handle archives that wrap contents in Client/Scripts/RageCoop/, scripts/RageCoop/ or RageCoop/
     $rcSource = $rcExtract
+    $bundledRc = Join-Path $rcExtract "Client\Scripts\RageCoop"
     $nestedScriptsRc = Join-Path $rcExtract "scripts\RageCoop"
     $nestedRc = Join-Path $rcExtract "RageCoop"
-    if (Test-Path -LiteralPath $nestedScriptsRc) {
+    if (Test-Path -LiteralPath $bundledRc) {
+        $rcSource = $bundledRc
+    } elseif (Test-Path -LiteralPath $nestedScriptsRc) {
         $rcSource = $nestedScriptsRc
     } elseif (Test-Path -LiteralPath $nestedRc) {
         $rcSource = $nestedRc

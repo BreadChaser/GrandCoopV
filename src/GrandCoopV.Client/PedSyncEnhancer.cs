@@ -762,7 +762,7 @@ namespace GrandCoopV.Client
                 if (!_shownSnapOptInHint)
                 {
                     _shownSnapOptInHint = true;
-                    Notification.PostTicker("~y~Sync Snapshot:~w~ Squad requested F9 comparison. Enable ~b~Allow Debug Sync Snapshots~w~ in F7 -> Settings to opt in.", false);
+                    GameApi.Ticker("~y~Sync Snapshot:~w~ Squad requested F9 comparison. Enable ~b~Allow Debug Sync Snapshots~w~ in F7 -> Settings to opt in.", false);
                 }
                 return;
             }
@@ -888,7 +888,7 @@ namespace GrandCoopV.Client
             string stateText = "user_message=" + message + "\n" + (string.IsNullOrEmpty(preCapturedState) ? BuildSyncStateSnapshotDump(tag) : preCapturedState);
             _lastSnapshotAt = DateTime.UtcNow;
             BugReportController.UploadPreCapturedWindow(preCaptured, tag, stateText, EVT_SNAPSHOT_CHUNK, () => _running);
-            Notification.PostTicker("~g~Bug Report Sent:~w~ " + message + " (+ F10 screenshot)", false);
+            GameApi.Ticker("~g~Bug Report Sent:~w~ " + message + " (+ F10 screenshot)", false);
         }
 
         private void CaptureAndUploadGtaWindowSnapshot(string tag, string userMessage = null)
@@ -900,7 +900,7 @@ namespace GrandCoopV.Client
             string stateText = (string.IsNullOrWhiteSpace(userMessage) ? "" : ("user_message=" + userMessage + "\n")) + BuildSyncStateSnapshotDump(tag);
             if (string.IsNullOrWhiteSpace(userMessage))
             {
-                Notification.PostTicker("~b~Sync Snapshot:~w~ Capturing GTA V frame & sync state...", false);
+                GameApi.Ticker("~b~Sync Snapshot:~w~ Capturing GTA V frame & sync state...", false);
             }
             BugReportController.CaptureAndUploadWindow(tag, stateText, EVT_SNAPSHOT_CHUNK, () => _running);
         }

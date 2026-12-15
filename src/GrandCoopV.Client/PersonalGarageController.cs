@@ -405,7 +405,7 @@ namespace GrandCoopV.Client
                     CoopSessionBus.RegisterPersonalVehicleHandle?.Invoke(v.Handle);
                     SaveStateToServer();
                     HideAllMenus();
-                    Notification.PostTicker("~g~Personal Garage:~w~ Saved ~y~" + saved.DisplayName + "~w~ in Slot " + (capturedSlot + 1) + "!", false);
+                    GameApi.Ticker("~g~Personal Garage:~w~ Saved ~y~" + saved.DisplayName + "~w~ in Slot " + (capturedSlot + 1) + "!", false);
                 };
                 _saveSlotMenu.Add(item);
             }
@@ -430,7 +430,7 @@ namespace GrandCoopV.Client
                     {
                         SaveStateToServer();
                         RebuildDeleteCarMenu();
-                        Notification.PostTicker("~y~Personal Garage:~w~ Removed " + car.DisplayName + ".", false);
+                        GameApi.Ticker("~y~Personal Garage:~w~ Removed " + car.DisplayName + ".", false);
                     }
                 };
                 _deleteCarMenu.Add(item);
@@ -458,7 +458,7 @@ namespace GrandCoopV.Client
                         RefreshHomeBlip();
                         Function.Call(Hash.SET_NEW_WAYPOINT, prop.DoorX, prop.DoorY);
                         RebuildPropertiesMenu();
-                        Notification.PostTicker("~g~Property:~w~ Active home set to ~y~" + prop.Name + "~w~ (GPS marked)!", false);
+                        GameApi.Ticker("~g~Property:~w~ Active home set to ~y~" + prop.Name + "~w~ (GPS marked)!", false);
                     }
                     else
                     {
@@ -470,7 +470,7 @@ namespace GrandCoopV.Client
                             RefreshHomeBlip();
                             Function.Call(Hash.SET_NEW_WAYPOINT, prop.DoorX, prop.DoorY);
                             RebuildPropertiesMenu();
-                            Notification.PostTicker("~g~Dynasty 8:~w~ Purchased ~y~" + prop.Name + "~w~ (" + prop.GarageCapacity + "-Car Garage)!", false);
+                            GameApi.Ticker("~g~Dynasty 8:~w~ Purchased ~y~" + prop.Name + "~w~ (" + prop.GarageCapacity + "-Car Garage)!", false);
                         });
                     }
                 };
@@ -513,7 +513,7 @@ namespace GrandCoopV.Client
                     SaveStateToServer();
                     RefreshHomeBlip();
                     HideAllMenus();
-                    Notification.PostTicker("~g~Dynasty 8:~w~ Purchased ~y~" + prop.Name + "~w~! Press E again to enter.", false);
+                    GameApi.Ticker("~g~Dynasty 8:~w~ Purchased ~y~" + prop.Name + "~w~! Press E again to enter.", false);
                 });
                 _doorMenu.Add(buy);
             }
@@ -533,7 +533,7 @@ namespace GrandCoopV.Client
                 Ped me = Game.Player.Character;
                 if (me != null && me.Exists()) { me.Health = me.MaxHealth; me.ClearBloodDamage(); }
                 HideAllMenus();
-                Notification.PostTicker("~g~Apartment:~w~ Rested up — health 100% restored!", false);
+                GameApi.Ticker("~g~Apartment:~w~ Rested up — health 100% restored!", false);
             };
             _apartmentMenu.Add(rest);
 
@@ -610,7 +610,7 @@ namespace GrandCoopV.Client
                 EnsureMenusInitialized();
                 RebuildSaveSlotMenu();
                 _saveSlotMenu.Visible = true;
-                Notification.PostTicker("~y~Personal Garage:~w~ Garage full — pick a slot to replace.", false);
+                GameApi.Ticker("~y~Personal Garage:~w~ Garage full — pick a slot to replace.", false);
                 return;
             }
 
@@ -629,7 +629,7 @@ namespace GrandCoopV.Client
             }
             if (v.Exists()) v.Delete();
 
-            Notification.PostTicker("~g~Personal Garage:~w~ Stored ~y~" + saved.DisplayName + "~w~ in Slot " + (freeSlot + 1) + "!", false);
+            GameApi.Ticker("~g~Personal Garage:~w~ Stored ~y~" + saved.DisplayName + "~w~ in Slot " + (freeSlot + 1) + "!", false);
             EnterGarageInterior(prop);
         }
 
@@ -643,7 +643,7 @@ namespace GrandCoopV.Client
             CoopSessionBus.IsInsidePersonalProperty = true;
 
             BeginInteriorWarp(me, new Vector3(prop.AptIntX, prop.AptIntY, prop.AptIntZ), prop.AptIntHeading, spawnShowroom: false);
-            Notification.PostTicker("~g~Property:~w~ Welcome to ~y~" + prop.Name + "~w~!", false);
+            GameApi.Ticker("~g~Property:~w~ Welcome to ~y~" + prop.Name + "~w~!", false);
         }
 
         private void EnterGarageInterior(ApartmentPropertyDef prop)
@@ -657,7 +657,7 @@ namespace GrandCoopV.Client
             CoopSessionBus.IsInsidePersonalProperty = true;
 
             BeginInteriorWarp(me, new Vector3(prop.GarIntX, prop.GarIntY, prop.GarIntZ), prop.GarIntHeading, spawnShowroom: true);
-            Notification.PostTicker("~g~Personal Garage:~w~ " + _state.Vehicles.Count + "/" + prop.GarageCapacity + " cars parked inside.", false);
+            GameApi.Ticker("~g~Personal Garage:~w~ " + _state.Vehicles.Count + "/" + prop.GarageCapacity + " cars parked inside.", false);
         }
 
         private void ExitPropertyToStreet()
@@ -703,7 +703,7 @@ namespace GrandCoopV.Client
             {
                 Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, spawned.Handle, -1);
                 Function.Call(Hash.SET_VEHICLE_ENGINE_ON, spawned.Handle, true, true, false);
-                Notification.PostTicker("~g~Personal Garage:~w~ Driving out ~y~" + car.DisplayName + "~w~!", false);
+                GameApi.Ticker("~g~Personal Garage:~w~ Driving out ~y~" + car.DisplayName + "~w~!", false);
             }
         }
 
@@ -722,11 +722,11 @@ namespace GrandCoopV.Client
             Vehicle v = SpawnTrackedPersonalVehicle(car, spawnPos, spawnHdg);
             if (v != null && v.Exists())
             {
-                Notification.PostTicker("~g~Mechanic:~w~ Delivered your ~y~" + car.DisplayName + "~w~ nearby!", false);
+                GameApi.Ticker("~g~Mechanic:~w~ Delivered your ~y~" + car.DisplayName + "~w~ nearby!", false);
             }
             else
             {
-                Notification.PostTicker("~r~Mechanic:~w~ Could not deliver right here — try stepping near a road.", false);
+                GameApi.Ticker("~r~Mechanic:~w~ Could not deliver right here — try stepping near a road.", false);
             }
         }
 
@@ -887,7 +887,7 @@ namespace GrandCoopV.Client
             // If an underground interior never became ready in Story Mode, return cleanly to the street door instead of dropping into void.
             if (_pendingInteriorPos.Z < -50f && !intReady)
             {
-                Notification.PostTicker("~y~Personal Garage:~w~ Underground interior unavailable right now — use Mechanic in F7 to deliver cars.", false);
+                GameApi.Ticker("~y~Personal Garage:~w~ Underground interior unavailable right now — use Mechanic in F7 to deliver cars.", false);
                 ExitPropertyToStreet();
                 return;
             }
@@ -936,7 +936,7 @@ namespace GrandCoopV.Client
             }
             RemoveBlipSafe(ref _homeBlip);
             ApartmentPropertyDef prop = ApartmentCatalog.GetById(_state.ActivePropertyId);
-            Blip b = Blip.Create(new Vector3(prop.DoorX, prop.DoorY, prop.DoorZ));
+            Blip b = GameApi.CreateBlip(new Vector3(prop.DoorX, prop.DoorY, prop.DoorZ));
             if (b != null && b.Exists())
             {
                 b.Sprite = BlipSprite.Safehouse;

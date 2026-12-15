@@ -203,7 +203,7 @@ namespace GrandCoopV.Client
                     if (TryFindSafePassengerSeat(v, out VehicleSeat rearSeat) && (int)rearSeat != SeatSwapPolicy.FrontPassengerSeat)
                     {
                         Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, v.Handle, (int)rearSeat);
-                        Notification.PostTicker(chopPresent
+                        GameApi.Ticker(chopPresent
                             ? "~y~Co-op:~w~ Shifted to rear seat so Chop keeps shotgun!"
                             : "~y~Co-op:~w~ Shifted to rear seat for mission passenger!", false);
                     }
@@ -310,7 +310,7 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists() || !me.IsInVehicle())
             {
-                Notification.PostTicker("~y~Co-op:~w~ Get in a vehicle first to swap seats!", false);
+                GameApi.Ticker("~y~Co-op:~w~ Get in a vehicle first to swap seats!", false);
                 return;
             }
 
@@ -344,12 +344,12 @@ namespace GrandCoopV.Client
                     Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, v.Handle, plan.LocalTargetSeat);
                     if (plan.LocalTargetSeat == SeatSwapPolicy.DriverSeat)
                     {
-                        Notification.PostTicker("~g~Co-op:~w~ Moved into driver's seat!", false);
+                        GameApi.Ticker("~g~Co-op:~w~ Moved into driver's seat!", false);
                     }
                     else
                     {
                         sendTakeDriverSeat?.Invoke(vehSyncId, SeatSwapPolicy.DriverSeat);
-                        Notification.PostTicker("~g~Co-op:~w~ Moved to passenger seat — your buddy can drive!", false);
+                        GameApi.Ticker("~g~Co-op:~w~ Moved to passenger seat — your buddy can drive!", false);
                     }
                     break;
 
@@ -358,13 +358,13 @@ namespace GrandCoopV.Client
                     Ped buddyPed = (mySeat == SeatSwapPolicy.DriverSeat) ? passBuddyPed : driverBuddyPed;
                     if (buddyPed == null || !buddyPed.Exists())
                     {
-                        Notification.PostTicker("~y~Co-op:~w~ Buddy seat sync unavailable — try again!", false);
+                        GameApi.Ticker("~y~Co-op:~w~ Buddy seat sync unavailable — try again!", false);
                         return;
                     }
 
                     PerformAtomicLocalExchange(me, buddyPed, v, mySeat, plan.LocalTargetSeat);
                     sendTakeDriverSeat?.Invoke(vehSyncId, plan.RemoteTargetSeat);
-                    Notification.PostTicker(
+                    GameApi.Ticker(
                         plan.LocalTargetSeat == SeatSwapPolicy.DriverSeat
                             ? "~g~Co-op:~w~ Swapped seats — you're driving now!"
                             : "~g~Co-op:~w~ Swapped seats — your buddy is driving now!",
@@ -373,11 +373,11 @@ namespace GrandCoopV.Client
                 }
 
                 case SeatSwapAction.BlockedByNpcDriver:
-                    Notification.PostTicker("~y~Co-op:~w~ Mission NPC is driving — cannot swap with NPC!", false);
+                    GameApi.Ticker("~y~Co-op:~w~ Mission NPC is driving — cannot swap with NPC!", false);
                     break;
 
                 case SeatSwapAction.BlockedNoPassengerSeat:
-                    Notification.PostTicker("~y~Co-op:~w~ No free passenger seat (NPC is riding shotgun). Use ~g~F8~w~ for a Wingman car!", false);
+                    GameApi.Ticker("~y~Co-op:~w~ No free passenger seat (NPC is riding shotgun). Use ~g~F8~w~ for a Wingman car!", false);
                     break;
             }
         }
@@ -427,7 +427,7 @@ namespace GrandCoopV.Client
                 Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, v.Handle, targetSeat);
             }
 
-            Notification.PostTicker(
+            GameApi.Ticker(
                 targetSeat == SeatSwapPolicy.DriverSeat
                     ? "~g~Co-op:~w~ Swapped seats — you're driving now!"
                     : "~g~Co-op:~w~ Swapped seats — your buddy is driving now!",
