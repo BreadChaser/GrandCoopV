@@ -192,7 +192,9 @@ namespace GrandCoopV.Client
                 _syncedPedShowNameTagField = spType.GetField("_showNametag", instFlags);
 
                 Type plType = typeof(RageCoop.Client.Player);
-                PlPedIdProp = plType.GetProperty("PedID", instFlags);
+                // Upstream RAGECOOP-V keys a player by their ped's ID (Player.ID == SyncedPed.ID);
+                // some forks expose it as PedID. Both are the EntityPool.PedsByID key.
+                PlPedIdProp = plType.GetProperty("PedID", instFlags) ?? plType.GetProperty("ID", instFlags);
                 _playerDisplayNameTagProp = plType.GetProperty("DisplayNameTag", instFlags);
 
                 if (PedsByIdField == null) missing.Add("EntityPool.PedsByID");
@@ -218,7 +220,7 @@ namespace GrandCoopV.Client
                 }
 
                 var optionalMissing = new List<string>();
-                if (PlPedIdProp == null) optionalMissing.Add("Player.PedID");
+                if (PlPedIdProp == null) optionalMissing.Add("Player.PedID/ID");
                 if (_playerDisplayNameTagProp == null) optionalMissing.Add("Player.DisplayNameTag");
                 if (optionalMissing.Count > 0)
                 {

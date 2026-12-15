@@ -895,8 +895,9 @@ namespace GrandCoopV.Client
             ApplyClothingAndPropsOnly(ped.Handle, p);
         }
 
-        // GET_PED_HEAD_BLEND_DATA writes nine fields in eight-byte native slots.
-        [StructLayout(LayoutKind.Explicit, Size = 72)]
+        // GET_PED_HEAD_BLEND_DATA writes ten fields in eight-byte native slots (0x50 bytes).
+        // The tenth (IsParent) must be in the buffer: a 72-byte buffer lets the game write past it.
+        [StructLayout(LayoutKind.Explicit, Size = HeadBlendDataSize)]
         private struct HeadBlendData
         {
             [FieldOffset(0)] public int ShapeFirst;
@@ -908,7 +909,10 @@ namespace GrandCoopV.Client
             [FieldOffset(48)] public float ShapeMix;
             [FieldOffset(56)] public float SkinMix;
             [FieldOffset(64)] public float ThirdMix;
+            [FieldOffset(72)] public int IsParent;
         }
+
+        private const int HeadBlendDataSize = 80;
 
         private static bool HeadBlendMatches(int handle, CharProfile profile)
         {

@@ -6,7 +6,8 @@
 set -euo pipefail
 
 SHVDN_API_URL="https://api.github.com/repos/scripthookvdotnet/scripthookvdotnet-nightly/releases/latest"
-RAGECOOP_API_URL="https://api.github.com/repos/RAGECOOP/RAGECOOP-V/releases/tags/nightly"
+# Tested client: official 1.5.12.x plus fixes for current game and ScriptHookVDotNet builds.
+RAGECOOP_API_URL="https://api.github.com/repos/Draythianna/RAGECOOP-V/releases/tags/Legacy"
 SCRIPTHOOKV_URL="http://www.dev-c.com/gtav/scripthookv/"
 USER_AGENT="GrandCoopV-Setup"
 
@@ -281,7 +282,7 @@ PYEOF
 # 2. RAGECOOP-V Client
 # ----------------------------------------------------------------------
 print_step "Downloading latest RAGECOOP-V Client..."
-mapfile -t RC_META < <(fetch_release_asset "$RAGECOOP_API_URL" "*client*.zip" "$TMP_DIR/ragecoop.json")
+mapfile -t RC_META < <(fetch_release_asset "$RAGECOOP_API_URL" "legacy_ragecoop-v-dev-nightly-*.zip" "$TMP_DIR/ragecoop.json")
 if [[ "${#RC_META[@]}" -lt 3 ]]; then
     echo "Error: Could not resolve latest RAGECOOP-V Client zip asset." >&2
     exit 1
@@ -301,13 +302,19 @@ os.makedirs(dest_root, exist_ok=True)
 count = 0
 
 with zipfile.ZipFile(zip_path, "r") as zf:
+    # Bundles that also ship an installer keep the client under Client/Scripts/RageCoop/.
+    bundled = any(i.filename.replace("\\", "/").lower().startswith("client/scripts/ragecoop/") for i in zf.infolist())
     for info in zf.infolist():
         if info.is_dir():
             continue
         rel = info.filename.replace("\\", "/").lstrip("/")
         # Strip leading scripts/RageCoop/ or RageCoop/ so we never nest RageCoop/RageCoop/
         lower = rel.lower()
-        if lower.startswith("scripts/ragecoop/"):
+        if bundled:
+            if not lower.startswith("client/scripts/ragecoop/"):
+                continue
+            rel = rel[len("client/scripts/ragecoop/"):]
+        elif lower.startswith("scripts/ragecoop/"):
             rel = rel[len("scripts/ragecoop/"):]
         elif lower.startswith("ragecoop/"):
             rel = rel[len("ragecoop/"):]

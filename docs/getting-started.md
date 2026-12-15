@@ -100,10 +100,19 @@ from loading.
 
 #### Step 4 — Install RAGECOOP-V Client
 
-1. Download the **Nightly (`1.5.12.x`) Client** zip from
-   [RAGECOOP/RAGECOOP-V Nightly](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly).
+1. Download the **Legacy dev-nightly** client
+   (`Legacy_RageCOOP-V-dev-nightly-*.zip`) from the
+   [Draythianna/RAGECOOP-V Legacy release](https://github.com/Draythianna/RAGECOOP-V/releases/tag/Legacy).
+   This is the client Grand Coop V is played and tested with. It is the
+   official `1.5.12.x` client plus fixes for current ScriptHookVDotNet builds
+   and game updates.
+   > The official [RAGECOOP-V Nightly](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly)
+   > client (built 2026-02-04) can show *"Unrecoverable fault - Please restart
+   > the game"* on current GTA V Legacy builds, even before connecting to a
+   > server. Use the Legacy build above if you see that.
 2. Create a `scripts/` folder inside `Grand Theft Auto V/` if it doesn't exist
-   yet, and extract the `RageCoop/` folder inside it.
+   yet, and extract the `RageCoop/` folder inside it (in the Legacy zip it is
+   under `Client/Scripts/RageCoop/`).
 
 Your folder layout should look like this:
 
@@ -294,6 +303,10 @@ If something doesn't load, check these four log files in order:
 | `Grand Theft Auto V/scripts/RageCoop/Data/RageCoop.Client.log` | Whether you connected to the server and loaded `GrandCoopV_Client_v1_0_0.dll`. |
 
 ### Common issues
+
+- **"Unrecoverable fault - Please restart the game", even with no server
+  running:** this happens before Grand Coop V is loaded, inside the RAGECOOP-V
+  client. Install the Legacy dev-nightly client from Step 4.
 
 - **`F9` does nothing in-game:** Check `asiloader.log` first. On Windows, make
   sure BattlEye is disabled in Rockstar Games Launcher and `-nobattleye` is set.

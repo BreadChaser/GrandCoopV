@@ -269,7 +269,7 @@ namespace GrandCoopV.Client
 
         // Bulletproof live remote-player Ped resolver:
         // RageCoop's pl.Character.MainPed can go NULL or point to a recycled random NPC handle after respawns/cutscenes/model swaps!
-        // Uses optional Player.PedID when present, otherwise scans live SyncedPed entries (IsPlayer / OwnerID) verified against pl.Position.
+        // Uses Player.PedID (forks) or Player.ID (upstream, equals the ped ID), otherwise scans live SyncedPed entries (IsPlayer / OwnerID) verified against pl.Position.
         private Ped GetRemotePlayerPed(int playerId)
         {
             try
@@ -285,7 +285,7 @@ namespace GrandCoopV.Client
                     Dictionary<int, SyncedPed> dp = _pedsByIdField.GetValue(null) as Dictionary<int, SyncedPed>;
                     if (dp != null && dp.Count > 0)
                     {
-                        // 1. Direct lookup via Player.PedID (exact live SyncedPed!)
+                        // 1. Direct lookup via Player.PedID / Player.ID (exact live SyncedPed!)
                         if (pl != null && _plPedIdProp != null)
                         {
                             try

@@ -112,7 +112,9 @@ All screenshots were taken in-game.
 Legacy (PC) with BattlEye disabled (`-nobattleye`),
 [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/),
 [ScriptHookVDotNet v3.7.0 Nightly](https://github.com/scripthookvdotnet/scripthookvdotnet-nightly/releases),
-and [RAGECOOP-V Client Nightly (`1.5.12.x`)](https://github.com/RAGECOOP/RAGECOOP-V/releases/tag/nightly).
+and the RAGECOOP-V `1.5.12.x` client from the
+[Legacy dev-nightly release](https://github.com/Draythianna/RAGECOOP-V/releases/tag/Legacy)
+(the official Feb 2026 nightly client can crash on current game builds).
 
 For the full walkthrough (Windows & Linux/Proton launch options, exact folder
 layout, `Settings.xml` flags, port forwarding, and log troubleshooting), see
