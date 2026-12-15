@@ -344,3 +344,22 @@ If something doesn't load, check these four log files in order:
   deleted automatically when you disconnect cleanly or swap to Host, and
   automatically discarded if stale (>4 hours) or if you loaded a different Story
   save. It is always safe to delete manually while disconnected.
+
+## 5. Server options
+
+`Resources/Server/data/GrandCoopV/StoryCoopConfig.json` is generated on first launch:
+
+| Key | Default | What it does |
+|---|---|---|
+| `HostUsername` | `""` | Always assign this username as Host when they connect. Leave empty for automatic host selection. |
+| `PreferLocalhostHost` | `true` | Prefer a client connecting from `127.0.0.1` when choosing the initial Host. |
+| `AutoAssignFirstHost` | `true` | Assign the first player who joins as Host, and promote the next player if the Host leaves. |
+| `AllowLiveHostSwap` | `true` | Allow players to claim or pass the Host role live from the `F7` menu. |
+| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_0.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
+| `ClientDllName` | `""` | Explicit client DLL filename for hot-reload. Leave empty to use the canonical versioned client DLL. |
+| `EnableDebugSnapshots` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): store bounded side-by-side sync diagnostics under `Resources/Server/data/GrandCoopV/debug-snapshots/` (max 40 files). |
+| `DebugTelemetry` | `false` | Print verbose `[TELEM:*]` sync logs to the server console for troubleshooting. |
+
+Saved player character appearance profiles are stored atomically in the resource's data folder
+(`Resources/Server/data/GrandCoopV/profiles/<slug>_<hash>.json`), with automatic
+one-time migration from legacy `StoryCoopSync/` config and profile folders.
