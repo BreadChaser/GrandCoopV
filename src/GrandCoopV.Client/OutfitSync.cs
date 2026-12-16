@@ -852,15 +852,10 @@ namespace GrandCoopV.Client
             Ped me = Game.Player.Character;
             if (me == null || !me.Exists()) return;
 
-            if (me.Model.Hash != _hostModelHash)
+            if (me.Model.Hash != _hostModelHash &&
+                PlayerModelService.SwapPlayerModel(_hostModelHash, preserveWeapons: true, requestSyncIfNeeded: true))
             {
-                Model m = new Model(_hostModelHash);
-                if (m.Request(2000))
-                {
-                    Game.Player.ChangeModel(m);
-                    m.MarkAsNoLongerNeeded();
-                    me = Game.Player.Character;
-                }
+                me = Game.Player.Character;
             }
             if (me != null && me.Exists())
             {

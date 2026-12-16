@@ -78,7 +78,7 @@ Versioning lives in one file: [`Version.props`](../Version.props). MSBuild (`bui
 | `src/GrandCoopV.Server/CharacterProfileServer.cs` | Thin RAGECOOP server adapter (`GrandCoopV.Server`) delegating to `CharacterProfileRouter` |
 | `src/GrandCoopV.Client/Platform/RageCoopBridge.cs` | Sole holder of `BindingFlags.NonPublic` RAGECOOP interop with 15-member startup self-check |
 | `src/GrandCoopV.Client/Platform/GameApi.cs` | Game calls that work on both ScriptHookVDotNet 3.6.0 and the 3.7 nightlies |
-| `src/GrandCoopV.Client/Platform/PlayerModelService.cs` | Sole `SET_PLAYER_MODEL` call site and cached weapon/component inventory snapshotter |
+| `src/GrandCoopV.Client/Platform/PlayerModelService.cs` | Sole player model swap (`CHANGE_PLAYER_PED`; `SET_PLAYER_MODEL` is banned) and cached weapon/component inventory snapshotter |
 | `src/GrandCoopV.Client/Platform/CoopSessionBus.cs` | Typed in-process session bus (zero `AppDomain` shared-store keys) |
 | `src/GrandCoopV.Client/Platform/CoopLog.cs` | Throttled warning logger using semantic `Class.Method` tags (zero empty catches) |
 | `src/GrandCoopV.Client/PartnerSessionController.cs` | Standalone owner of Partner save guard, isolated Partner co-op weapon loadout persistence (separate from Host & SP save), 60s baseline heartbeats, guarded restore retries, and server-approved shop purchases |
@@ -125,7 +125,7 @@ The `synthetic` fixture argument runs an unranked road course for local playback
 
 ## Check & CI Gate
 
-- Local check gate (~5s): `bash scripts/check.sh` enforces zero save-flagged `STAT_SET_INT`, zero `F9`/`F12` collisions, zero unchecked `Convert.To*(e.Args...)`, zero stale non-data config paths, zero `BindingFlags.NonPublic` outside `Platform/RageCoopBridge.cs`, zero `AppDomain` keys, single `SET_PLAYER_MODEL` site, zero empty `catch` blocks across ALL of `src/`, zero legacy `StoryCoopSync` namespaces, zero line-number `WarnThrottled` tags, `<=1100`-line file cap, `<=150`-line method cap, and runs the xUnit test suite.
+- Local check gate (~5s): `bash scripts/check.sh` enforces zero save-flagged `STAT_SET_INT`, zero `F9`/`F12` collisions, zero unchecked `Convert.To*(e.Args...)`, zero stale non-data config paths, zero `BindingFlags.NonPublic` outside `Platform/RageCoopBridge.cs`, zero `AppDomain` keys, no `SET_PLAYER_MODEL`/`ChangeModel` and a single `CHANGE_PLAYER_PED` site, zero empty `catch` blocks across ALL of `src/`, zero legacy `StoryCoopSync` namespaces, zero line-number `WarnThrottled` tags, `<=1100`-line file cap, `<=150`-line method cap, and runs the xUnit test suite.
 - Headless ref fetch: `bash scripts/fetch-ci-refs.sh` downloads SHA-256-verified official RAGECOOP-V, SHVDN3, and LemonUI releases (including the `RageCoop.Server` binary for headless smoke testing).
 - Full local & CI build + package: `./build.sh` compiles Server (`GrandCoopV.dll`, .NET 6), Release Client (.NET Framework 4.8), verifies absence of DevTools hot-reload, snapshot and Play Together capture symbols, and validates the exact 4-DLL zip manifest (using local `dotnet` when present or Docker SDK 6.0 otherwise).
 - Headless server smoke & migration test: `bash scripts/smoke-server.sh <RageCoop.Server>` unpacks the built release zip, seeds a synthetic legacy `StoryCoopSync` config and profile, boots `RageCoop.Server`, and verifies `Loaded 2 script(s) in GrandCoopV.dll` plus migration into `Resources/Server/data/GrandCoopV/`.

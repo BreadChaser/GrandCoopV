@@ -6,7 +6,7 @@ using GrandCoopV.Core;
 
 namespace GrandCoopV.Client
 {
-    // Single platform owner for SET_PLAYER_MODEL and cached weapon/component inventory snapshotting.
+    // Single platform owner for player model swaps (CHANGE_PLAYER_PED) and cached weapon/component inventory snapshotting.
     internal static class PlayerModelService
     {
         private static readonly string[] ExtraLegacyWeaponNames = new string[]
@@ -236,8 +236,13 @@ namespace GrandCoopV.Client
             }
         }
 
-        // Single SET_PLAYER_MODEL call site in the entire client.
+        // The only place the client changes the player's model.
         // Preserves health, armor, vehicle seat, and optionally weapons across GTA V's ped replacement.
+        // Never SET_PLAYER_MODEL: ScriptHookVDotNet 3.7 runs natives on the script thread while the game's
+        // main thread waits, and SET_PLAYER_MODEL then waits for the render thread. Right after the world
+        // removes peds or vehicles (population budget, trains, cops) that wait never ends, the game freezes
+        // and GTA's watchdog kills it (0xc0000005 at GTA5.exe+0xa4f448). A new ped plus CHANGE_PLAYER_PED
+        // does not wait on the render thread.
         public static bool SwapPlayerModel(
             int targetModelHash,
             bool preserveWeapons,
@@ -287,11 +292,9 @@ namespace GrandCoopV.Client
             List<SavedWeaponEntry> savedWeapons = preserveWeapons ? SnapshotPedWeapons(oldPed) : null;
             uint selectedWeapon = preserveWeapons ? Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, oldPed.Handle) : 0u;
 
-            Function.Call(Hash.SET_PLAYER_MODEL, Game.Player.Handle, targetModelHash);
+            Ped newPed = ReplacePlayerPed(oldPed, targetModelHash);
             Function.Call(Hash.SET_MODEL_AS_NO_LONGER_NEEDED, targetModelHash);
-
-            Ped newPed = Game.Player.Character;
-            if (newPed == null || !newPed.Exists()) return false;
+            if (newPed == null) return false;
 
             Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, newPed.Handle);
             onNewPedReady?.Invoke(newPed);
@@ -313,6 +316,28 @@ namespace GrandCoopV.Client
             }
 
             return true;
+        }
+
+        // Creates the new ped where the old one stands, makes it the player and deletes the old ped.
+        // Returns null (old ped untouched) when the new ped cannot be created or taken over.
+        private static Ped ReplacePlayerPed(Ped oldPed, int targetModelHash)
+        {
+            Ped newPed = GameApi.CreatePed(new Model(targetModelHash), oldPed.Position, oldPed.Heading);
+            if (newPed == null || !newPed.Exists()) return null;
+
+            Function.Call(Hash.CHANGE_PLAYER_PED, Game.Player.Handle, newPed.Handle, false, false);
+            Ped current = Game.Player.Character;
+            if (current == null || current.Handle != newPed.Handle)
+            {
+                CoopLog.Warning("PlayerModelService.ReplacePlayerPed: CHANGE_PLAYER_PED did not take the new ped");
+                newPed.Delete();
+                return null;
+            }
+
+            // The new player ped was created by this script; release it so script cleanup never touches it.
+            newPed.MarkAsNoLongerNeeded();
+            if (oldPed.Exists()) oldPed.Delete();
+            return newPed;
         }
     }
 }
