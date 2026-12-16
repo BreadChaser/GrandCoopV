@@ -45,9 +45,16 @@ if ! grep -q "HeadBlendDataSize = 80;" src/GrandCoopV.Client/CharacterStudio.cs 
   echo "FAIL: HeadBlendData must be 80 bytes with IsParent at offset 72 (GET_PED_HEAD_BLEND_DATA buffer)"
   exit 1
 fi
-SET_MODEL_CALLS="$(grep -rn "Hash\.SET_PLAYER_MODEL" src/ | wc -l)"
-if [ "$SET_MODEL_CALLS" -ne 1 ]; then
-  echo "FAIL: expected exactly 1 Hash.SET_PLAYER_MODEL call site (found $SET_MODEL_CALLS)"
+# SET_PLAYER_MODEL (also behind Player.ChangeModel) can freeze GTA under ScriptHookVDotNet 3.7; model swaps
+# go through PlayerModelService's single CHANGE_PLAYER_PED call.
+if grep -rnE "Hash\.SET_PLAYER_MODEL|\.ChangeModel\(" src/; then
+  echo "FAIL: use PlayerModelService.SwapPlayerModel, never SET_PLAYER_MODEL / Player.ChangeModel"
+  exit 1
+fi
+CHANGE_PED_SITES="$(grep -rln "Hash\.CHANGE_PLAYER_PED" src/)"
+if [ "$CHANGE_PED_SITES" != "src/GrandCoopV.Client/Platform/PlayerModelService.cs" ] ||
+   [ "$(grep -c "Hash\.CHANGE_PLAYER_PED" "$CHANGE_PED_SITES")" -ne 1 ]; then
+  echo "FAIL: expected exactly 1 Hash.CHANGE_PLAYER_PED call, in Platform/PlayerModelService.cs"
   exit 1
 fi
 
