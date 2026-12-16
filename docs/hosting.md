@@ -75,7 +75,7 @@ After the script finishes, skip to
        │           └── profiles/              (saved Partner appearance profiles)
        └── Client/
            └── GrandCoopV/
-               └── GrandCoopV_Client_v1_0_1.dll
+               └── GrandCoopV_Client_v1_0_2.dll
    ```
 
 #### Step 3 — Recommended `Settings.xml` values
@@ -119,7 +119,7 @@ Start `RageCoop.Server`. In the console output you should see:
 
 ```text
 Loaded 2 script(s)
-[GrandCoopV] Server v1.0.1 (proto 56) active | DataDir='.../Resources/Server/data/GrandCoopV' ...
+[GrandCoopV] Server v1.0.2 (proto 56) active | DataDir='.../Resources/Server/data/GrandCoopV' ...
 ```
 
 ### Upgrading from `StoryCoopSync` or `v1.0.3-beta`
@@ -147,7 +147,7 @@ If your server previously ran the legacy `StoryCoopSync` resource or `v1.0.3-bet
 | `PreferLocalhostHost` | `true` | Prefer a client connecting from `127.0.0.1` when choosing the initial Host. |
 | `AutoAssignFirstHost` | `true` | Assign the first player who joins as Host, and promote the next player if the Host leaves. |
 | `AllowLiveHostSwap` | `true` | Allow players to claim or pass the Host role live from the `F7` menu. |
-| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_1.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
+| `AutoHotReloadClient` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): watch `Resources/Client/GrandCoopV/` for updates to `ClientDllName` (or `GrandCoopV_Client_v1_0_2.dll`) and push SHA-256-verified live reloads without restarting `RageCoop.Server`. |
 | `ClientDllName` | `""` | Explicit client DLL filename for hot-reload. Leave empty to use the canonical versioned client DLL. |
 | `EnableDebugSnapshots` | `false` | Optional developer feature (requires a `GRANDCOOP_DEVTOOLS` client build): store bounded side-by-side sync diagnostics under `Resources/Server/data/GrandCoopV/debug-snapshots/` (max 40 files). |
 | `DebugTelemetry` | `false` | Print verbose `[TELEM:*]` sync logs to the server console for troubleshooting. |

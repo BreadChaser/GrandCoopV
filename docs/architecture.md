@@ -148,7 +148,7 @@ LEMONUI_DLL="/path/to/LemonUI.SHVDN3.dll" \
 ./build.sh
 ```
 
-The packaged resource lands in `dist/GrandCoopV-v1_0_1.zip` (versioned from
+The packaged resource lands in `dist/GrandCoopV-v1_0_2.zip` (versioned from
 `Version.props`). On Windows, you can also open
 `src/GrandCoopV.Server/GrandCoopV.Server.csproj`,
 `src/GrandCoopV.Client/GrandCoopV.Client.csproj`, and
