@@ -242,9 +242,26 @@ namespace GrandCoopV.Client
             bool tickDoors = meValid && _vehDoorStabilizer.ShouldTick(now);
             bool myVehDoorsTicked = false;
 
-            List<SyncedVehicle> snapshot;
-            try { snapshot = new List<SyncedVehicle>(dv.Values); }
-            catch (Exception ex) { CoopLog.WarnThrottled("VehicleStabilizer.SnapshotVehs", ex); return; }
+            List<SyncedVehicle> snapshot = null;
+            Exception snapshotErr = null;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    snapshot = new List<SyncedVehicle>(dv.Values);
+                    snapshotErr = null;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    snapshotErr = ex;
+                }
+            }
+            if (snapshot == null)
+            {
+                CoopLog.WarnThrottled("VehicleStabilizer.SnapshotVehs", snapshotErr);
+                return;
+            }
 
             List<Vehicle> remoteVehs = new List<Vehicle>();
             Vehicle myLastVeh = (meValid && me.LastVehicle != null && me.LastVehicle.Exists()) ? me.LastVehicle : null;

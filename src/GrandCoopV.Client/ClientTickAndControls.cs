@@ -587,7 +587,35 @@ namespace GrandCoopV.Client
             Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
             if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
             {
-                me.CurrentVehicle.Position = dest + new Vector3(0, 0, 1.0f);
+                if (targetInt > 0)
+                {
+                    // Never drop a vehicle inside an interior — step out and teleport on foot.
+                    Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, me.Handle);
+                    me.PositionNoOffset = dest;
+                    me.Velocity = Vector3.Zero;
+                }
+                else
+                {
+                    // Offset safely away from the target player and zero velocity so we never run them over.
+                    Vehicle veh = me.CurrentVehicle;
+                    Vector3 offsetDir = (hostRemotePed != null && hostRemotePed.Exists())
+                        ? -hostRemotePed.ForwardVector
+                        : Vector3.RelativeBack;
+                    Vector3 vehDest = anchorPos + offsetDir * 6.0f;
+                    if (GameApi.TryGetGroundZ(new Vector3(vehDest.X, vehDest.Y, anchorPos.Z + 10f), out float gz))
+                    {
+                        vehDest.Z = gz + 0.5f;
+                    }
+                    else
+                    {
+                        vehDest.Z = anchorPos.Z + 0.8f;
+                    }
+                    Function.Call(Hash.REQUEST_COLLISION_AT_COORD, vehDest.X, vehDest.Y, vehDest.Z);
+                    veh.Velocity = Vector3.Zero;
+                    veh.Speed = 0f;
+                    veh.Position = vehDest;
+                    Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, veh.Handle, 5.0f);
+                }
             }
             else if (targetInt > 0)
             {

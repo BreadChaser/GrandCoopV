@@ -72,6 +72,10 @@ namespace GrandCoopV.Client
                             Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, occ.Handle);
                         }
                     }
+                    if (me.IsInVehicle())
+                    {
+                        Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, me.Handle);
+                    }
                     Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, _pendingSwapVehHandle, _pendingSwapMySeat);
                     if (_pendingSwapBuddyPedHandle != 0 &&
                         Function.Call<bool>(Hash.DOES_ENTITY_EXIST, _pendingSwapBuddyPedHandle) &&
@@ -424,7 +428,18 @@ namespace GrandCoopV.Client
             }
             else
             {
+                if (senderPed != null)
+                {
+                    PinBuddySyncedSeat(senderPed.Handle, targetSeat, mySeat);
+                }
+                Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, me.Handle);
                 Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, v.Handle, targetSeat);
+                _pendingSwapActive = true;
+                _pendingSwapStartedAt = DateTime.UtcNow;
+                _pendingSwapVehHandle = v.Handle;
+                _pendingSwapMySeat = targetSeat;
+                _pendingSwapBuddyPedHandle = senderPed != null ? senderPed.Handle : 0;
+                _pendingSwapBuddySeat = mySeat;
             }
 
             GameApi.Ticker(
@@ -441,6 +456,7 @@ namespace GrandCoopV.Client
             // in-flight pre-swap packets cannot snap the buddy back into my new seat and eject me onto the road.
             PinBuddySyncedSeat(buddyRemotePed.Handle, myNewSeat, myOldSeat);
             Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, buddyRemotePed.Handle);
+            Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, me.Handle);
             Function.Call(Hash.SET_PED_INTO_VEHICLE, me.Handle, v.Handle, myNewSeat);
             if (myOldSeat >= SeatSwapPolicy.DriverSeat &&
                 Function.Call<bool>(Hash.IS_VEHICLE_SEAT_FREE, v.Handle, myOldSeat, false))
